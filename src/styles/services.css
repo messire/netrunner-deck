@@ -1,0 +1,31 @@
+/* DECK CONFIG > ICE, CYBERWARE, PERSONA. */
+/* PREFERENCES › ICE and › CYBERWARE (Ice.tsx, Cyberware.tsx) */
+.prefs .ice{display:flex;flex-direction:column;gap:6px}
+.prefs .ice-rules{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px}
+.prefs .ice-rules.off{opacity:.45}
+.prefs .ice-rule{display:grid;grid-template-columns:auto minmax(90px,auto) minmax(0,1fr) auto auto auto;align-items:center;gap:10px;border:var(--border-hairline) solid var(--line-default);padding:5px 10px}
+.prefs .ice-rule.off{opacity:.5}
+.prefs .ice-rule .marks{display:flex;gap:6px}
+.prefs .ice-rule .nm{font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--text-accent);white-space:nowrap}
+.prefs .ice-rule .micro{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prefs .ice-locked{display:flex;flex-direction:column;gap:4px;margin:6px 0}
+.prefs .ice-locked .lbl{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-heading);color:var(--text-danger)}
+.prefs .ice-install{display:flex;gap:8px;align-items:center;margin:4px 0 8px}
+.prefs .ice-install input{flex:1;min-width:0}
+.prefs .ice-log{font:var(--size-meta-compact) var(--font-mono);color:var(--text-default);background:var(--surface-field);border:var(--border-hairline) solid var(--line-default);padding:6px 10px;margin:0;white-space:pre-wrap;max-height:160px;overflow:auto}
+
+/* CYBERWARE › PERSONA (Personas.tsx) */
+.persona,.ps-preview{display:flex;flex-direction:column;gap:8px}
+.persona{border:var(--border-hairline) solid var(--line-default);padding:10px;margin:0 0 8px}
+.persona>.micro{margin:0}
+.ps-preview{border-top:var(--border-hairline) solid var(--line-default);padding-top:10px}
+.ps-row{display:flex;align-items:center;gap:10px}.ps-row .sp{flex:1}
+.ps-row .nm,.ps-row .lbl{font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--text-accent);white-space:nowrap}
+textarea.arc-q.ps-text{resize:vertical;font:var(--size-text)/var(--leading-body) var(--font-text)}
+.ps-sides{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.ps-sides>div{min-width:0;border:var(--border-hairline) solid var(--line-default);padding:8px 10px}
+.ps-sides>div>.micro{display:block;margin-bottom:6px}
+.ps-facts{margin:0;overflow-wrap:anywhere}
+.dlgbox.ps-box{width:min(1100px,92vw);max-width:92vw}
+.ps-body{display:flex;flex-direction:column;gap:10px;max-height:74vh;overflow:auto}
+.ps-view{max-height:360px;overflow:auto}

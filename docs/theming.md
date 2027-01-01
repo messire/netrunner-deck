@@ -871,7 +871,7 @@ Exceptions (`ALLOWED`; each entry must still match, or the test fails):
 
 | File | What | Why |
 | --- | --- | --- |
-| `src/styles.css` | `font:0/0 a` on the account card / map frame layer | the zero-size font hack on an empty decoration layer; it draws no text |
+| `src/styles/` | `font:0/0 a` on the account card / map frame layer | the zero-size font hack on an empty decoration layer; it draws no text |
 | `src/components/TerminalView.tsx` | `lineHeight: 1.25` | the row height of xterm's character grid: terminal geometry |
 
 Outside `src/`: `src-tauri/tauri.conf.json` `backgroundColor`, pinned to

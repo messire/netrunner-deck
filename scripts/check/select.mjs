@@ -15,7 +15,7 @@ const isCode = (f) => /^(src|plugins)\/.*\.(tsx?|mjs|json)$/.test(f) || SAMPLES.
 /** Tests that read files as text or start them, so no import leads to them. `slow`: not in fast, unless their own script changed. */
 export const READERS = [
   { files: /^src\/.*\.(tsx?|css)$/, tests: ["src/lexicon/lexicon.test.ts", "src/theme/acceptance.test.ts", "src/theme/hardcoded.test.ts", "src/ui/ui.test.ts"] },
-  { files: /^src\/(styles|ui\/ui)\.css$/, tests: ["src/ui/quota.test.ts"] },
+  { files: /^src\/(styles\/motion|ui\/ui)\.css$/, tests: ["src/ui/quota.test.ts"] },
   { files: /^src\/(constructs|constructStore)\.ts$|^src\/components\/(Bot|Construct)[^/]*\.tsx$|^src-tauri\/src\/machine\.rs$|^server\/crates\/deck-constructs\/src\/relay\.rs$/, tests: ["src/constructStore.test.ts"] },
   { files: /^src\/App\.tsx$/, tests: ["src/nav.test.ts", "src/once.test.ts", "src/constructs.test.ts"] },
   { files: /^docs\/constructs\.md$|^server\/crates\/deck-agent\/src\/orchestra\.rs$/, tests: ["src/constructs.test.ts"] },
@@ -90,7 +90,7 @@ const DOCS = /^(docs\/.*|[^/]*\.md|LICENSE|\.gitignore|server\/(LICENSE|NOTICE)|
 /** Checked by no command: looked at or tried by hand. */
 const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-version|bot-contract|older-version)\.mjs|scripts\/(try-deck-server\.ps1|tauri\.try\.conf\.json)|tools\/sync-bench\/[^/]*|tools\/(bot-context|bots-acceptance|usage-scenarios|orch-check|health-bench)\/.*|plugins\/[^/]+\/herdr-plugin\.toml)$/;
 
-const UI = /^src\/(components|ui|theme|lexicon|assets|fonts)\/|^src\/(App|index|rows)\.tsx$|^src\/styles\.css$|^src\/(tauri|standin-[a-z]+)\.ts$|^index\.html$/;
+const UI = /^src\/(components|ui|theme|lexicon|assets|fonts|styles)\/|^src\/(App|index|rows)\.tsx$|^src\/styles\.css$|^src\/(tauri|standin-[a-z]+)\.ts$|^index\.html$/;
 /** Behaviour tests (scripts/visual/behaviour.mjs) and scenarios (capture.mjs) by component; a component without a row takes all. */
 const SCREENS = [
   [/^(ChatView|AskCard|RunReport|Think|SignInCard|LeftOut)\b/, ["held-newline", "appearance-settings-chat", "switch-cycles-chat", "markdown-chat", "late-choice", "late-cli-paste", "late-cli-send", "late-headless", "late-stop"], /^deck-chat-/],

@@ -1,0 +1,61 @@
+/* the motion policy. */
+/* ── Motion policy (docs/theming.md › Effects and motion) ──
+   The engine sets <html data-fx-<effect>="on|off">: "off" when the family has no such
+   effect and, for the effects that move, when the OS asks for reduced motion. Nothing
+   below matches while an effect is on, so the family draws exactly as above. An effect
+   that is off stops; what it said stays: a blinking state keeps its colour, the working
+   glyph shows its first frame, an entering row or message is simply there. */
+/* glitch: the title's noise, the working glyph's frames and tears (and the dormant vector glyph's morph, jitter and ghosts) */
+:root[data-fx-glitch="off"] .glitch.hot .g-scan,
+:root[data-fx-glitch="off"] .think:before,:root[data-fx-glitch="off"] .think:after,
+:root[data-fx-glitch="off"] .thinkv path,:root[data-fx-glitch="off"] .thinkv .line,:root[data-fx-glitch="off"] .thinkv .ghost path{animation:none}
+/* without the tears the working glyph keeps its frame cycle (cycle, below, stops that) */
+:root[data-fx-glitch="off"] .think{animation:think 4s steps(60) infinite}
+:root[data-fx-glitch="off"] .think.sm{animation-name:think-sm}
+/* cycle: the working glyph's frames (a family's loader); off, its first frame stands */
+:root[data-fx-cycle="off"] .think,:root[data-fx-cycle="off"] .think.sm{animation:none}
+/* breathe: slow brightness and glow cycles */
+:root[data-fx-breathe="off"] .ui-q-bar .ui-q-glow,:root[data-fx-breathe="off"] .ui-q-bar i.on,
+:root[data-fx-breathe="off"] .upd-new,:root[data-fx-breathe="off"] .slash-hint .sa.want{animation:none}
+/* pulse: blinking states and busy marks become steady */
+:root[data-fx-pulse="off"] .ss-st.b:after,:root[data-fx-pulse="off"] .cells .smk.b,
+:root[data-fx-pulse="off"] .addhost .hbusy,:root[data-fx-pulse="off"] .ag-dot,
+:root[data-fx-pulse="off"] .warn-tri,:root[data-fx-pulse="off"] .rig-st.rebooting{animation:none}
+:root[data-fx-pulse="off"] .ag-init{animation:none;opacity:1}
+/* scan: the light that runs over a control on hover */
+:root[data-fx-scan="off"] .tr-btn.ss-new:hover:after,:root[data-fx-scan="off"] .tr-btn.wt:hover .ln:after,
+:root[data-fx-scan="off"] .tr-btn.repo:hover .tab:after,:root[data-fx-scan="off"] .ui-q-row:hover .ui-q-scan,
+:root[data-fx-scan="off"] .plate.sec:hover .sh-scan{animation:none}
+/* reveal: entrances of new chat messages and agent rows, a dialog's boot beam */
+:root[data-fx-reveal="off"] .msg-enter,:root[data-fx-reveal="off"] .msg-enter>*,
+:root[data-fx-reveal="off"] .ag-row.ag-enter,:root[data-fx-reveal="off"] .ag-row.ag-enter:before,
+:root[data-fx-reveal="off"] .ag-row.ag-reveal,:root[data-fx-reveal="off"] .ag-row.ag-reveal>*{animation:none}
+:root[data-fx-reveal="off"] .rv-beam{display:none}
+/* glow: neon light round markers, hovered controls, badges and the working glyph (static,
+   so reduced motion keeps it; a family without glow has none) */
+:root[data-fx-glow="off"] .ui-q-glow{display:none}
+:root[data-fx-glow="off"] :is(.wt-dia.on,.tr-btn.ss-new:hover .nl,.tr-btn.wt:hover .tab:before,.tr-btn.repo:hover .tab:before,.tr-btn.repo:hover .acc,.ag-dot,.upd-new,.veil.zoom img,.plate.sec:hover:before){box-shadow:none}
+:root[data-fx-glow="off"] :is(.tr-btn.wt:hover .tab,.tr-btn.repo:hover .tab,.upc-ref a:hover,.plate.sec:hover .sh-t){text-shadow:none}
+:root[data-fx-glow="off"] :is(.tr-btn.wt .ln:after,.think){filter:none}
+/* ink: brushwork that moves, only in a family that has it (the rules match nothing while it is
+   off). Hover lets the ink seep in, a selection and the active tab are drawn once, left to right,
+   a panel's fill and a new message appear as a wash. Nothing waits for it: the element is there
+   and answers the pointer from the first frame. */
+:root[data-fx-ink="on"] .row:after,:root[data-fx-ink="on"] .ss:after,:root[data-fx-ink="on"] .hk:before,:root[data-fx-ink="on"] .rp-hd:before,
+:root[data-fx-ink="on"] .ui-shape::before{transition:background-color .32s ease-out,border-color .32s ease-out}
+:root[data-fx-ink="on"] :is(.menu-item,.slash-it,.cm-opt,.xfer-row,.srv-menu button,.sec-menu button,.ag-row){transition:background-color .26s ease-out,border-color .26s ease-out,color .26s ease-out}
+:root[data-fx-ink="on"] :is(.row.sel,.ss.sel):after,:root[data-fx-ink="on"] .rp-hd.sel:before{animation:ink-draw .5s cubic-bezier(.3,.7,.25,1)}
+:root[data-fx-ink="on"] :is(.tab.on,.vtab.on){animation:ink-underline .45s cubic-bezier(.3,.7,.25,1) both}
+:root[data-fx-ink="on"] :is(.menu,.palette,.srv-menu,.slash-pop,.model-pop,.sec-menu),:root[data-fx-ink="on"] .dlgbox:before{animation:ink-in .26s ease-out both}
+:root[data-fx-ink="on"] .msg-enter .bub:after{animation:ink-in .6s ease-out both}
+/* The stroke is drawn by uncovering it left to right: its mask (three parts in Zen) keeps its own sizes. */
+@keyframes ink-draw{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes ink-underline{from{background-size:0% var(--stroke-active-height),100% 100%}to{background-size:var(--stroke-active-width) var(--stroke-active-height),100% 100%}}
+@keyframes ink-in{from{opacity:0}}
+/* drift: the mist over a panel's picture clears once when the picture appears, then stands */
+:root[data-fx-drift="on"] .hacks:before{animation:mist-clear 7s ease-out both}
+/* ink (ZEN-FIX-03 #33): a working session's mark breathes softly; off, it stands */
+:root[data-fx-ink="on"] .cells .smk.w{animation:smk-breathe 3.4s ease-in-out infinite}
+@keyframes smk-breathe{50%{opacity:.66}}
+@keyframes mist-clear{from{opacity:1;transform:translateX(-4%)}}
+.ask-from{display:flex;flex-direction:column;gap:4px}

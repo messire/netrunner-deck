@@ -1,0 +1,30 @@
+/* the sidebar's panels. */
+/* Sidebar panels (#37): RUNS, IDENTITIES and ACTIVITY MATRIX each hold their header, body and
+   actions on one backing (panel-fill, panel-mask) with the theme's frame drawn over it
+   (panel-frame: Netrunner's corner strokes, broken sides and cut corner; Zen's closing brush line).
+   Folded, only the header and its compact indication stay: no backing, no frame. Decor takes no clicks. */
+.spanel{position:relative;isolation:isolate;padding:0 var(--panel-pad-x) var(--panel-pad-bottom)}
+.spanel+.spanel{margin-top:var(--panel-gap)}
+.spanel.open:before,.spanel.open:after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none}
+.spanel.open:before{background:var(--panel-fill);clip-path:polygon(0 0,100% 0,100% calc(100% - var(--panel-cut)),calc(100% - var(--panel-cut)) 100%,0 100%);mask:var(--panel-mask)}
+.spanel.open:after{background:var(--panel-frame)}
+.spanel>.plate-row{margin:0 calc(-1 * var(--panel-pad-x))}
+.spanel>.plate-row>.plate.sec{gap:8px;margin:0 0 8px;padding:0 12px 0 var(--panel-head-pad);background:var(--stroke-heading) left bottom/100% var(--stroke-heading-height) no-repeat,var(--panel-head-line)}
+.spanel>.plate-row>.plate.sec:before{background:var(--panel-head-fill)}
+.spanel>.plate-row>.plate.sec:hover:before{background-color:var(--section-fill-hover)}
+.spanel>.plate-row>.plate.sec .sh-t{flex:var(--panel-title-grow) 1 auto;align-self:stretch;display:flex;align-items:center;box-sizing:border-box;padding:0 calc(var(--panel-title-slant) + var(--panel-title-pad) + var(--panel-title-tail)) 0 var(--panel-title-pad);background:var(--panel-title-fill);color:var(--panel-title-ink);font-family:var(--panel-title-font);font-size:var(--panel-title-size);font-weight:var(--panel-title-weight);clip-path:polygon(0 0,100% 0,calc(100% - var(--panel-title-slant)) 100%,0 100%);mask:var(--panel-title-mask)}
+/* The panel's seal (#54): after the title, on the rule; none and no size where the theme has no seals. */
+.spanel .sh-rule.seal-runs{--sh-seal:var(--panel-seal-runs)}.spanel .sh-rule.seal-identities{--sh-seal:var(--panel-seal-identities)}.spanel .sh-rule.seal-map{--sh-seal:var(--panel-seal-map)}
+.spanel .sh-rule{position:relative}
+.spanel .sh-rule:before{content:"";position:absolute;left:2px;top:50%;width:var(--panel-seal-size);height:var(--panel-seal-size);transform:translateY(-50%) rotate(-3deg);background:var(--seal-ink);mask:var(--sh-seal) center/100% 100% no-repeat;pointer-events:none}
+.spanel>.plate-row>.plate.sec:hover .sh-t{text-shadow:none;filter:brightness(1.12)}
+.sh-rule{display:none}
+.spanel .sh-rule{display:block;flex:1 1 auto;min-width:max(6px,calc(var(--panel-seal-size) + 6px));height:1px;background:var(--panel-rule)}
+.spanel .plate.sec .md{margin-left:0}
+.spanel>.plate-row>.fold-stats{margin:0 var(--panel-pad-x) 6px}
+.bio:not(.fold):not(.off){--bc:var(--card-active-frame)}
+.tr-btn.repo .ln{opacity:var(--create-side-weight)}
+@media (prefers-reduced-motion: reduce){
+  .arr,.plate.sec:before,.plate.sec .sh-t{transition:none}
+  .plate.sec:hover .sh-scan{animation:none}
+}

@@ -429,7 +429,7 @@ describe("the source scans fire on planted samples", () => {
 
 describe("one implementation", () => {
   const src = new URL("../", import.meta.url);
-  const screens = readFileSync(new URL("styles.css", src), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const screens = readdirSync(new URL("styles/", src)).map((f) => readFileSync(new URL(`styles/${f}`, src), "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
   const all = readdirSync(src, { recursive: true, encoding: "utf8" }).map((f) => f.replace(/\\/g, "/")).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
   const tsx = all.filter((f) => f.endsWith(".tsx"));
   const read = (f: string) => readFileSync(new URL(f, src), "utf8");

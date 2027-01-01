@@ -1,0 +1,60 @@
+/* menus, the palette, the view tabs, prompts and the dialog's box. */
+/* Chamfered frames (.menu, .palette, .srv-menu, .prefs): clip-path cuts the CSS border off the
+   chamfer, so a 225deg gradient paints the 1px diagonal edge; stop = chamfer*0.7071 - 0.4px. */
+.menu{position:fixed;z-index:50;min-width:220px;background:linear-gradient(225deg,var(--line-accent) calc(var(--cut-plate) * 6.7 / 10),var(--surface-panel) calc(var(--cut-plate) * 6.7 / 10));border:1px solid var(--line-accent);box-shadow:var(--shadow-menu);padding:4px 0;font-size:var(--size-label);letter-spacing:var(--tracking-label);user-select:none;clip-path:polygon(0 0,calc(100% - var(--cut-plate)) 0,100% var(--cut-plate),100% 100%,0 100%)}
+.menu-title{padding:6px 12px 4px;color:var(--text-muted);font:var(--size-caption) var(--font-mono);letter-spacing:var(--tracking-heading);border-bottom:var(--border-hairline) solid var(--line-default);margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
+.menu-item{display:flex;justify-content:space-between;gap:18px;padding:6px 12px;color:var(--text-default);cursor:pointer;white-space:nowrap}
+.menu-item:hover,.menu-item.cur{background:var(--interactive-hover-bg);color:var(--text-accent)}
+.menu-item .hint{color:var(--text-muted);font:var(--size-caption) var(--font-mono);letter-spacing:var(--tracking-meta)}
+.menu-item.danger{color:var(--warning)}
+.menu-item.danger.armed{background:var(--danger-bg);color:var(--danger);font-weight:var(--weight-heavy)}
+.menu-item.off{color:var(--text-muted);cursor:default}
+.menu-item.off:hover{background:transparent;color:var(--text-muted)}
+.menu-item .num{display:inline-block;min-width:22px;color:var(--text-muted);font:var(--size-meta) var(--font-mono);margin-right:6px}
+.palette-backdrop{position:fixed;inset:0;z-index:40;background:var(--overlay-scrim-soft);display:flex;justify-content:center;align-items:flex-start;padding-top:12vh}
+.palette{width:min(640px,80vw);background:linear-gradient(225deg,var(--line-accent) calc(var(--cut-panel) * 9.5 / 14),var(--surface-panel) calc(var(--cut-panel) * 9.5 / 14));border:1px solid var(--line-accent);box-shadow:var(--shadow-palette);padding:10px 0 6px;font-size:var(--size-text);letter-spacing:var(--tracking-label);user-select:none;clip-path:polygon(0 0,calc(100% - var(--cut-panel)) 0,100% var(--cut-panel),100% 100%,0 100%)}
+.palette-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 12px 8px}
+/* .palette-input is a .ui-field (src/ui/ui.css): the screen sets its size only */
+.palette-input{display:block;width:calc(100% - 24px);margin:0 12px 6px;padding:7px 10px;font-size:var(--size-field-large)}
+.palette-list{max-height:52vh;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+.keys .o{color:var(--status-run-blocked)}
+/* titlebar view tabs (DECK / ARCHIVE) */
+.vtabs{display:flex;align-items:stretch;height:100%}
+/* Parallelogram tabs: every tab slants on both sides, so the active one's
+   slanted end always meets the next tab's slanted start. The first keeps a
+   straight left edge against the window corner. */
+.vtab{display:flex;align-items:center;padding:0 16px 0 18px;color:var(--text-label);background:none;border:0;cursor:pointer;clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%);margin-right:-8px;font:inherit;font-weight:var(--weight-black);letter-spacing:var(--tracking-display)}
+.vtab:first-child{padding-left:10px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
+.vtab.on{background:var(--stroke-active) left bottom/var(--stroke-active-width) var(--stroke-active-height) no-repeat,var(--view-current-fill);color:var(--view-current-ink);pointer-events:none}
+.vtab:not(.on):hover{color:var(--text-default)}
+/* A view's sign before its name: the theme's glyph as text, or a seal per view (chosen by the view's id) in its place. */
+.vseal{display:inline-block;min-width:var(--seal-size);min-height:var(--seal-size);vertical-align:var(--seal-lift);background:var(--seal-ink);mask:var(--seal-mark) center/contain no-repeat}
+.vseal:before{content:var(--view-glyph)}
+.vseal[data-view=deck]{--seal-mark:var(--seal-deck)}.vseal[data-view=loadout]{--seal-mark:var(--seal-loadout)}.vseal[data-view=uplink]{--seal-mark:var(--seal-uplink)}.vseal[data-view=archive]{--seal-mark:var(--seal-archive)}
+/* archive view: repo › worktree › session rows */
+.archive{grid-column:1/-1;overflow:auto;padding:12px 18px;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent;font-size:var(--size-text)}
+.arc-head{display:flex;align-items:center;gap:16px;margin-bottom:10px}
+.arc-head .micro{font-size:var(--size-label)}
+.arc-empty{margin-top:40px;text-align:center;color:var(--text-muted);letter-spacing:var(--tracking-display);font-size:var(--size-title)}
+.asel{font:var(--size-field) var(--font-mono);letter-spacing:var(--tracking-label);padding:3px 6px;margin-left:6px;border:var(--border-hairline) solid var(--line-field);color:var(--text-muted);background:var(--surface-panel);cursor:pointer}
+.asel:hover{border-color:var(--line-quiet);color:var(--text-accent)}
+.ss.as .desc{flex:1;min-width:0;line-height:var(--leading-field);color:var(--text-default)}
+.ss.as .ac-name{min-width:0;overflow-wrap:anywhere;font-family:var(--font-text);font-weight:var(--weight-strong);color:var(--entity-repo)}
+.ss.as .ac-name.none{font:var(--size-code)/20px var(--font-mono);color:var(--text-muted)}
+.ss.as .desc.pending{color:var(--status-archive-pending);font-style:italic}
+.ss.as .desc.failed{color:var(--status-archive-failed)}
+.ss.as .desc.none{color:var(--text-muted)}
+.ss.as .desc.prompt{opacity:.85}
+.arc-q{width:320px;background:var(--surface-field-translucent);border:var(--border-hairline) solid var(--line-field);color:var(--text-default);font:var(--size-text) var(--font-text);padding:5px 9px;outline:none}
+.arc-q:focus{border-color:var(--focus-field)}
+/* in-app prompt (archive groups) */
+.veil{position:fixed;inset:0;z-index:50;background:var(--overlay-scrim);display:grid;place-items:center;backdrop-filter:blur(2px)}
+/* Dialog: chamfered box whose 1px red edge follows the chamfer (border colour outside, fill 1px inside — the shadow would be clipped anyway). */
+.dlgbox{position:relative;isolation:isolate;min-width:380px;background:var(--dialog-frame);padding:17px 19px 15px;clip-path:polygon(0 0,calc(100% - var(--cut-panel)) 0,100% var(--cut-panel),100% 100%,var(--cut-panel) 100%,0 calc(100% - var(--cut-panel)))}
+.dlgbox:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--dialog-paper);mask:var(--mask-dialog);clip-path:polygon(0 0,calc(100% - calc(var(--cut-panel) * 13.6 / 14)) 0,100% calc(var(--cut-panel) * 13.6 / 14),100% 100%,calc(var(--cut-panel) * 13.6 / 14) 100%,0 calc(100% - calc(var(--cut-panel) * 13.6 / 14)))}
+.veil>.dlgbox{filter:drop-shadow(var(--shadow-dialog))}
+/* the theme's small seal in the paper's top right corner, under the text */
+.dlgbox:after{content:"";position:absolute;top:10px;right:12px;z-index:-1;width:var(--dialog-seal-size);height:var(--dialog-seal-size);background:var(--dialog-seal) center/contain no-repeat;pointer-events:none}
+.dlgt{color:var(--text-heading);font-weight:var(--weight-black);letter-spacing:var(--tracking-display);margin-bottom:12px}
+.dlga{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:14px}
+.arc-q.wide{width:100%;font-size:var(--size-field-prompt);padding:8px 10px}

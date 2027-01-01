@@ -5,7 +5,7 @@ One implementation per role. Controls: `Button` / `IconButton`, `Tag` / `Badge`,
 `ActionCard` / `CardActions`, `Notice`, `ServerSection`, `NodeSection`. Behaviour without a
 look: `createArmed` (with its `confirm` button props), the dialog key rules, `focusSoon`,
 `cursorAfter` / `digitPick` / `choiceAfter`, `listenOutsidePress`. Components: `src/ui/`. Look: `src/ui/ui.css` for the buttons, fields,
-marks and quota bar; the frames still read their rules from `src/styles.css` under
+marks and quota bar; the frames still read their rules from `src/styles/` under
 their old class names (the colour and token move is #18). The registry at the end
 lists every family found, where it is used and what stayed apart.
 

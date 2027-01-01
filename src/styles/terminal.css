@@ -1,0 +1,48 @@
+/* xterm, the CLI's input, the key bar, dialogue bubbles over the grid. */
+.chat .pane-body{grid-template-rows:1fr auto auto auto auto}
+.xterm-host{min-height:0;min-width:0;overflow:hidden;padding:6px 12px 2px 14px;user-select:text}
+.xterm-host .xterm{height:100%}
+/* browser text selection in the chat (see TerminalView: xterm's drag-select is stopped there) */
+.xterm-host .xterm,.xterm-host .xterm-screen,.xterm-host .xterm-rows,.xterm-host .xterm-rows *{user-select:text;-webkit-user-select:text;cursor:text}
+.xterm-host .xterm-rows ::selection{background:var(--selection-text-bg);color:inherit}
+.xterm-host .xterm-rows .xterm-fg-16::selection{background:transparent}
+/* The CLI's input box, pinned under the chat; same grid, no scrollback. */
+.xterm-input{min-width:0;overflow:hidden;padding:4px 12px 6px 14px;border-top:var(--border-hairline) solid var(--line-default);user-select:text}
+.xterm-input .xterm .xterm-viewport{overflow:hidden}
+/* The chat scrollbar matches the sidebar: thin, line-coloured thumb on a transparent track. */
+.xterm .xterm-viewport{scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+/* xterm.css's own #000 / #FFF: the viewport (xterm sets its theme background inline over it) and the IME composition box. */
+.xterm .xterm-viewport{background-color:var(--term-background)}
+.xterm .composition-view{background:var(--term-composition-bg);color:var(--term-composition-fg)}
+.empty{display:grid;place-items:center;color:var(--text-muted);letter-spacing:var(--tracking-display)}
+.offline{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);max-width:70%;overflow-wrap:anywhere;border:var(--border-hairline) solid var(--danger);color:var(--text-danger);background:var(--surface-banner-danger);padding:6px 14px;font:var(--size-code) var(--font-mono);letter-spacing:var(--tracking-label);line-height:1.2}
+/* key bar */
+.keys{grid-column:1/-1;display:flex;align-items:center;gap:22px;padding:0 14px;border-top:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 100% 0 0 0/var(--rule-bar-width) 0 0 0/calc(var(--rule-bar-width) / 2) 0 0 0 stretch;background:var(--surface-chrome);font-size:var(--size-label);letter-spacing:var(--tracking-heading);color:var(--text-default);white-space:nowrap}
+.keys b{display:inline-block;min-width:20px;text-align:center;border:var(--border-hairline) solid var(--line-accent);color:var(--text-accent);font-weight:var(--weight-heavy);padding:0 5px;margin-right:6px;font-size:var(--size-meta)}
+.keys .right{margin-left:auto;display:flex;gap:18px;font:var(--size-code) var(--font-mono);color:var(--text-muted)}
+/* dialogue frames drawn under the text by xterm decorations */
+.xterm .xterm-decoration-container{overflow:visible}
+/* xterm's DOM renderer paints decorations (z 6) above the row text; the rows
+   go above the bottom layer so an opaque bubble fill never hides the text. */
+.xterm .xterm-rows{position:relative;z-index:7}
+/* …and the bubbles go under xterm's selection layer (z 1), so a selection
+   is painted the same inside and outside a bubble. */
+.xterm-screen .xterm-decoration-container .xterm-decoration.dlg{z-index:0}
+/* Frame edges sit on the text grid: left border at column 0, right border at the last cell of the block, so full-width frames and the CLI rules start and end on the same lines. */
+/* Chat bubbles over the terminal grid (Cyberpunk 2077 phone): each buffer row
+   of a block is one decoration; the element's background is the border
+   colour, clipped to the bubble outline, and :before paints the fill 1px
+   inside — so the chamfers (top-right of the first row, bottom-left of the
+   last) carry a real diagonal border. */
+.xterm .dlg{box-sizing:border-box;pointer-events:none;overflow:visible;position:absolute}
+/* The fill lies on the terminal's own ground, so a translucent fill (Zen) tints the page and never the border colour under it. */
+.xterm .dlg:before{content:"";position:absolute;inset:0 1px;background:linear-gradient(var(--bub),var(--bub)),var(--term-background)}
+.xterm .dlg-agent{--bub:var(--xterm-bubble-agent-fill);--bubb:var(--entity-agent);background:var(--bubb)}
+.xterm .dlg-user{--bub:var(--xterm-bubble-user-fill);--bubb:var(--entity-user);background:var(--bubb)}
+.xterm .dlg-top,.xterm .dlg-only{clip-path:polygon(0 0,calc(100% - var(--cut-row)) 0,100% var(--cut-row),100% 100%,0 100%)}
+.xterm .dlg-top:before,.xterm .dlg-only:before{top:1px;clip-path:polygon(0 0,calc(100% - var(--cut-row)) 0,100% var(--cut-row),100% 100%,0 100%)}
+.xterm .dlg-bottom{clip-path:polygon(0 0,100% 0,100% 100%,var(--cut-row) 100%,0 calc(100% - var(--cut-row)))}
+.xterm .dlg-bottom:before{bottom:1px;clip-path:polygon(0 0,100% 0,100% 100%,var(--cut-row) 100%,0 calc(100% - var(--cut-row)))}
+.xterm .dlg-only{clip-path:polygon(0 0,calc(100% - var(--cut-row)) 0,100% var(--cut-row),100% 100%,var(--cut-row) 100%,0 calc(100% - var(--cut-row)))}
+.xterm .dlg-only:before{top:1px;bottom:1px;clip-path:polygon(0 0,calc(100% - var(--cut-row)) 0,100% var(--cut-row),100% 100%,var(--cut-row) 100%,0 calc(100% - var(--cut-row)))}
+.xterm .dlg-top:after,.xterm .dlg-only:after{content:attr(data-who);position:absolute;right:14px;top:2px;padding:0 4px;font:var(--size-micro) var(--font-mono);letter-spacing:var(--tracking-heading);color:var(--bubb);opacity:.85}

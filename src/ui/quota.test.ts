@@ -230,7 +230,7 @@ describe("glitch frames", () => {
 
 describe("motion policy", () => {
   const ui = css;
-  const styles = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../styles/motion.css", import.meta.url), "utf8");
   it("reduced motion stops the bar's glitch, breathing and scan; its glow (light, not motion) stays", () => {
     expect(effectivePolicy(netrunner.variants.dark!.motion, true)).toMatchObject({ glitch: false, breathe: false, scan: false, glow: true });
   });

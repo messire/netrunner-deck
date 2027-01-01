@@ -1,0 +1,9 @@
+/* type roles. */
+/* ---- type roles --------------------------------------------------------------- */
+.logo,.vtab,.plate,.th,.row .nm,.bio .acc,.bio .tag,.hsec,.zone,.dlgt,.chat-blocked,.hvh .nm,.tab{font-family:var(--font-display);font-weight:var(--weight-display)}
+.row .nm,.vtab,.logo{font-weight:var(--weight-display)}
+/* reading text */
+.msg .bub,.chat-input textarea,.chat-hl,.mdtext,.hmd,.ss.as .desc,.hdesc,.msg.sys{font-family:var(--font-text)}
+.msg .bub{font-size:var(--size-message-reading);line-height:var(--leading-message)}
+.msg .who,.fold b,.tool-head b{font-family:var(--font-text);font-weight:var(--weight-extra);letter-spacing:calc(var(--tracking-label) * .2)}
+.mdtext code,.mdtext pre,.tool-io,.hraw,.utext code{font-family:var(--font-mono)}
