@@ -191,20 +191,20 @@ export default function Prefs(p: {
 
   return (
     <div class="palette-backdrop prefs-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div ref={panel} class="prefs" role="dialog" aria-modal="true" aria-label={lexicon.sections.deckConfig} onKeyDown={onKey}>
+      <div ref={panel} class="prefs ui-pop" role="dialog" aria-modal="true" aria-label={lexicon.sections.deckConfig} onKeyDown={onKey}>
         <nav class="pnav">
           <div class="h">{lexicon.sections.deckConfig}</div>
-          <a class={section() === "servers" ? "on" : ""} aria-current={section() === "servers" ? "page" : undefined} onClick={() => setSection("servers")}>{lexicon.sections.nodes}</a>
-          <a class={section() === "connections" ? "on" : ""} aria-current={section() === "connections" ? "page" : undefined} onClick={() => setSection("connections")}>{lexicon.sections.connections}</a>
-          <a class={section() === "secrets" ? "on" : ""} aria-current={section() === "secrets" ? "page" : undefined} onClick={() => setSection("secrets")}>{lexicon.sections.keyVault}</a>
-          <a class={section() === "chat" ? "on" : ""} aria-current={section() === "chat" ? "page" : undefined} onClick={() => setSection("chat")}>{lexicon.sections.comms}</a>
-          <a class={section() === "accounts" ? "on" : ""} aria-current={section() === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>{lexicon.sections.identities}</a>
-          <a class={section() === "appearance" ? "on" : ""} aria-current={section() === "appearance" ? "page" : undefined} onClick={() => setSection("appearance")}>{lexicon.sections.appearance}</a>
-          <a class={section() === "notifications" ? "on" : ""} aria-current={section() === "notifications" ? "page" : undefined} onClick={() => setSection("notifications")}>{lexicon.sections.alerts}</a>
-          <a class={section() === "ice" ? "on" : ""} aria-current={section() === "ice" ? "page" : undefined} onClick={() => setSection("ice")}>{lexicon.sections.ice}</a>
-          <a class={section() === "cyberware" ? "on" : ""} aria-current={section() === "cyberware" ? "page" : undefined} onClick={() => setSection("cyberware")}>{lexicon.sections.cyberware}</a>
-          <a class={section() === "rig" ? "on" : ""} aria-current={section() === "rig" ? "page" : undefined} onClick={() => setSection("rig")}>{lexicon.sections.rigControl}<Show when={rebootPending()}><Warn title={wording.rig.waits} /></Show></a>
-          <a class={section() === "updates" ? "on" : ""} aria-current={section() === "updates" ? "page" : undefined} onClick={() => setSection("updates")}>{lexicon.sections.updates}<Show when={p.updates.pending()}><Warn title={lexicon.messages.update.available} /></Show></a>
+          <a class={`ui-row ${section() === "servers" ? "sel" : ""}`} aria-current={section() === "servers" ? "page" : undefined} onClick={() => setSection("servers")}>{lexicon.sections.nodes}</a>
+          <a class={`ui-row ${section() === "connections" ? "sel" : ""}`} aria-current={section() === "connections" ? "page" : undefined} onClick={() => setSection("connections")}>{lexicon.sections.connections}</a>
+          <a class={`ui-row ${section() === "secrets" ? "sel" : ""}`} aria-current={section() === "secrets" ? "page" : undefined} onClick={() => setSection("secrets")}>{lexicon.sections.keyVault}</a>
+          <a class={`ui-row ${section() === "chat" ? "sel" : ""}`} aria-current={section() === "chat" ? "page" : undefined} onClick={() => setSection("chat")}>{lexicon.sections.comms}</a>
+          <a class={`ui-row ${section() === "accounts" ? "sel" : ""}`} aria-current={section() === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>{lexicon.sections.identities}</a>
+          <a class={`ui-row ${section() === "appearance" ? "sel" : ""}`} aria-current={section() === "appearance" ? "page" : undefined} onClick={() => setSection("appearance")}>{lexicon.sections.appearance}</a>
+          <a class={`ui-row ${section() === "notifications" ? "sel" : ""}`} aria-current={section() === "notifications" ? "page" : undefined} onClick={() => setSection("notifications")}>{lexicon.sections.alerts}</a>
+          <a class={`ui-row ${section() === "ice" ? "sel" : ""}`} aria-current={section() === "ice" ? "page" : undefined} onClick={() => setSection("ice")}>{lexicon.sections.ice}</a>
+          <a class={`ui-row ${section() === "cyberware" ? "sel" : ""}`} aria-current={section() === "cyberware" ? "page" : undefined} onClick={() => setSection("cyberware")}>{lexicon.sections.cyberware}</a>
+          <a class={`ui-row ${section() === "rig" ? "sel" : ""}`} aria-current={section() === "rig" ? "page" : undefined} onClick={() => setSection("rig")}>{lexicon.sections.rigControl}<Show when={rebootPending()}><Warn title={wording.rig.waits} /></Show></a>
+          <a class={`ui-row ${section() === "updates" ? "sel" : ""}`} aria-current={section() === "updates" ? "page" : undefined} onClick={() => setSection("updates")}>{lexicon.sections.updates}<Show when={p.updates.pending()}><Warn title={lexicon.messages.update.available} /></Show></a>
         </nav>
         <Show when={section() === "appearance"}>
           <div class="pbody">

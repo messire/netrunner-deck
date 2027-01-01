@@ -22,7 +22,7 @@ export default function CuratorView(p: { cat: Catalog; modeToggle: JSX.Element; 
   const ids = createMemo(() => p.cat.nodes().filter((n) => n.curator.is === "here" || n.curator.is === "lost").map((n) => n.id), undefined, { equals: (a, b) => a.join("\n") === b.join("\n") });
   return (
     <section class="archive harness cv">
-      <div class="arc-head"><span class="plate">{lexicon.sections.loadout}</span>{p.modeToggle}<span class="micro">{w().about}</span></div>
+      <div class="arc-head"><span class="ui-region-t">{lexicon.sections.loadout}</span>{p.modeToggle}<span class="micro">{w().about}</span></div>
       <div class="hview cu"><For each={ids()}>{(id) => <Show when={p.cat.nodes().find((n) => n.id === id)}>{(n) => <NodeCurator n={n()} cat={p.cat} onRole={(r, v) => p.onRole(id, r, v)} />}</Show>}</For></div>
     </section>
   );

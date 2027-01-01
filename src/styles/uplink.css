@@ -1,29 +1,23 @@
 /* UPLINK. */
-/* ---- uplink view ------------------------------------------------------------------ */
-/* A pull: .rp-hd frame (name over path, as in HARNESS), the branch on a
-   small .wt-tab, the range FROM → TO, then commits / date / remove at the
-   right. Commits: .ss.as rows on PR / DESCRIPTION / AUTHOR / DATE; the last
-   column stands under the remove button so the dates line up. */
+/* A pull: a repository's row (name over path, as in the loadout), its branch after the name, the range
+   FROM → TO, then commits / date / remove at the right. Commits: .ss.as rows on PR / DESCRIPTION /
+   AUTHOR / DATE; the last column stands under the remove button so the dates line up. */
 .uplink{--up-author:150px;--up-x:30px}
 .ac-head.upc,.ss.as.upc{grid-template-columns:var(--ac-id) minmax(0,1fr) var(--up-author) var(--ac-when) var(--up-x)}
 .ac-head.upc{padding-left:30px}
-.upl{margin-bottom:10px}
+.upl{margin-bottom:6px}
 .rp-hd.upd-hd{gap:10px;cursor:default}
 .upd-t{display:flex;align-items:center;gap:10px;min-width:0}
 .upd-t>.nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wt-tab.upd-br{height:18px;max-width:45%;flex:0 1 auto;padding:0 16px 0 7px;clip-path:polygon(0 0,calc(100% - var(--slant-branch)) 0,100% 100%,0 100%)}
+.wt-tab.upd-br{max-width:45%;flex:0 1 auto}
 .wt-tab.upd-br .nm{font-size:var(--size-label-small)}
-.upd-new{flex:none;font-size:var(--size-caption);font-family:var(--font-mono);font-weight:var(--weight-strong);letter-spacing:var(--tracking-heading);line-height:1;padding:2px 5px;color:var(--text-on-attention);background:var(--attention);box-shadow:0 0 6px var(--glow-attention);animation:q-lift1 3.2s ease-in-out infinite}
-.upd-range{flex:none;display:flex;align-items:center;gap:6px;padding:3px 8px;border:var(--border-hairline) solid var(--line-default);background:var(--surface-plate-quiet);font-size:var(--size-code);font-family:var(--font-mono)}
+.upd-new{flex:none;font-size:var(--size-caption);font-family:var(--font-mono);font-weight:var(--weight-strong);line-height:1;padding:2px 5px;color:var(--text-on-attention);background:var(--attention)}
+.upd-range{flex:none;display:flex;align-items:center;gap:6px;font-size:var(--size-code);font-family:var(--font-mono)}
 .upd-range .f{color:var(--status-sync-here)}.upd-range .t{color:var(--status-sync-there)}.upd-range i{font-style:normal;color:var(--text-muted)}
-.upd-list{margin-left:8px;padding:2px 0 2px 10px;border-left:var(--border-hairline) solid var(--line-connector)}
+.upd-list{margin-left:15px;padding:0 0 2px 6px;border-left:var(--border-hairline) solid var(--line-divider)}
 .upl.fresh .upd-list{border-left-color:var(--attention)}
-.upc-ref a{color:var(--text-link);text-decoration:none;border-bottom:var(--border-hairline) dotted var(--line-quiet);transition:color .2s,text-shadow .2s,border-color .2s}
-.upc-ref a:hover{color:var(--text-link-hover);border-color:var(--text-link);text-shadow:0 0 6px var(--glow-accent)}
+.upc-ref a{color:var(--text-link);text-decoration:none;border-bottom:var(--border-hairline) dotted var(--line-quiet);transition:color .2s,border-color .2s}
+.upc-ref a:hover{color:var(--text-link-hover);border-color:var(--text-link)}
 .upc-author{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-code);font-family:var(--font-mono);color:var(--text-muted)}
-.ss.as{transition:background-color .2s}
-.ss.as:after{transition:border-color .2s}
-@media (prefers-reduced-motion: reduce){.upd-new{animation:none}}
-.git{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);padding:0 5px;border:var(--border-hairline) solid currentColor;flex:none;letter-spacing:var(--tracking-meta);line-height:1;box-sizing:border-box;height:16px;display:inline-flex;align-items:center}
+.git{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);flex:none;line-height:1;display:inline-flex;align-items:center}
 .git.behind{color:var(--status-git-behind)}.git.ahead{color:var(--status-git-ahead)}
-.row.sel .git{color:var(--text-on-selected)!important;border-color:var(--text-on-selected)}

@@ -59,8 +59,8 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
 
   return (
     <div class="palette-backdrop">
-      <div ref={box} class="palette" onKeyDown={onKey}>
-        <div class="palette-head"><span class="plate" style="margin:0">{p.title}</span><span class="micro">{wording.commands.help(!!p.digits)}</span></div>
+      <div ref={box} class="palette ui-pop" onKeyDown={onKey}>
+        <div class="palette-head"><span class="ui-region-t">{p.title}</span><span class="micro">{wording.commands.help(!!p.digits)}</span></div>
         <input ref={input} class="ui-field palette-input" value={q()} onInput={(e) => type(e.currentTarget.value)} placeholder="type to filter…" spellcheck={false} />
         <div class="palette-list">
           <Show when={!shown().length}><div class="menu-item off">nothing matches</div></Show>

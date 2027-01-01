@@ -151,7 +151,7 @@ export default function QuickHacks(p: Props) {
     const facts = () => hackFacts(h, q.src.data?.harness);
     const about = { hack: h, facts };
     return (
-      <div class={`hk ${h.source}`} classList={{ missing: facts().missing }} onContextMenu={(e) => { if (p.onHackMenu) { e.preventDefault(); tip.hide(); p.onHackMenu(e, h, q.shown()); } }}>
+      <div class={`hk ${h.source}${p.view === "icons" ? "" : " ui-row"}`} classList={{ missing: facts().missing }} onContextMenu={(e) => { if (p.onHackMenu) { e.preventDefault(); tip.hide(); p.onHackMenu(e, h, q.shown()); } }}>
         <button class="hk-btn" data-hack={h.id} aria-label={wording.quickhacks.slotName(h.name, sharesName(h, q.shown()) ? facts().source : null, facts().missing)} aria-describedby={tip.describes(about)}
           {...tip.handlers(about)} onClick={() => { tip.hide(); runStart(h, q.src); }}>
           <Show when={p.view !== "text"}><HackIcon icon={h.icon} size={p.view === "icons" ? "tile" : "line"} /></Show>

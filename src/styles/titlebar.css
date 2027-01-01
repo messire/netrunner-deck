@@ -1,12 +1,5 @@
 /* the window's top bar. */
 /* titlebar */
 .titlebar{grid-column:1/-1;display:flex;align-items:center;gap:16px;padding:0 0 0 12px;background:var(--surface-chrome);border-bottom:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 0 0 100% 0/0 0 var(--rule-bar-width) 0/0 0 calc(var(--rule-bar-width) / 2) 0 stretch}
-.logo{background:var(--logo-fill);color:var(--logo-ink);font-weight:var(--weight-black);letter-spacing:var(--tracking-display);padding:4px 14px 4px 10px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%);pointer-events:none}
-/* the family's brand mark (a seal, a sigil) before the name; 0px wide when the family has none */
-.logo:before{content:"";display:inline-block;vertical-align:middle;width:var(--brand-mark-size);height:var(--brand-mark-size);margin-right:var(--brand-mark-gap);background:var(--brand-mark) center/contain no-repeat}
-.zone{display:flex;align-items:center;gap:10px;font-weight:var(--weight-strong);letter-spacing:var(--tracking-label);font-size:var(--size-label);padding:0 16px;height:100%;border-right:var(--border-hairline) solid var(--line-default);font-family:var(--font-display)}
-.zone .pct{font:var(--size-figure) var(--font-mono);letter-spacing:0}
-.clock{padding:0 16px;font:var(--size-figure) var(--font-mono);color:var(--text-accent);white-space:nowrap}
-.zone i{width:12px;height:12px;display:inline-block;border:var(--border-bar) solid currentColor;transform:rotate(45deg)}
-.zone.safe{color:var(--success)}.zone.public{color:var(--info)}.zone.restricted{color:var(--warning)}.zone.danger{color:var(--danger)}
-.win{display:flex;height:100%}.win button{width:44px;height:100%;background:none;border:0;color:var(--text-muted);font-size:var(--size-glyph-chrome);cursor:pointer}.win button:hover{background:var(--interactive-hover-chrome);color:var(--text-default)}.win button:last-child:hover{background:var(--danger);color:var(--text-on-danger)}
+.clock{padding:0 12px;font:var(--size-figure) var(--font-mono);color:var(--text-accent);white-space:nowrap}
+.win{display:flex;height:100%}.win button{width:40px;height:100%;background:none;border:0;color:var(--text-muted);font-size:var(--size-glyph-chrome);cursor:pointer}.win button:hover{background:var(--interactive-hover-chrome);color:var(--text-default)}.win button:last-child:hover{background:var(--danger);color:var(--text-on-danger)}

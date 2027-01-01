@@ -1459,7 +1459,7 @@ export default function App() {
         sections={sections()}
         empty={servers() && !connected().length ? () => (
           <div class="first-run">
-            <div class="plate">{wording.firstRun.title}</div>
+            <div class="ui-region-t">{wording.firstRun.title}</div>
             <For each={offered()} fallback={<div class="row micro">{servers()?.scanned ? wording.firstRun.none : wording.firstRun.looking}</div>}>{(s) => (
               <div class="row" title={s.status.error ?? s.address} onClick={() => connectServer(s.id)}>
                 <span class={`dot ${dotOf(s)}`} />

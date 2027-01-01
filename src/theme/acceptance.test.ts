@@ -131,7 +131,7 @@ describe("no screen restyles a shared control", () => {
   const shared = sharedClasses(ui);
 
   it("the scans fire on planted samples", () => {
-    expect(shared.has("ui-btn") && shared.has("ui-field") && shared.has("ui-choice") && shared.has("ui-q-bar")).toBe(true);
+    expect(shared.has("ui-btn") && shared.has("ui-field") && shared.has("ui-seg") && shared.has("ui-q-bar")).toBe(true);
     const s = new Set(["ui-btn", "ui-badge", "ui-field"]);
     expect(sharedOverrides(".archive .ui-btn{color:var(--danger)}", s)).toEqual([".archive .ui-btn{color}"]);
     expect(sharedOverrides(".prefs td>.ui-badge.x{border-color:var(--line-default);margin:0}", s)).toEqual([".prefs td>.ui-badge.x{border-color}"]);

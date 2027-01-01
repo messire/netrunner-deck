@@ -1092,18 +1092,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         <Show when={p.onTerminal}>{(t) => <Button title="raw terminal (prompts, menus, the CLI itself)" onClick={t()}>TERM</Button>}</Show>
       </div>
       <Reveal as="menu" when={headless() && modeMenu()}>
-        <div class="model-pop mode-pop" onMouseLeave={() => setModeMenu(false)}>
+        <div class="model-pop mode-pop ui-pop is-scroll" onMouseLeave={() => setModeMenu(false)}>
           <For each={PERMISSION_MODES}>{(m) => (
-            <div class={`slash-it ${m === agentMode() ? "cur" : ""}`} onClick={() => { setModeMenu(false); void setAgent({ permission_mode: m }); }}>
+            <div class={`slash-it ui-row ${m === agentMode() ? "cur" : ""}`} onClick={() => { setModeMenu(false); void setAgent({ permission_mode: m }); }}>
               <span class="sn">{MODE_TITLE[m]}</span><span class="sd">{MODE_HINT[m]}</span>
             </div>
           )}</For>
         </div>
       </Reveal>
       <Reveal as="menu" when={headless() && modelMenu()}>
-        <div class="model-pop" onMouseLeave={() => setModelMenu(false)}>
+        <div class="model-pop ui-pop is-scroll" onMouseLeave={() => setModelMenu(false)}>
           <For each={live()?.models ?? []} fallback={<div class="micro">{wording.comms.noModels}</div>}>{(m) => (
-            <div class="slash-it" onClick={() => { setModelMenu(false); void setAgent({ model: m.value === "default" ? null : m.value }); }}>
+            <div class="slash-it ui-row" onClick={() => { setModelMenu(false); void setAgent({ model: m.value === "default" ? null : m.value }); }}>
               <span class="sn">{m.displayName}</span><span class="sd">{m.description}</span>
             </div>
           )}</For>
@@ -1250,9 +1250,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           <Show when={!headless() && pasted().length}><span class="chat-chip" title={headless() ? "sent with the message" : "in Claude's input; Enter sends"}>{pasted().map((_, i) => `[Image #${i + 1}]`).join(" ")}</span></Show>
           <div class="chat-field">
             <Reveal as="up" when={slashOpen()}>
-              <div class="slash-pop">
+              <div class="slash-pop ui-pop is-scroll">
                 <For each={slash()}>{(it, i) => (
-                  <div class={`slash-it ${i() === slashAt() ? "cur" : ""}`} onMouseDown={(e) => { e.preventDefault(); complete(it.name); }} onMouseMove={() => setSlashAt(i())}>
+                  <div class={`slash-it ui-row ${i() === slashAt() ? "cur" : ""}`} onMouseDown={(e) => { e.preventDefault(); complete(it.name); }} onMouseMove={() => setSlashAt(i())}>
                     <span class="sn">/{it.name}<Show when={it.args}>{(a) => <i class="sa"> {a()}</i>}</Show></span>
                     <span class={`sk ${it.kind}`}>{it.kind === "builtin" ? "cli" : `${it.kind} · ${it.source}`}</span>
                     <span class="sd">{it.description}</span>

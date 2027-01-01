@@ -232,7 +232,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     const remembered = () => act() === "none" && !picked()[q.r.id] && !!got()?.skipped.includes(q.r.id);
     return (
       <div class="ss-line">
-        <div class={`ss hf hs-row ${sel() === q.r.id ? "sel" : ""} ${q.r.status !== "same" && act() === "none" ? "dim" : ""}`} onClick={() => setSel(q.r.id)} onDblClick={() => flip()} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
+        <div class={`ss hf hs-row ui-row ${sel() === q.r.id ? "sel" : ""} ${q.r.status !== "same" && act() === "none" ? "dim" : ""}`} onClick={() => setSel(q.r.id)} onDblClick={() => flip()} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
           title={`${q.r.name}${q.r.description ? ` — ${q.r.description}` : ""}${also() ? `\n≡ ${alsoText(also()!)}` : ""}${remembered() ? "\nSKIP remembered for these two machines" : ""}`}>
           <Pill s={q.r.status} />
           <span class="nm">{q.r.name}<Show when={also()}>{(e) => <span class="hs-also" classList={{ same: e().same }}>≡ {alsoText(e())}</span>}</Show></span>
@@ -255,7 +255,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   return (
     <section class="archive harness hsync">
       <div class="arc-head">
-        <span class="plate">{lexicon.sections.loadout}</span>
+        <span class="ui-region-t">{lexicon.sections.loadout}</span>
         {p.modeToggle}
         <Show when={p.machines.length > 1} fallback={<span class="micro">{wording.loadoutSync.needTwo}</span>}>
           <div class="hs-pair">
@@ -297,8 +297,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                 <div class="hs-cols"><span>STATUS</span><span>OBJECT</span><span title="Claude · Codex · Copilot · Gemini">C X P G</span><span title={leftName()}>{leftName()}</span><span title={rightName()}>{rightName()}</span><span>ACTION</span></div>
                 <For each={scopes()}>{(sc) => (
                   <div class="rp hrp-grp">
-                    <div class={`rp-hd hrp ${sc.scope ? "" : "personal"}`} onClick={() => setShut((s) => ({ ...s, [`@${sc.scope}`]: !s[`@${sc.scope}`] }))}>
-                      <i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" />
+                    <div class={`rp-hd hrp ui-row ${sc.scope ? "" : "personal"}`} onClick={() => setShut((s) => ({ ...s, [`@${sc.scope}`]: !s[`@${sc.scope}`] }))}>
                       <span class="hrp-tx">
                         <span class="nm">{sc.title}</span>
                         <span class="hrp-path">{sc.repo ? `${sc.repo.left}  ⇄  ${sc.repo.right}` : "~/.claude · applies everywhere on that machine"}</span>
@@ -312,7 +311,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                       <div class="rp-body">
                         <For each={sc.groups}>{(g) => (
                           <div class="wt-grp hcat">
-                            <div class="wt-hd" onClick={() => setShut((s) => ({ ...s, [`${sc.scope}/${g.kind}`]: !s[`${sc.scope}/${g.kind}`] }))}>
+                            <div class="wt-hd ui-row" onClick={() => setShut((s) => ({ ...s, [`${sc.scope}/${g.kind}`]: !s[`${sc.scope}/${g.kind}`] }))}>
                               <span class="wt-tab"><span class="wt-dia" /><span class="nm">{kindTitle(g.kind)}</span></span>
                               <span class="wt-line" />
                               <Show when={g.rows.some((r) => r.status !== "same")}>

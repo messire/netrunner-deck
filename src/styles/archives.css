@@ -1,9 +1,9 @@
 /* ARCHIVES on its column grid. */
-/* ---- archive view: the session tree's shapes on one column grid ---------- */
 /* ID | DESCRIPTION | SESS | LAST ACTIVE | STATUS | ACTIONS. Every level ends
    with the same fixed columns, so they line up whatever the indent. */
 .archive{--ac-name:clamp(120px,15vw,280px);--ac-id:84px;--ac-cnt:56px;--ac-when:116px;--ac-stat:132px;--ac-acts:290px}
-.ac-head{display:grid;grid-template-columns:var(--ac-id) var(--ac-name) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;padding:0 12px 0 30px;margin:0 0 2px;font-size:var(--size-meta);font-family:var(--font-mono);letter-spacing:var(--tracking-heading);color:var(--text-muted)}
+.ac-head{display:grid;grid-template-columns:var(--ac-id) var(--ac-name) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;padding:0 12px 0 30px;margin:0 0 2px;font:var(--weight-strong) var(--size-label-tiny)/var(--leading-loose) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-label)}
+.ac-head .r{color:inherit}
 .ac-head .r,.ac-cnt,.ac-when{text-align:right}
 .ac-cnt,.ac-when,.ac-stat,.ac-id{flex:none;font-size:var(--size-code);font-family:var(--font-mono);white-space:nowrap}
 .ac-cnt{width:var(--ac-cnt);color:var(--text-figure)}.ac-cnt .m{color:var(--text-muted)}
@@ -12,26 +12,20 @@
 .ac-stat.restored{color:var(--status-archive-restored)}
 .ac-id{color:var(--text-accent);overflow:hidden;text-overflow:ellipsis}
 .ac-acts{flex:none;width:var(--ac-acts);display:flex;align-items:center;justify-content:flex-end;gap:6px;white-space:nowrap}
-.ac-acts .asel{margin-left:0}
-/* Group: the full-width section header (sticky while its repos scroll). */
-.plate.sec.agrp{position:sticky;top:0;z-index:3;margin:14px 0 6px}
-.plate.sec.agrp .agrp-n{flex:none;font-size:var(--size-meta);font-family:var(--font-mono);font-weight:400;letter-spacing:var(--tracking-label);color:var(--text-muted);text-transform:none}
-.plate.sec.agrp .sp{flex:1}
-.plate.sec.agrp .arr{margin-left:0}
-.plate.sec.agrp.hid .sh-t{color:var(--text-muted);text-decoration:line-through}
-.plate.sec.agrp.over:before{background-color:var(--drop-target-fill)}
-.plate.sec.agrp.over{background:var(--accent-highlight)}
+/* Group: a region's head over the whole width (sticky while its repos scroll); the one a repository is dragged over is marked. */
+.agrp{position:sticky;top:0;z-index:3;margin:10px 0 4px;background:var(--surface-panel)}
+.agrp.hid .ui-region-t{text-decoration:line-through}
+.agrp.over{outline:1px solid var(--accent-highlight);background:var(--drop-target-fill)}
 /* Repository: .rp-hd + the harness's name-over-path (.hrp); dragged onto a group. */
-.rp-hd.arp{gap:10px;cursor:grab}
+.rp-hd.arp{gap:10px;cursor:grab;padding-right:10px}
 .rp-hd.arp.drag{opacity:.5}
 /* Worktree: .wt-hd; its checkout path after the tab. */
-.wt-hd.awt{gap:10px;padding-right:12px}
+.wt-hd.awt{gap:10px;padding-right:10px}
 .awt-path{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted)}
-/* Session: a chamfered .ss row, grown to the text, on the column grid; no state box. */
-.ss.as{display:grid;grid-template-columns:var(--ac-id) var(--ac-name) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;align-items:start;height:auto;min-height:30px;margin:0 0 5px;padding:6px 12px 6px 11px;white-space:normal;cursor:default}
+/* Session: a row grown to its text, on the column grid; no state mark. */
+.ss.as{display:grid;grid-template-columns:var(--ac-id) var(--ac-name) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;align-items:start;margin:0 0 var(--row-tree-gap);padding:4px 10px;white-space:normal;cursor:default}
 .ss.as>*{width:auto;line-height:20px}
 /* No arrow on a session: its buttons keep clear of the arrow column above. */
 .ss.as .ac-acts{line-height:normal;min-height:20px;padding-right:20px;flex-wrap:wrap}
 .ss.as .desc{flex:none;overflow-wrap:anywhere}
-.ss.as:hover{--pc:var(--line-frame-hover);--pf:var(--tree-session-fill-hover-flat)}
 .ss.as.dim{opacity:.55}

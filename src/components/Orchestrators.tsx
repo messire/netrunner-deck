@@ -9,7 +9,7 @@ import {
 } from "../orchestra";
 import { chatState, lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, RUN_MARK, RunMark, ServerSection } from "../ui";
+import { Badge, Button, Notice, RUN_MARK, RunMark, ServerSection } from "../ui";
 
 /** How far what is shown of a node can be trusted: a short mark and the whole of it. */
 export interface NodeNote { kind: NodeMark; text: string; title: string }
@@ -112,7 +112,7 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
   const [listOpen, setListOpen] = createSignal(false);
   return (
     <div class="oc">
-      <div class="oc-hd" title={wording.sidebar.orchestra.header(mains().length)} onClick={() => setFlag(`fold:${q.sec.id}`, open())}>
+      <div class="oc-hd ui-row" title={wording.sidebar.orchestra.header(mains().length)} onClick={() => setFlag(`fold:${q.sec.id}`, open())}>
         <i class="oc-pin" aria-hidden="true" />
         <span class="oc-t">MAIN</span>
         <span class="oc-n">{two(mains().length)}</span>
@@ -132,19 +132,18 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
           </Reveal>
           <Show when={p.mainRetry && chats().has(p.mainRetry.pane) ? p.mainRetry : null}>{(r) => (
             <div class="oc-retry" role="alert">
-              <span>{wording.sidebar.orchestra.mainFailed(r().name, r().error)}</span>
-              <button class="oc-btn" onClick={() => p.onRetryMain?.()}>{wording.sidebar.orchestra.retryMain}</button>
+              <Notice tone="danger"><p>{wording.sidebar.orchestra.mainFailed(r().name, r().error)}</p><Button size="compact" onClick={() => p.onRetryMain?.()}>{wording.sidebar.orchestra.retryMain}</Button></Notice>
             </div>
           )}</Show>
           <Rows each={cards()}>{(k) => <Reveal when={shown(k())}><CardRow k={k()} p={p} chats={chats()} /></Reveal>}</Rows>
           <Show when={!mains().length}>
             <div class="micro oc-none" title={wording.sidebar.orchestra.noMainsHint}>{wording.sidebar.orchestra.noMains} · {wording.sidebar.orchestra.noMainsHint}</div>
           </Show>
-          <button class="tr-btn ses ss-new oc-new" title={wording.sidebar.orchestra.newMainHint} onClick={() => p.onNewMain(q.sec.id)}><span class="nl"><i class="cp" aria-hidden="true" />{wording.sidebar.orchestra.newMain}</span></button>
+          <button class="tr-btn ss-new ui-row" title={wording.sidebar.orchestra.newMainHint} onClick={() => p.onNewMain(q.sec.id)}>{wording.sidebar.orchestra.newMain}</button>
         </div>
       </Reveal>
-      <div class="oc-sa" title={wording.sidebar.orchestra.standaloneHint} onClick={toggleSolo}>
-        <span class="ln s" /><span>{wording.sidebar.orchestra.standalone}</span><span class="oc-n">{two(standalone().length)}</span><span class="ln" />
+      <div class="oc-sa ui-row" title={wording.sidebar.orchestra.standaloneHint} onClick={toggleSolo}>
+        <span>{wording.sidebar.orchestra.standalone}</span><span class="oc-n">{two(standalone().length)}</span><span class="ln" />
         <Show when={!soloOpen() && soloAlarm() > 0}>
           <span class="oc-alarm" title={`${lexicon.states.inputRequired} / ${lexicon.states.failed}: ${soloAlarm()}`}><i class="oc-warn" aria-hidden="true" /><b>{soloAlarm()}</b></span>
         </Show>
@@ -159,7 +158,7 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
           )}</Rows>
         </div>
       </Reveal>
-      <button class="tr-btn ses ss-new" title={wording.sidebar.orchestra.newRunHint} onClick={() => p.onNewRun(q.sec.id)}><span class="nl"><i class="cp" aria-hidden="true" />{wording.sidebar.newRun}</span></button>
+      <button class="tr-btn ss-new ui-row" title={wording.sidebar.orchestra.newRunHint} onClick={() => p.onNewRun(q.sec.id)}>{wording.sidebar.newRun}</button>
     </div>
   );
 }
@@ -169,7 +168,7 @@ function ChatRow(q: { c: Chat; p: Props }) {
   const kind = () => { const k = q.c.agent?.display_agent ?? q.c.agent?.agent ?? q.c.pane.agent ?? ""; return /claude/i.test(k) ? "CC" : k.slice(0, 2).toUpperCase(); };
   return (
     <div class="ss-line">
-      <div class={`ss ${q.c.id === q.p.selectedPane ? "sel" : ""}`} title={[q.c.pane.cwd, chatState(q.c.state)].filter(Boolean).join(" · ")}
+      <div class={`ss ui-row is-run ${q.c.id === q.p.selectedPane ? "sel" : ""}`} title={[q.c.pane.cwd, chatState(q.c.state)].filter(Boolean).join(" · ")}
            onClick={() => q.p.onSelectPane(q.c.id)} onContextMenu={(e) => { e.preventDefault(); q.p.onPaneMenu(e, q.c.pane); }}>
         <span class="nm">{q.c.label}</span>
         <span class="kd">{kind()}</span>
@@ -192,7 +191,7 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
   return (
     <div class={`oc-card ${open() ? "open" : ""} ${q.plain ? "plain" : ""} ${sel() ? "sel" : ""}`}>
       <div class="ss-line">
-        <div class={`ss oc-row ${sel() ? "sel" : ""}`} onContextMenu={(e) => { if (q.k.chat) { e.preventDefault(); p.onPaneMenu(e, q.k.chat.pane); } }}>
+        <div class={`ss ui-row is-run oc-row ${sel() ? "sel" : ""}`} onContextMenu={(e) => { if (q.k.chat) { e.preventDefault(); p.onPaneMenu(e, q.k.chat.pane); } }}>
           <button class="tg oc-chev" aria-expanded={open()} title={open() ? wording.sidebar.orchestra.collapse : wording.sidebar.orchestra.expand} onClick={toggle}><i class={open() ? "arr on" : "arr"} /></button>
           <button class="nm oc-name" title={q.k.chat ? wording.sidebar.orchestra.cardHint(name()) : wording.sidebar.orchestra.orphansHint}
                   aria-current={sel() ? "true" : undefined}
@@ -266,7 +265,7 @@ function Matrix(q: { k: Card; counts: Card["counts"]; p: Props; chats: ReadonlyM
         <Reveal when={gridOpen()}>
           <div>
             <Show when={q.k.members.length > 12}>
-              <input class="oc-find" type="search" placeholder={wording.sidebar.orchestra.find} aria-label={wording.sidebar.orchestra.find} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+              <input class="ui-field oc-find" type="search" placeholder={wording.sidebar.orchestra.find} aria-label={wording.sidebar.orchestra.find} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
             </Show>
             <div class="oc-grid" role="grid" aria-label={`${lexicon.sections.activityMatrix} · ${q.k.label}`} ref={(el) => (grid = el)} onKeyDown={onKey}
                  onMouseLeave={() => setPeek(null)}>
@@ -306,7 +305,7 @@ function ProblemList(q: { items: Chat[]; chats: ReadonlyMap<string, Chat>; selec
         <Rows each={shown()}>{(c) => {
           const full = () => [...chainOf(q.chats, c()), shortPath(c())].join(" › ") + (c().pane.cwd ? ` · ${c().pane.cwd}` : "");
           return (
-            <button class={`oc-prob ${c().state} ${c().id === q.selected ? "sel" : ""}`} title={full()} onClick={() => q.onSelect(c().id)}>
+            <button class={`oc-prob ui-row ${c().state} ${c().id === q.selected ? "sel" : ""}`} title={full()} onClick={() => q.onSelect(c().id)}>
               <i class={`oc-pi ${c().state}`} aria-hidden="true" />
               <span class="nm">{shortPath(c())}</span>
               <span class={`oc-tag ${c().state}`}>{c().state === "failed" ? lexicon.states.failed : lexicon.states.inputRequired}</span>

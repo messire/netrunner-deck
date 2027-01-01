@@ -228,7 +228,7 @@ await run("decision-changed", LIFE, async (t) => {
   await elsewhere(t, { call: { command: "rm -rf /srv" } });
   const locked = await t.page.locator(`${DBOX} .dlga .ui-btn:not(:first-of-type)`).evaluateAll((b) => b.every((x) => x.disabled));
   check("decision: changed under the reader it still shows what was read, says so and takes no answer", (await t.page.textContent(".dc-call")) === before && locked && (await t.live(`${DBOX} [role=alert]`)) === 1);
-  await t.page.click(`${DBOX} .ct-body .xfer-warn .ui-btn`); await t.settle();
+  await t.page.click(`${DBOX} .ct-body .ui-notice.t-warning .ui-btn`); await t.settle();
   check("decision: read again the words written are still there, and nothing went out", await t.page.inputValue(words) === "ask ann first" && (await answers(t)).length === 0);
   await t.page.fill(words, ""); await t.settle();
   check("decision: read again it shows the new call and can be answered", (await t.page.textContent(".dc-call")) === "rm -rf /srv" && await t.page.locator(ALLOW).isEnabled() && (await answers(t)).length === 0);
@@ -322,7 +322,7 @@ await run("add-node", {}, async (t) => {
 await run("add-identity", { storage: CHAT }, async (t) => {
   const box = ".dlgbox.signin-box";
   const keys0 = await t.keys();
-  await t.page.locator('.side .plate.sec:has-text("IDENTITIES")').first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await t.page.locator('.side .ui-region-hd:has-text("IDENTITIES")').first().evaluate((el) => el.scrollIntoView({ block: "start" }));
   await t.settle();
   await t.page.click(".side .tr-btn.repo.cy"); await t.settle();
   check("add identity: opens", (await t.live(box)) === 1);
@@ -611,7 +611,7 @@ const switches = [["lexicon", ["setLexiconPreference", "standard"]], ["theme", [
 for (const [what, call] of switches) {
   await run(`${what}-switch`, { storage: TERM }, async (t) => {
     const row = '.side .ss:has(.nm:text-is("tests"))';
-    const head = () => t.page.locator(".side .plate.sec").first().innerText();
+    const head = () => t.page.locator(".side .ui-region-hd").first().innerText();
     await t.page.locator(row).first().evaluate((el) => { window.__row = el; });
     const head0 = await head();
     await t.page.keyboard.press("Control+k"); await t.settle();
@@ -619,7 +619,7 @@ for (const [what, call] of switches) {
     const palette = () => t.page.evaluate(() => {
       const rows = [...document.querySelectorAll(".palette .palette-list > *")];
       if (!window.__rows) window.__rows = rows;
-      return { cur: rows.findIndex((r) => r.classList.contains("cur")), same: rows.length === window.__rows.length && rows.every((r, i) => r === window.__rows[i]), title: document.querySelector(".palette .plate")?.textContent ?? "", focused: document.activeElement?.classList.contains("palette-input") ?? false };
+      return { cur: rows.findIndex((r) => r.classList.contains("cur")), same: rows.length === window.__rows.length && rows.every((r, i) => r === window.__rows[i]), title: document.querySelector(".palette .ui-region-t")?.textContent ?? "", focused: document.activeElement?.classList.contains("palette-input") ?? false };
     });
     const before = await palette();
     await appearance(t, call); await t.settle();
@@ -636,7 +636,7 @@ for (const [what, call] of switches) {
 
 // An open context menu follows a lexicon switch.
 await run("lexicon-switch-menu", { storage: CHAT }, async (t) => {
-  await t.page.locator('.side .plate.sec:has-text("IDENTITIES")').first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await t.page.locator('.side .ui-region-hd:has-text("IDENTITIES")').first().evaluate((el) => el.scrollIntoView({ block: "start" }));
   await t.settle();
   await t.page.click(".side .bio:has-text('SPARE')", { button: "right" }); await t.settle();
   const items = () => t.page.locator(".menu .menu-item").allInnerTexts();
@@ -717,14 +717,14 @@ await run("effects-switch", { storage: CHAT, query: "?hotquota" }, async (t) => 
       pictures: bg.some((b) => /url\(/.test(b)),
       pattern: getComputedStyle(document.body, "::before").backgroundImage,
       gx: [...document.querySelectorAll(".ui-q-gx")].every((x) => x.style.display === "none"),
-      square: getComputedStyle(document.querySelector(".side .ss"), "::after").clipPath,
+      square: getComputedStyle(document.querySelector(".side .ss")).getPropertyValue("--ui-cut").trim(),
       bars: [...document.querySelectorAll(".ui-q-bar")].map((b) => ({ w: b.getBoundingClientRect().width, n: b.querySelectorAll(":scope > i").length, on: b.querySelectorAll(":scope > i.on").length, pct: b.parentElement.querySelector(".ui-q-pc")?.textContent })),
     };
   });
   check("effects: the title is plain text again (no burst class, no inline offsets)", look.calm);
   check("effects: no pictures and no pattern under the fixture", !look.pictures && look.pattern === "none", JSON.stringify(look.pattern));
   check("effects: the bars' glitch layers are hidden", look.gx);
-  check("effects: chamfers collapse to rectangles", /^polygon\(0px -1px, calc\(100% \+ 1px\) -1px, calc\(100% \+ 1px\) calc\(100% \+ 1px\), -1px calc\(100% \+ 1px\), -1px 0px\)$/.test(look.square), look.square);
+  check("effects: chamfers collapse to rectangles", look.square === "0px", look.square);
   // The fixture's segments are 10px with 2px gaps: the bars are recounted at the same width.
   const recount = look.bars.every((b) => b.w <= 0 || b.n === Math.max(Math.floor((b.w + 2) / 12), b.w >= 6 ? 1 : 0));
   check("effects: the bars are recounted for the fixture's segment size at the same width", recount, JSON.stringify(look.bars.slice(0, 4)));
@@ -831,7 +831,7 @@ const where = (t) => t.page.evaluate(() => {
   const groups = [...document.querySelectorAll(".prefs .ui-choice")];
   return {
     group: groups.indexOf(a?.closest(".ui-choice")), text: (a?.textContent ?? "").trim(), checked: a?.getAttribute("aria-checked") ?? "",
-    section: document.querySelector(".prefs .pnav a.on")?.textContent?.trim() ?? "", head: document.querySelector(".prefs .pbody:not([hidden]) .phead h3")?.textContent ?? "",
+    section: document.querySelector(".prefs .pnav a.sel")?.textContent?.trim() ?? "", head: document.querySelector(".prefs .pbody:not([hidden]) .phead h3")?.textContent ?? "",
     prefs: document.querySelector(".prefs") === window.__prefs, term: !!window.__term && window.__term.isConnected && document.querySelector(".xterm") === window.__term,
     chat: !!window.__chat && window.__chat.isConnected && document.querySelector(".chat-log") === window.__chat,
   };
@@ -1002,19 +1002,19 @@ await run("role-split", { storage: TERM }, async (t) => {
   await t.page.keyboard.press("Control+,"); await t.settle();
   const look = () => t.page.evaluate(() => {
     const cs = (sel, ps = null) => { const e = document.querySelector(sel); return e ? getComputedStyle(e, ps) : null; };
-    const row = cs(".side .ss.sel", "::after");
+    const row = cs(".side .ss.sel", "::before");
     return {
       accent: cs(".prefs .ui-btn.v-primary", "::before")?.backgroundColor,
-      selected: cs(".prefs .pnav a.on")?.backgroundColor,
+      selected: cs(".prefs .pnav a.sel", "::after")?.backgroundColor,
       danger: cs(".prefs .ui-btn.v-danger", "::before")?.borderTopColor,
       brand: cs(".vtab.on")?.backgroundColor,
-      // The selected tree row's fill: a gradient in Netrunner, a plain colour in the fixture.
-      row: row && (row.backgroundImage.match(/linear-gradient\(90deg, ([^)]*\)), ([^)]*\))\)/)?.[1] ?? row.backgroundColor),
+      // The plate of the chosen run.
+      row: row?.backgroundColor,
     };
   });
-  const NR = { accent: "rgb(103, 224, 227)", selected: "rgb(103, 224, 227)", danger: "rgb(255, 43, 74)", brand: "rgb(255, 43, 74)", row: "rgb(224, 24, 58)" };
+  const NR = { accent: "rgb(103, 224, 227)", selected: "rgb(103, 224, 227)", danger: "rgb(255, 43, 74)", brand: "rgb(255, 43, 74)", row: "rgb(255, 43, 74)" };
   const nr = await look();
-  check("role split: Netrunner Dark paints accent and selection alike, danger and brand alike, all as v0.21.1", JSON.stringify(nr) === JSON.stringify(NR), JSON.stringify(nr));
+  check("role split: Netrunner Dark paints accent and selection alike, danger, brand and the chosen run alike", JSON.stringify(nr) === JSON.stringify(NR), JSON.stringify(nr));
   for (const mode of ["dark", "light"]) {
     await appearance(t, ["setThemePreference", "plain-fixture"]); await appearance(t, ["setModePreference", mode]); await t.settle(300);
     const fx = await look();
@@ -1404,7 +1404,7 @@ await run("reply-refused", talk(TALK, "?send=refused"), async (t) => {
 for (const [name, query] of [["reply-unsure", "?send=unsure"], ["reply-older", "?send=unsure&node=older"]]) await run(name, talk(TALK, query), async (t) => {
   await replyTo(t, 1); await typeIn(t, "yes"); await t.page.keyboard.press("Enter"); await t.settle(15000);
   check(`${name}: not confirmed, the quote is kept, nothing goes again by itself`, (await sent(t)).length === 1 && (await t.page.locator(".unsure").innerText()).includes("Take plan A."));
-  await t.page.locator(".xfer-warn:has(.unsure) button").nth(1).click(); await t.settle();
+  await t.page.locator(".ui-notice.t-warning:has(.unsure) button").nth(1).click(); await t.settle();
   check(`${name}: EDIT brings words and quote back`, (await t.page.inputValue(INPUT)) === "yes" && (await t.live(BAR)) === 1);
 });
 
@@ -1480,7 +1480,7 @@ await run("reply-attached", talk(TALK), async (t) => {
 
 await run("reply-resend", talk(TALK, "?send=unsure"), async (t) => {
   await replyTo(t, 1); await typeIn(t, "yes"); await t.page.keyboard.press("Enter"); await t.settle(3000);
-  await t.page.locator(".xfer-warn:has(.unsure) button").nth(2).click(); await t.settle();
+  await t.page.locator(".ui-notice.t-warning:has(.unsure) button").nth(2).click(); await t.settle();
   const all = await sent(t);
   check("RESEND of an answer: the same message, its quote once", all.length === 2 && all[0].text === all[1].text && all[0].uuid === all[1].uuid && all[1].text.split("> Take plan A.").length === 2 && !(await t.live(".unsure")), JSON.stringify(all));
 });

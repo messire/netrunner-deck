@@ -32,7 +32,7 @@ export function Archive(p: { nodes: ConstructNode[]; onOpen: (k: Kept) => void }
     <>
       <Pages of={pages} hint={w().search} none={w().none} nothing={w().nothing} more={w().more}>
         <For each={pages.rows()}>{(k) => (
-          <button type="button" class="dc is-kept" data-kept={k.id} onClick={() => p.onOpen(k)}>
+          <button type="button" class="dc is-kept ui-row" data-kept={k.id} onClick={() => p.onOpen(k)}>
             <span class="dc-h"><b>{k.bot.name}</b><Badge size="compact" tone={TONE[k.bot.outcome] ?? "neutral"}>{wording.constructs.outcomes[k.bot.outcome] ?? k.bot.outcome}</Badge></span>
             <Show when={k.bot.reason}>{(r) => <span class="dc-a">{r()}</span>}</Show>
             <span class="dc-w">{k.nodeName} · {dateOf(k.bot.at_ms - k.skew)}</span>

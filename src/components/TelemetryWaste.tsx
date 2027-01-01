@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { wording } from "../lexicon/copy";
-import { Button } from "../ui";
+import { Button, Region } from "../ui";
 import { atLeast, count, timeLabel, usd } from "../telemetry";
 import { pc } from "../telemetryBot";
 import { wasteNames, wasteOf, type BotsReply, type Judged } from "../telemetryWaste";
@@ -61,13 +61,12 @@ export default function TelemetryWaste(p: {
   };
 
   return (
-    <section class="tw" aria-label={w().title}>
-      <div class="tw-head"><b>{w().title}</b><span class="micro">{p.periodText}</span></div>
+    <Region class="tw" label={w().title} title={w().title} meta={p.periodText}>
       <Show when={waste().found.length}>
         <ul class="tw-list">
           <For each={drawn()}>{(j) => (
             <li>
-              <button type="button" class="tw-item" data-bot={j.bot} title={w().open(names().get(j.id)!)} onClick={() => p.onOpen(j.bot)}>
+              <button type="button" class="tw-item ui-row is-attention" data-bot={j.bot} title={w().open(names().get(j.id)!)} onClick={() => p.onOpen(j.bot)}>
                 <span class="tw-who"><b>{names().get(j.id)}</b><small>{p.nodeName(j.node)}</small></span>
                 <span class="tw-why"><For each={signs(j)}>{(s) => <span>{s}</span>}</For><small>{facts(j)}</small></span>
                 <span class="tw-cost"><Show when={j.spent.est !== null} fallback={<b>{wording.telemetry.bot.noPrice}</b>}><b>{atLeast(usd(j.spent.est), j.spent.gaps.usd)}</b><small>{w().spent}</small></Show></span>
@@ -84,6 +83,6 @@ export default function TelemetryWaste(p: {
         <Show when={waste().waiting.length}><span>{wording.telemetry.waiting(waste().waiting.map(p.nodeName).join(", "))}</span></Show>
       </div>
       <p class="tw-about">{w().about}<Show when={waste().found.length}> {w().price}</Show></p>
-    </section>
+    </Region>
   );
 }

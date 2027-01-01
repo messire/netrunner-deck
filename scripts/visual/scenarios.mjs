@@ -24,9 +24,9 @@ const SHELL = { "deck.selectedPane": "herdr|w1:p4" };
 
 const openPrefs = { press: "Control+," };
 const prefsSection = (label) => [openPrefs, { click: `.prefs .pnav a:has-text("${label}")` }];
-const runsHead = '.side .plate.sec:has-text("RUNS")';
-const identitiesHead = '.side .plate.sec:has-text("IDENTITIES")';
-const matrixHead = '.side .plate.sec:has-text("ACTIVITY MATRIX")';
+const runsHead = '.side .ui-region-hd:has-text("RUNS")';
+const identitiesHead = '.side .ui-region-hd:has-text("IDENTITIES")';
+const matrixHead = '.side .ui-region-hd:has-text("ACTIVITY MATRIX")';
 const vtab = (label) => `.titlebar .vtab:has-text("${label}")`;
 /** A tree row's context menu (right-click on the row). */
 const treeRow = (label) => `.side .ss:has(.nm:text-is("${label}"))`;
@@ -70,7 +70,7 @@ export const scenarios = [
   { name: "sidebar-servers-xfer", query: "?xfer=1", storage: TERM, steps: [{ scrollIntoView: '.side .row.srv:has-text("BUILD-BOX")' }] },
   { name: "sidebar-hover-row", storage: TERM, steps: [{ hover: treeRow("tests") }] },
   { name: "sidebar-tab-expanded", storage: TERM, steps: [{ click: '.side .ss.split:has-text("REVIEW") button.tg' }] },
-  { name: "sidebar-bookmarks", expect: [".bm-it.sel", ".oc-grid"], query: "?orchestra=states", storage: STATES },
+  { name: "sidebar-bookmarks", expect: [".bm-line.sel", ".oc-grid"], query: "?orchestra=states", storage: STATES },
   { name: "sidebar-bookmarks-focus", expect: ".bm-it:focus-visible", query: "?orchestra=states", storage: STATES, steps: [{ focus: ".bm-it >> nth=1" }, { tab: 2 }] },
   { name: "menu-pane", expect: ".menu", storage: TERM, steps: [{ rightClick: treeRow("tests") }] },
   { name: "menu-workspace", expect: ".menu", storage: TERM, steps: [{ rightClick: ".side .wt-hd:has-text('ATLAS')" }] },

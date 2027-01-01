@@ -1,5 +1,5 @@
 """Writes the Zen marks of ZEN-FIX (#31-#36): seals of the views, brush arrows, the tree's
-connectors and open outlines, the session-map state marks, the soft edges of messages and
+the session-map state marks, the soft edges of messages and
 steps, the QuotaBar prints and the ragged sides of a dialog's paper.
 
     python3 scripts/zen-art/marks.py
@@ -176,19 +176,6 @@ def chevron(seed, t=2.6):
 arrow = chevron(301)
 mask_file("mask-arrow", arrow, 12, 12)
 mask_file("mask-arrow-filter", chevron(311) + [(d, 1.0) for d, _ in blob(317, r=1.7, cx=3.2, cy=6, rough=0.18, lobes=0)], 12, 12)
-
-# ---- connectors (#31) ------------------------------------------------------------------
-# a dry horizontal stroke for the worktree rule and the tree buttons' lines (stretched to any length)
-mask_file("mask-connector", stroke2(401, 600, 6, rough=0.12, wobble=0.18, taper_in=0.5, taper_out=0.85, in_len=0.05, out_len=0.5,
-                                    holes=9, hole_from=0.2, edge_holes=4, hole_len=(0.04, 0.16)), 600, 6)
-# an open outline round a button: four strokes that do not meet at the corners
-def outline(seed, w=240, h=30, t=2.4):
-    top = shift(stroke2(seed, w * 0.86, t, rough=0.1, wobble=0.15, taper_in=0.55, taper_out=0.9, in_len=0.06, out_len=0.4, holes=4, hole_from=0.4, edge_holes=2), dx=w * 0.035, dy=0.6)
-    bot = shift(stroke2(seed + 1, w * 0.9, t, rough=0.1, wobble=0.15, taper_in=0.4, taper_out=0.85, in_len=0.05, out_len=0.45, holes=4, hole_from=0.35, edge_holes=2), dx=w * 0.08, dy=h - t - 0.6)
-    lv = swap_xy(stroke2(seed + 2, h * 0.7, t * 1.4, rough=0.08, taper_in=0.5, taper_out=0.8, in_len=0.15, out_len=0.4, holes=1, edge_holes=0))
-    rv = swap_xy(stroke2(seed + 3, h * 0.62, t * 1.4, rough=0.08, taper_in=0.6, taper_out=0.9, in_len=0.15, out_len=0.5, holes=1, edge_holes=0))
-    return top + bot + shift(lv, dx=0.4, dy=h * 0.14) + shift(rv, dx=w - t * 1.4 - 0.4, dy=h * 0.22)
-mask_file("mask-outline", outline(411), 240, 30)
 
 # ---- session map states (#33): one shape per state, readable without colour or motion
 mask_file("mask-state-working", [(d, 1.0) for d, _ in blob(501, r=7.4, cx=10, cy=10, rough=0.16, lobes=2)], 20, 20)

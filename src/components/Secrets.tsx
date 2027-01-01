@@ -32,7 +32,7 @@ export default function Secrets(p: { machines: MachineView[]; active?: string; o
   return (
     <div class="secrets">
       <Show when={p.machines.length} fallback={<div class="micro empty-srv">{wording.vault.none}</div>}>
-        <div class="sec-tabs" role="tablist" aria-label="machine">
+        <div class="sec-tabs ui-seg" role="tablist" aria-label="machine">
           <For each={p.machines}>{(m) => (
             <button class={current()?.key === m.key ? "on" : ""} role="tab" aria-selected={current()?.key === m.key}
                     disabled={dirty() && current()?.key !== m.key} title={dirty() && current()?.key !== m.key ? "SAVE or RELOAD first" : m.name}
@@ -126,8 +126,8 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
                   title={changed() ? "SAVE or RELOAD first" : !p.others.length ? wording.vault.noTarget : "merge this file into another machine's .env"}
                   onClick={() => setCopyMenu(!copyMenu())}>COPY TO ▾</Button>
           <Reveal as="menu" when={copyMenu()}>
-            <div class="sec-menu" role="menu" onMouseLeave={() => setCopyMenu(false)}>
-              <For each={p.others}>{(m) => <button role="menuitem" onClick={() => copyTo(m)}>{m.name}</button>}</For>
+            <div class="sec-menu ui-pop" role="menu" onMouseLeave={() => setCopyMenu(false)}>
+              <For each={p.others}>{(m) => <button class="ui-row" role="menuitem" onClick={() => copyTo(m)}>{m.name}</button>}</For>
             </div>
           </Reveal>
         </div>

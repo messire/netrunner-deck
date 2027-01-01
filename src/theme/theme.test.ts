@@ -131,8 +131,8 @@ describe("theme contract", () => {
     v.tokens["line-frame"] = "rgba(254,44,75,.46)";
     v.tokens["shadow-menu"] = "0 8px 24px rgba(0,0,0,.6)";
     v.tokens["font-mono"] = '"JetBrains Mono Variable",monospace';
-    // term-font reads font-mono, so the copied font shows up there too; the ACTIVE mark's line, the active card, the panel rule and the key button read them.
-    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font", "status-active-line", "panel-rule", "card-active-frame", "key-line", "key-fill-hover", "key-fill-pressed", "key-cap-fill"]);
+    // term-font reads font-mono, so the copied font shows up there too; the key button reads them.
+    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font", "key-line", "key-fill-hover", "key-fill-pressed", "key-cap-fill"]);
   });
 
   /**
@@ -141,12 +141,12 @@ describe("theme contract", () => {
    * wrong one of a set shows the wrong colour there.
    */
   const SAME_IN_NETRUNNER: TokenName[][] = [
-    ["danger", "accent-brand", "status-run-working"],
-    ["accent-primary", "interactive-selected", "interactive-checked", "interactive-hover-solid", "focus-field", "status-daemon-running"],
+    ["danger", "accent-brand", "run-fill-selected"],
+    ["accent-primary", "row-edge", "focus-field", "status-daemon-running"],
     ["selected-marker", "focus-ring", "accent-highlight", "attention"],
     ["warning", "status-run-blocked", "focus-field-attention"],
-    ["success", "status-run-working-soft"],
-    ["status-run-working", "status-step-error"],
+    ["success", "status-run-working", "status-run-working-soft"],
+    ["accent-brand", "status-step-error"],
     ["text-heading", "text-highlight", "entity-repo"],
     ["text-heading", "text-figure"],
     ["text-accent", "entity-session"],
@@ -154,17 +154,16 @@ describe("theme contract", () => {
     ["invalid", "danger", "text-danger"],
     ["status-run-idle", "status-run-recent"],
     ["status-sync-there", "status-sync-summary"],
-    ["line-default", "line-field"],
   ];
   /** The four signal roles a reviewer looks at first: apart in the fixture (Netrunner pairs them up). */
-  const SIGNALS: TokenName[] = ["accent-primary", "danger", "interactive-selected", "accent-brand"];
+  const SIGNALS: TokenName[] = ["accent-primary", "danger", "run-fill-selected", "accent-brand"];
   /** Roles that differ in Netrunner too, and must stay apart in any theme. */
   const DIFFERENT: TokenName[][] = [
     ["accent-primary", "danger"],
-    ["interactive-selected", "tree-fill-selected", "line-selected"],
+    ["row-fill-selected", "run-fill-selected", "line-selected"],
     ["accent-primary", "selected-marker"],
     ["warning", "focus-ring"],
-    ["success", "status-run-working"],
+    ["danger", "status-run-working"],
     ["text-default", "text-muted"],
   ];
   /** Sets of `v` whose members do not all have their own value. */
@@ -181,7 +180,7 @@ describe("theme contract", () => {
   it("the role check catches a fixture that paints accent and danger alike", () => {
     const v = clone(plain.variants.dark!);
     v.tokens.danger = v.tokens["accent-primary"];
-    expect(together(v, [...DIFFERENT, SIGNALS])).toEqual(["accent-primary danger", "accent-primary danger interactive-selected accent-brand"]);
+    expect(together(v, [...DIFFERENT, SIGNALS])).toEqual(["accent-primary danger", "accent-primary danger run-fill-selected accent-brand"]);
   });
 
   it("refuses var() fallbacks, values that break out of the declaration, and wrong kinds", () => {
@@ -204,25 +203,21 @@ describe("theme contract", () => {
  * Contrast (WCAG 2): every fill that carries text has its own ink; text roles
  * stand on the app and panel grounds; field and control contours stand on their
  * fill. Translucent colours are laid over `surface-app`; a gradient counts by
- * its weakest stop. The fixture must pass in both modes. Netrunner Dark is kept
- * as it is: its pairs under the threshold are listed (NETRUNNER_LOW), so the list
- * is documented and a new one shows up.
+ * its weakest stop. Every variant passes, Netrunner Dark
+ * too since #233.
  */
 describe("contrast", () => {
   /** Fill → the ink that is written on it. */
   const FILL_INK: [TokenName, TokenName][] = [
-    ["interactive-selected", "text-on-selected"],
-    ["tree-fill-selected", "text-on-selected"],
-    ["tree-fill-selected", "text-on-selected-muted"],
-    ["tree-session-fill-selected", "text-on-selected"],
-    ["interactive-hover-solid", "text-on-hover-solid"],
+    ["run-fill-selected", "text-on-selected"],
+    ["run-fill-selected", "text-on-selected-muted"],
+    ["row-fill-selected", "row-ink-selected"],
+    ["choice-fill", "choice-ink"],
     ["accent-brand", "text-on-brand"],
-    ["accent-brand", "text-on-brand-accent"],
     ["accent-highlight", "text-on-highlight"],
     ["danger", "text-on-danger"],
     ["attention", "text-on-attention"],
     ["accent-primary", "text-on-solid"],
-    ["interactive-checked", "text-on-solid"],
     ["success", "text-on-solid"],
     ["danger", "text-on-solid"],
   ];
@@ -261,13 +256,13 @@ describe("contrast", () => {
     const five = [netrunner.variants.dark!, zen.variants.dark!, zen.variants.light!, classic.variants.dark!, classic.variants.light!];
     for (const v of five) {
       const ground = parseColour(resolveToken(v, "surface-app"))!;
-      const plate = over(coloursIn(resolveToken(v, "surface-plate"))[0], ground);
+      const plate = over(coloursIn(resolveToken(v, "surface-plate-quiet"))[0], ground);
       for (const ink of ["danger", "text-muted"] as TokenName[]) expect(contrast(over(coloursIn(resolveToken(v, ink))[0], plate), plate), ink).toBeGreaterThanOrEqual(3);
     }
   });
 
   /** ZEN-FIX-02 #32: labels on Zen's coloured marks and tinted controls, as ui.css and styles.css lay them. */
-  it("Zen's labels on tinted controls, the ACTIVE mark and the create buttons pass in both modes", () => {
+  it("Zen's labels on tinted controls, marks and idle labels pass in both modes", () => {
     const zenLow = (v: ThemeVariant) => {
       const ground = parseColour(resolveToken(v, "surface-app"))!;
       const solid = (n: TokenName) => over(coloursIn(resolveToken(v, n))[0], ground);
@@ -276,7 +271,6 @@ describe("contrast", () => {
         const r = contrast(ink, fill);
         if (r < 4.5) out.push(`${name} ${r.toFixed(2)}`);
       };
-      check("status-active-fill → text-on-status-active", solid("text-on-status-active"), solid("status-active-fill"));
       // Button: fill = hue mixed 14 % (hover), 22 % (pressed), 32 % (active) into surface-control.
       for (const [hue, ink] of [["accent-primary", "text-accent-on-tint"], ["danger", "text-danger-on-tint"], ["success", "text-success-on-tint"]] as [TokenName, TokenName][])
         for (const p of [0.14, 0.22, 0.32]) check(`${hue} ${p * 100}% → ${ink}`, solid(ink), mix(solid(hue), solid("surface-control"), p));
@@ -286,7 +280,7 @@ describe("contrast", () => {
         for (const p of [0.2, 0.36]) check(`${text} ${p * 100}% on tag-fill → ${ink}`, solid(ink), mix(solid(text), solid("tag-fill"), p));
       }
       for (const g of ["surface-app", "surface-panel"] as TokenName[])
-        for (const t of ["create-session-ink", "create-worktree-ink", "create-repo-ink", "create-account-ink", "status-run-idle-label", "text-inactive-card", "text-placeholder"] as TokenName[])
+        for (const t of ["status-run-idle-label", "text-inactive-card", "text-placeholder"] as TokenName[])
           check(`${g} → ${t}`, solid(t), solid(g));
       return out;
     };
@@ -309,9 +303,9 @@ describe("contrast", () => {
         const r = contrast(solid(ink), solid(fill));
         if (r < min) out.push(`${mode} ${fill} → ${ink} ${r.toFixed(2)}`);
       };
-      check("text-on-selected", "tree-session-fill-selected");
-      check("text-on-selected", "tree-fill-selected");
-      check("text-on-selected-muted", "tree-fill-selected");
+      check("text-on-selected", "run-fill-selected");
+      check("text-on-selected-muted", "run-fill-selected");
+      check("row-ink-selected", "row-fill-selected");
       check("tab-current-ink", "tab-current-fill");
       check("text-default", "tab-fill");
       check("text-default", "tab-fill-hover");
@@ -320,8 +314,6 @@ describe("contrast", () => {
       check("panel-title-ink", "panel-head-fill");
       check("text-default", "chat-agent-fill");
       check("text-default", "chat-user-fill");
-      check("text-default", "panel-fill");
-      check("text-on-brand-accent", "accent-brand");
       check("line-field", "surface-field", 3);
       // Non-text marks against the panels they sit on (WCAG 1.4.11).
       for (const st of ["status-run-working", "status-run-blocked-emphasis", "status-run-recent", "status-run-shell", "status-run-idle-faint", "status-run-idle-soft", "danger", "success", "warning", "focus-ring"] as TokenName[])
@@ -341,7 +333,7 @@ describe("contrast", () => {
         if (r < 4.5) out.push(`${mode}: ${fill} → ${ink} ${r.toFixed(2)}`);
       };
       check("panel-title-ink", "panel-title-fill");
-      check("text-on-selected", "tree-session-fill-selected");
+      check("text-on-selected", "run-fill-selected");
       check("key-label", "key-fill");
       check("key-label", "key-fill-hover");
       check("key-label", "key-fill-pressed");
@@ -350,18 +342,16 @@ describe("contrast", () => {
       // At rest, under the pointer and pressed are told apart by eye (#38).
       const steps = (["key-fill", "key-fill-hover", "key-fill-pressed"] as TokenName[]).map(solid);
       for (const i of [1, 2]) expect(contrast(steps[i - 1], steps[i]), `${mode} step ${i}`).toBeGreaterThan(1.25);
-      // The last fifth of the stroke is bare bristles: it ends before the row's padding (10px) does (#32).
-      expect(Number(/right top\/(\d+)px/.exec(v.tokens["mask-plate-selected"])![1]) / 5).toBeLessThan(10);
     }
   });
 
   it("Path of the Ronin is Zen's alone: the other families keep no stroke, seal, ring or field frame (#54-#56)", () => {
     const off: [TokenName, string][] = [["panel-title-mask", "none"], ["panel-seal-runs", "none"], ["panel-seal-identities", "none"], ["panel-seal-map", "none"],
-      ["panel-seal-size", "0px"], ["quota-enso", "none"], ["quota-enso-size", "0px"], ["composer-field", "none"], ["mask-plate-selected", "none"]];
+      ["panel-seal-size", "0px"], ["quota-enso", "none"], ["quota-enso-size", "0px"], ["composer-field", "none"]];
     for (const v of [netrunner.variants.dark!, classic.variants.dark!, classic.variants.light!])
       for (const [n, want] of off) expect(v.tokens[n], n).toBe(want);
     for (const v of [zen.variants.dark!, zen.variants.light!]) {
-      for (const n of ["panel-title-mask", "mask-plate-selected", "key-mask"] as TokenName[]) expect(v.tokens[n]).toMatch(/mask-brush-head.*mask-brush-tail.*mask-brush-body/);
+      for (const n of ["panel-title-mask", "key-mask"] as TokenName[]) expect(v.tokens[n]).toMatch(/mask-brush-head.*mask-brush-tail.*mask-brush-body/);
       expect(v.tokens["quota-enso"]).toMatch(/mask-enso/);
       expect(v.tokens["panel-title-font"]).toMatch(/Kurale/);
     }
@@ -378,24 +368,40 @@ describe("contrast", () => {
     }
   });
 
-  /** Netrunner Dark as shipped (not changed in this step; docs/theming.md › Contrast). */
-  const NETRUNNER_LOW: string[] = [
-    "tree-fill-selected → text-on-selected 2.01",
-    "tree-fill-selected → text-on-selected-muted 1.06",
-    "tree-session-fill-selected → text-on-selected 2.30",
-    "accent-brand → text-on-brand-accent 2.34",
-    "surface-app → text-muted 3.43",
-    "surface-panel → text-muted 3.33",
-    "surface-field → line-field 1.33",
+  it("Netrunner Dark's inks, text and contours pass (#233)", () => {
+    expect(low(netrunner.variants.dark!)).toEqual([]);
+  });
+
+  /** The lightest (dark themes) or darkest (light) ground of each picture, averaged over 24px: [side, main, aside]. */
+  const PICTURES: [string, ThemeVariant, [string, string, string]][] = [
+    ["netrunner dark", netrunner.variants.dark!, ["rgb(84,35,50)", "rgb(51,51,63)", "rgb(84,35,50)"]],
+    ["zen dark", zen.variants.dark!, ["rgb(141,110,83)", "rgb(213,186,157)", "rgb(172,139,108)"]],
+    ["zen light", zen.variants.light!, ["rgb(163,137,110)", "rgb(91,75,60)", "rgb(103,80,58)"]],
   ];
-  it("Netrunner Dark: the pairs under the threshold are the known ones", () => {
-    expect(low(netrunner.variants.dark!)).toEqual(NETRUNNER_LOW);
+  it("text stays readable over the worst spot of every picture, under its wash and the region's fill (#233)", () => {
+    const bad: string[] = [];
+    for (const [name, v, [side, main, aside]] of PICTURES) {
+      const one = (n: TokenName) => coloursIn(resolveToken(v, n))[0];
+      const laid = (picture: string, ...layers: TokenName[]) => layers.reduce((under, n) => over(one(n), under), parseColour(picture)!);
+      const grounds = {
+        "a region of the sidebar": laid(side, "overlay-wash-side", "panel-fill"),
+        "a list of the dock": laid(aside, "overlay-wash-side", "panel-fill"),
+        "a full screen": laid(main, "overlay-wash-page"),
+        "a region of a full screen": laid(main, "overlay-wash-page", "panel-fill"),
+      };
+      for (const [where, ground] of Object.entries(grounds))
+        for (const t of ["text-default", "text-muted", "text-dim", "text-label", "text-accent", "text-heading"] as TokenName[]) {
+          const r = contrast(over(one(t), ground), ground);
+          if (r < 4.5) bad.push(`${name}, ${where}: ${t} ${r.toFixed(2)}`);
+        }
+    }
+    expect(bad).toEqual([]);
   });
 
   it("the contrast check catches a shared ink on a dark and a light fill", () => {
     const v = clone(plain.variants.light!);
     v.tokens["text-on-selected"] = v.palette.text;
-    expect(low(v).map((x) => x.split(" ").slice(0, 3).join(" "))).toEqual(expect.arrayContaining(["interactive-selected → text-on-selected"]));
+    expect(low(v).map((x) => x.split(" ").slice(0, 3).join(" "))).toEqual(expect.arrayContaining(["run-fill-selected → text-on-selected"]));
   });
 });
 

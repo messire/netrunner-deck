@@ -31,7 +31,7 @@ export default function UplinkView(p: Props) {
   return (
     <section class="archive uplink">
       <div class="arc-head">
-        <span class="plate">{lexicon.sections.uplink}</span>
+        <span class="ui-region-t">{lexicon.sections.uplink}</span>
         <SourceTag sources={p.sources} />
         <span class="micro">{wording.uplink.summary(total())}</span>
         <input class="arc-q" placeholder="filter: repo, branch, #PR, words from a title…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
@@ -47,8 +47,7 @@ export default function UplinkView(p: Props) {
         <For each={matching(src.data ?? [])}>{(u) => (
           <div class={`upl ${isNew(u) ? "fresh" : ""}`}>
             {/* A pull: the repository frame of the session tree; branch on a worktree tab, the range on its own. */}
-            <div class="rp-hd hrp upd-hd">
-              <i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" />
+            <div class="rp-hd hrp upd-hd ui-row">
               <span class="hrp-tx">
                 <span class="upd-t">
                   <span class="nm" title={u.repo}>{u.repo}</span>
@@ -80,7 +79,7 @@ function CommitRow(p: { c: UplinkCommit }) {
   const ref = () => (c.pr ? `#${c.pr}` : c.sha.slice(0, 7));
   return (
     // A commit: the archive's session row, on the PR / DESCRIPTION / AUTHOR / DATE grid.
-    <div class="ss as upc">
+    <div class="ss as upc ui-row">
       <span class="ac-id upc-ref">
         <Show when={c.url} fallback={<span title={c.sha}>{ref()}</span>}>{(u) => <a href={u()} title={u()}>{ref()}</a>}</Show>
       </span>

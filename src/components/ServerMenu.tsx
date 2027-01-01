@@ -52,9 +52,9 @@ export default function ServerMenu(p: {
   const online = () => p.connected.filter((s) => s.status.state === "online").length;
 
   return (
-    <div ref={box} class="srv-menu" id="srv-menu" role="menu" aria-label={lexicon.sections.nodes} onKeyDown={onKey} data-ready={ready()}>
-      <div class="ttl">{wording.nodeMenu.show}</div>
-      <button role="menuitemradio" aria-checked={p.scope === "all"} onClick={() => pick(() => p.onScope("all"))}>
+    <div ref={box} class="srv-menu ui-pop" id="srv-menu" role="menu" aria-label={lexicon.sections.nodes} onKeyDown={onKey} data-ready={ready()}>
+      <div class="ui-pop-t">{wording.nodeMenu.show}</div>
+      <button class="ui-row" role="menuitemradio" aria-checked={p.scope === "all"} onClick={() => pick(() => p.onScope("all"))}>
         <span class="chk">{p.scope === "all" ? "✓" : ""}</span>
         <span class={`dot ${online() === p.connected.length ? "ok" : online() ? "warn" : "bad"}`} />
         <span class="txt"><span class="nm">{wording.nodeMenu.all}</span><span class="sub">{wording.nodeMenu.summary(online(), p.connected.length, total())}</span></span>
@@ -62,7 +62,7 @@ export default function ServerMenu(p: {
       </button>
       <Show when={p.connected.length}><hr /></Show>
       <For each={p.connected}>{(s, i) => (
-        <button role="menuitemradio" aria-checked={p.scope === s.id} onClick={() => pick(() => p.onScope(s.id))} title={s.status.error ?? p.mark?.(s.id)?.title ?? s.address}>
+        <button class="ui-row" role="menuitemradio" aria-checked={p.scope === s.id} onClick={() => pick(() => p.onScope(s.id))} title={s.status.error ?? p.mark?.(s.id)?.title ?? s.address}>
           <span class="chk">{p.scope === s.id ? "✓" : ""}</span>
           <span class={`dot ${dotOf(s)}`} />
           <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? lexicon.states.offline : versionOf(s)}{p.mark?.(s.id) ? ` · ${p.mark(s.id)!.text}` : ""}</span></span>
@@ -71,9 +71,9 @@ export default function ServerMenu(p: {
       )}</For>
       <Show when={p.offered.length}>
         <hr />
-        <div class="ttl">{wording.nodeMenu.found}</div>
+        <div class="ui-pop-t">{wording.nodeMenu.found}</div>
         <For each={p.offered}>{(s) => (
-          <button role="menuitem" class="offer" onClick={() => pick(() => p.onConnect(s.id))} title={s.status.error ?? s.address}>
+          <button role="menuitem" class="offer ui-row" onClick={() => pick(() => p.onConnect(s.id))} title={s.status.error ?? s.address}>
             <span class="chk" />
             <span class={`dot off ${s.new ? "new" : ""}`} />
             <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? wording.nodeMenu.noAccess : versionOf(s)}</span></span>
@@ -82,7 +82,7 @@ export default function ServerMenu(p: {
         )}</For>
       </Show>
       <hr />
-      <button role="menuitem" class="foot" onClick={() => pick(p.onManage)}><span>{wording.nodeMenu.manage}</span><span class="cnt">Ctrl+,</span></button>
+      <button role="menuitem" class="foot ui-row" onClick={() => pick(p.onManage)}><span>{wording.nodeMenu.manage}</span><span class="cnt">Ctrl+,</span></button>
     </div>
   );
 }

@@ -72,7 +72,7 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
   return (
     <section class="archive harness cv">
       <div class="arc-head">
-        <span class="plate">{lexicon.sections.loadout}</span>
+        <span class="ui-region-t">{lexicon.sections.loadout}</span>
         {p.modeToggle}
         <input class="arc-q" aria-label={w().search[p.mode]} placeholder={w().search[p.mode]} value={words()} onInput={(e) => setWords(e.currentTarget.value)} />
         <Show when={p.mode === "roles"}><select class="asel" aria-label={w().origin} onChange={(e) => setOrigin(e.currentTarget.value as OriginKind | "")}><option value="">{w().anyOrigin}</option><For each={ORIGINS}>{(o) => <option value={o} selected={o === origin()}>{w().origins[o]}</option>}</For></select></Show>
@@ -92,7 +92,7 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
             <Show when={learnt()}>{(t) => <p class="micro" role="status">{t()}</p>}</Show>
           </Show>
           <For each={rows()}>{(r) => (
-            <button type="button" class="dc cv-row" classList={{ on: isPicked(r), away: r.away }} aria-pressed={isPicked(r)} data-item={r.key} title={r.title} onClick={() => open(r.node, r.id)}>
+            <button type="button" class="dc cv-row ui-row" classList={{ sel: isPicked(r), away: r.away }} aria-pressed={isPicked(r)} data-item={r.key} title={r.title} onClick={() => open(r.node, r.id)}>
               <span class="dc-h"><b>{r.title}</b><span class="cv-b"><For each={r.badges}>{(b) => <Badge size="compact">{b}</Badge>}</For></span></span>
               <span class="dc-a">{r.about}</span>
               <span class="dc-w">{[r.more, nodes().length > 1 && r.nodeName].filter(Boolean).join(" · ")}</span>

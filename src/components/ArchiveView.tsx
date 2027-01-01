@@ -8,7 +8,7 @@ import { describe, resumable, sessionNames, shortId, when } from "../archive";
 import { buildArchiveTree, deletePlan, groupRepos, groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup, type RepoNode, type WorktreeNode } from "../archive-tree";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, IconButton, createArmed } from "../ui";
+import { Badge, Button, IconButton, RegionHead, createArmed } from "../ui";
 
 /**
  * ARCHIVE — cold storage as a tree, like the Sessions tree: repository ›
@@ -85,7 +85,7 @@ export default function ArchiveView(p: {
     const own = () => p.busy === `${q.src}|${q.e.id}`;
     return (
       // A session: the session tree's chamfered row, laid out on the archive's column grid.
-      <div class={`ss as ${q.e.status === "restored" ? "dim" : ""}`}>
+      <div class={`ss as ui-row ${q.e.status === "restored" ? "dim" : ""}`}>
         <span class="ac-id" title={q.e.id}>{shortId(q.e)}</span>
         <span class={`ac-name ${sessionNames(q.e) ? "" : "none"}`}>{sessionNames(q.e) || wording.archives.unnamed}</span>
         <span class={`desc ${d.state}`} title={q.e.cwd}>
@@ -110,7 +110,7 @@ export default function ArchiveView(p: {
     return (
     <div class="wt-grp">
       {/* A worktree: the session tree's tab, its rule, then the archive's columns. */}
-      <div class="wt-hd awt" onClick={() => toggle(k(), "worktree")}>
+      <div class="wt-hd awt ui-row" onClick={() => toggle(k(), "worktree")}>
         <span class="wt-tab">
           <span class={`wt-dia ${q.w.root ? "on" : ""}`} />
           <span class="nm">{q.w.name}</span>
@@ -139,7 +139,7 @@ export default function ArchiveView(p: {
     <section class="archive">
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="group name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
       <div class="arc-head">
-        <span class="plate">{lexicon.sections.archives}</span>
+        <span class="ui-region-t">{lexicon.sections.archives}</span>
         <SourceTag sources={p.sources} />
         <span class="micro">{wording.archives.summary(shown(), query() ? total() : null, repoCount())}</span>
         <input class="arc-q" placeholder="filter: repo, branch, words from the prompt…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
@@ -169,29 +169,22 @@ export default function ArchiveView(p: {
             return (
               <Show when={sec.group ? groupShownHere(sec.group, sec.repos.length) : sec.repos.length || p.groups.length}>
                 {/* Group: the full-width section header; a group folds (per tab), MAIN does not. */}
-                <div class={`plate sec agrp ${sec.group ? "click" : ""} ${over() === gid() ? "over" : ""} ${hidden() ? "hid" : ""}`} {...dropZone}
-                     title={sec.group ? (hidden() ? "hidden on this tab · click to show" : "click to hide on this tab") : undefined}
-                     onClick={() => { if (sec.group) toggleHidden(sec.group); }}>
-                  <span class="sh-t">{sec.group?.name ?? "MAIN"}</span>
-                  <span class="agrp-n">{sec.repos.length} repo{sec.repos.length === 1 ? "" : "s"}{hidden() ? " · hidden" : ""}{dragging() ? " · drop here" : ""}</span>
-                  <span class="sp" />
-                  <Show when={sec.group}>{(g) => (
-                    <>
-                      <Button size="compact" title="rename" onClick={(e) => { e.stopPropagation(); renameGroup(g()); }}>RENAME</Button>
-                      <IconButton variant="danger" size="compact" label="remove the group" title="remove the group; its repos go back to MAIN" onClick={(e) => { e.stopPropagation(); removeGroup(g()); }}>✕</IconButton>
-                      <i class={hidden() ? "arr" : "arr on"} />
-                    </>
-                  )}</Show>
-                  <span class="sh-scan" />
+                <div class="agrp" classList={{ over: over() === gid(), hid: hidden() }} {...dropZone}>
+                  <RegionHead title={sec.group?.name ?? "MAIN"} open={!hidden()} onFold={sec.group ? () => toggleHidden(sec.group!) : undefined}
+                    hint={sec.group ? (hidden() ? "hidden on this tab · click to show" : "click to hide on this tab") : undefined}
+                    meta={`${sec.repos.length} repo${sec.repos.length === 1 ? "" : "s"}${hidden() ? " · hidden" : ""}${dragging() ? " · drop here" : ""}`}
+                    actions={sec.group ? <>
+                      <Button size="compact" title="rename" onClick={() => renameGroup(sec.group!)}>RENAME</Button>
+                      <IconButton variant="danger" size="compact" label="remove the group" title="remove the group; its repos go back to MAIN" onClick={() => removeGroup(sec.group!)}>✕</IconButton>
+                    </> : undefined} />
                 </div>
                 <Reveal when={!hidden()}>
                   <For each={sec.repos}>
                     {(r) => (
                       <>
                         {/* Repository: the session tree's frame, name over path, then the archive's columns. */}
-                        <div class={`rp-hd hrp arp ${dragging() === r.id ? "drag" : ""}`} onClick={() => toggle(keyOf(src.id, r.id), "repo")}
+                        <div class={`rp-hd hrp arp ui-row ${dragging() === r.id ? "drag" : ""}`} onClick={() => toggle(keyOf(src.id, r.id), "repo")}
                              draggable onDragStart={(e) => { setDragging(r.id); e.dataTransfer?.setData("text/plain", r.id); }} onDragEnd={() => { setDragging(null); setOver(null); }}>
-                          <i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" />
                           <span class="hrp-tx">
                             <span class="nm">{r.name}</span>
                             <span class="hrp-path" title={repoPath(r)}>{repoPath(r) ? `${repoPath(r)} · ` : ""}{r.worktrees.length} worktree{r.worktrees.length === 1 ? "" : "s"}</span>

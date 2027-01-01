@@ -45,9 +45,9 @@ const DECORATIVE = [
   [".hl-tick", "stroke", "the lines of the time axis: its times are text"], [".hl-band", "fill", "the ground of a slow time: its line, its mark and the list of events"],
   [".hl-at:not(.trouble)", "stroke", "the lines under the marks: the marks are shapes"],
 ];
-const FOCUS = [".hs-mode button.on", ".hs-mode button:not(.on)", ".tm-pick .v-primary", ".tm-pick .v-secondary", ".tm-range", ".tm-gaps button", ".uc-col[tabindex='0']", ".tm-open", ".tm-copy", ".tw-item",
+const FOCUS = [".hs-mode button.on", ".hs-mode button:not(.on)", ".tm-pick button.on", ".tm-pick button:not(.on)", ".tm-range", ".tm-gaps button", ".uc-col[tabindex='0']", ".tm-open", ".tm-copy", ".tw-item",
   ".hl-node", ".ui-choice [aria-checked=true]", ".ui-choice [aria-checked=false]", ".hl-detail", ".hl-over"];
-const HOVER = [".tw-item", ".tm-row:not(.sub) .tm-open", ".tm-copy", ".tm-pick .v-secondary", ".tm-pick .v-primary", ".hs-mode button:not(.on)", ".tm-gaps button", ".ui-choice [aria-checked=false]"];
+const HOVER = [".tw-item", ".tm-row:not(.sub) .tm-open", ".tm-copy", ".tm-pick button:not(.on)", ".tm-pick button.on", ".hs-mode button:not(.on)", ".tm-gaps button", ".ui-choice [aria-checked=false]"];
 
 /** Page-side helpers, once per page. */
 const helpers = () => {

@@ -65,7 +65,7 @@ export default function HarnessView(p: Props) {
   createEffect(() => { const a = p.asked; if (a) untrack(() => { pick(a); p.onAsked?.(); }); });
   const setMode = (m: Mode) => { setModeRaw(m); try { localStorage.setItem("deck.harness.mode", m); } catch { /* per-viewer convenience */ } };
   const ModeToggle = () => (
-    <div class="hs-mode">
+    <div class="hs-mode ui-seg">
       <button class={mode() === "catalogue" ? "on" : ""} onClick={() => setMode("catalogue")} title={wording.loadout.catalogueHint}>{lexicon.sections.loadoutCatalogue}</button>
       <button class={mode() === "sync" ? "on" : ""} onClick={() => setMode("sync")} title={wording.loadout.syncHint}>{wording.loadout.sync}</button>
       <For each={offered()}>{(m) => <button class={mode() === m ? "on" : ""} data-mode={m} onClick={() => setMode(m)} title={wording.catalog.modeHints[m]}>{wording.catalog.modes[m]}</button>}</For>
@@ -134,9 +134,8 @@ export default function HarnessView(p: Props) {
     return (
       <div class="rp hrp-grp">
         {/* Repository: the session tree's frame, name and path on two lines, controls at the right. */}
-        <div class={`rp-hd hrp ${q.r.personal ? "personal" : ""}`} onClick={() => toggle(k(), q.r.personal)} title={`${q.r.name}\n${q.r.root}`}
+        <div class={`rp-hd hrp ui-row ${q.r.personal ? "personal" : ""}`} onClick={() => toggle(k(), q.r.personal)} title={`${q.r.name}\n${q.r.root}`}
           onContextMenu={(e) => { if (q.r.personal && p.onPersonalMenu) { e.preventDefault(); p.onPersonalMenu(q.src.id, e); } }}>
-          <i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" />
           <span class="hrp-tx"><span class="nm">{q.r.name}</span><span class="hrp-path">{q.r.root}</span></span>
           <Show when={!q.r.exists}><span class="micro hrp-miss">CHECKOUT MISSING</span></Show>
           <Show when={!q.src.remote && untagged(full().items)}>{(n) => (
@@ -163,7 +162,7 @@ export default function HarnessView(p: Props) {
                 return (
                   <div class="wt-grp hcat">
                     {/* Kind: the worktree tab of the session tree, a rule, the count and the arrow. */}
-                    <div class="wt-hd" onClick={() => toggleKind(kk())}>
+                    <div class="wt-hd ui-row" onClick={() => toggleKind(kk())}>
                       <span class="wt-tab"><span class="wt-dia" /><span class="nm">{kindLabel(g.kind)}</span></span>
                       <span class="wt-line" />
                       <span class="wt-cnt">{String(g.items.length).padStart(2, "0")}</span>
@@ -173,7 +172,7 @@ export default function HarnessView(p: Props) {
                       <div class="wt-body">
                         <For each={g.items}>{(it) => (
                           <div class="ss-line">
-                            <div class={`ss hf ${current()?.server === q.src.id && item()?.path === it.path ? "sel" : ""}`} onClick={() => setCurrent(q.src.id, it)}
+                            <div class={`ss hf ui-row ${current()?.server === q.src.id && item()?.path === it.path ? "sel" : ""}`} onClick={() => setCurrent(q.src.id, it)}
                               title={`${it.name}${it.description ? ` — ${it.description}` : ""}\n${it.path}`}
                               onContextMenu={(e) => { if (q.r.personal && p.onPersonalMenu) { e.preventDefault(); p.onPersonalMenu(q.src.id, e, it); } }}>
                               <span class="nm">{it.name}</span>
@@ -225,7 +224,7 @@ export default function HarnessView(p: Props) {
     <section class="archive harness">
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="group name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
       <div class="arc-head">
-        <span class="plate">{lexicon.sections.loadout}</span>
+        <span class="ui-region-t">{lexicon.sections.loadout}</span>
         <ModeToggle />
         <SourceTag sources={p.sources} />
         <span class="micro">{wording.loadout.about}</span>

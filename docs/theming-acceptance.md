@@ -6,6 +6,12 @@ the original commit `31c2e56` (v0.21.1). Checked on `main` after `43051b7` plus 
 step (see [Changes in this step](#changes-in-this-step)). Guide: [theming-guide.md](theming-guide.md);
 reference: [theming.md](theming.md).
 
+**Since #233 this page is history for the look.** The redesign (#232) changes every theme on purpose,
+Netrunner Dark too: "identical to v0.21.1" below is what held at #23, not a rule to keep. What still
+holds are the contracts and their checks; the sizes and levels now in force are in
+[ui.md › Three levels](ui.md#three-levels), what became of each token in
+[theming-inventory.md §12](theming-inventory.md#12-after-the-review-of-18).
+
 Nothing below is marked passed unless it was run in this step; what was not run says why.
 
 ## Contracts and the checks that hold them
@@ -24,7 +30,7 @@ Nothing below is marked passed unless it was run in this step; what was not run 
 | 10 | The #18 inventory is closed: every token name in it is a token of the contract, or a rename whose replacement is a token | `acceptance.test.ts › the theming inventory has no open row` (new) | a name nobody defines, a rename to a non-token, a renamed name still in the contract | passed (it found 3 open rows, closed in this step) |
 | 11 | Roles Netrunner paints alike are told apart in the fixture (accent / selected / danger / brand …), key roles stay apart in every theme | `theme.test.ts` (`SAME_IN_NETRUNNER`, `DIFFERENT`); `behaviour.mjs › role-split` (new, at the consumers) | accent painted like danger | passed |
 | 12 | The fixture does not lean on Netrunner (hidden dependency) | `theme.test.ts › leak check` (colours ±2 per channel in any notation, fonts); `terminal.test.ts`; `scan.mjs` over the fixture captures (new) | copied colour in hex / space `rgb()` / near-miss `rgba()` / shadow, copied font | passed |
-| 13 | Every fill that carries text has its own ink; contrast 4.5:1 (text) and 3:1 (contours) in the fixture's modes; Netrunner's known low pairs listed | `theme.test.ts › contrast` | a shared ink on a dark and a light fill | passed (2 missing inks found in the QA matrix, fixed in this step) |
+| 13 | Every fill that carries text has its own ink; contrast 4.5:1 (text) and 3:1 (contours) in the fixture's modes; no variant below since #233 | `theme.test.ts › contrast` | a shared ink on a dark and a light fill | passed (2 missing inks found in the QA matrix, fixed in this step) |
 | 14 | Effects follow the theme and reduced motion; under a family without them no decorative timer, frame or animation runs | `fx.test.ts`, `theme.test.ts › engine`, `behaviour.mjs › effects-switch` | — | passed |
 | 15 | QuotaBar shows whole segments only, re-counted at the same width on a theme switch | `quota.test.ts`, `behaviour.mjs › effects-switch` | — | passed |
 | 16 | The terminal takes a switch in place: same xterm, buffer, scrollback, selection, no PTY call; ANSI palette readable in both fixture modes | `terminal.test.ts`, `behaviour.mjs › terminal-theme-switch` | translucent / mixed terminal colour | passed |

@@ -59,7 +59,7 @@ export default function TelemetryView(p: { servers: ServerView[]; /** An agent's
   const setRange = (r: Range) => { putRange(r); if (SAME[r]) setPeriodRaw(lastDays(SAME[r])); };
   const setPeriod = (at: Period) => { setPeriodRaw(at); const r = RANGE_IDS.find((id) => SAME[id] === daysIn(at)); if (r && at.to === dayOf(new Date())) putRange(r); };
   const Tabs = () => (
-    <div class="hs-mode" role="group" aria-label={wording.health.viewsLabel}>
+    <div class="hs-mode ui-seg" role="group" aria-label={wording.health.viewsLabel}>
       <For each={["usage", "health"] as const}>{(v) => <button type="button" class={what() === v ? "on" : ""} data-view={v} aria-current={what() === v ? "true" : undefined} onClick={() => setWhat(v)}>{wording.health.views[v]}</button>}</For>
     </div>
   );
@@ -209,7 +209,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
   const openLine = (l: Line, where: UsageWhere) => usage.toggle(l.id, [l.node], { ...where, [l.level]: l.key }, LEVELS[LEVELS.indexOf(l.level) + 1] as Level);
 
   const Name = (q: { id: string; depth: number; label: Label; can: boolean; open: () => void; note?: string }) => (
-    <span class="tm-name" role="cell" style={{ "padding-left": `${17 + q.depth * 18}px` }}>
+    <span class="tm-name" role="cell" style={{ "padding-left": `${10 + q.depth * 18}px` }}>
       <Show when={q.can} fallback={<span class="tm-leaf" title={q.label.text}>{q.label.text}</span>}>
         <span class="tm-who" classList={{ named: q.label.id !== null }} {...tip.handlers(q.id, () => q.label.id !== null)}>
           <button type="button" class="tm-open" aria-expanded={opened(q.id)} title={q.label.id === null ? q.label.text : undefined} aria-describedby={tip.describes(q.id)} onClick={() => q.open()}><i class={opened(q.id) ? "arr on" : "arr"} aria-hidden="true" /><span>{q.label.text}</span></button>
@@ -221,7 +221,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
   );
   const Cells = (q: { sum: Sum; gap: boolean; share: number | null; approx: boolean }) => (
     <>
-      <For each={cols()}>{(c) => <span role="cell" classList={{ "tm-main": c.main }} title={c.title?.(q.sum)}>{c.value(q.sum, q.gap)}</span>}</For>
+      <For each={cols()}>{(c) => <span role="cell" class="is-num" classList={{ "tm-main": c.main }} title={c.title?.(q.sum)}>{c.value(q.sum, q.gap)}</span>}</For>
       <span role="cell"><ShareBar pct={q.share} text={shareText(q.share, valueOf(q.sum, metric()), q.approx)} /></span>
     </>
   );
@@ -262,10 +262,10 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
   return (
     <section class="telemetry" aria-busy={busy()}>
       <div class="tm-head">
-        <span class="plate">{lexicon.sections.telemetry}</span>
+        <span class="ui-region-t">{lexicon.sections.telemetry}</span>
         {p.tabs}
-        <div class="tm-pick" role="group" aria-label={wording.telemetry.metric}>
-          <For each={METRICS}>{(m) => <Button variant={metric() === m ? "primary" : "secondary"} aria-current={metric() === m ? "true" : undefined} onClick={() => setMetric(m)}>{wording.telemetry.metrics[m]}</Button>}</For>
+        <div class="tm-pick ui-seg" role="group" aria-label={wording.telemetry.metric}>
+          <For each={METRICS}>{(m) => <button type="button" classList={{ on: metric() === m }} aria-current={metric() === m ? "true" : undefined} onClick={() => setMetric(m)}>{wording.telemetry.metrics[m]}</button>}</For>
         </div>
         <span class="sp" />
         <div class="tm-when" ref={pick} onKeyDown={(e) => { if (e.key === "Escape" && asking()) { e.preventDefault(); e.stopPropagation(); leave(); } }}>
@@ -273,7 +273,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
           <Button class="tm-range" aria-haspopup="dialog" aria-expanded={!!asking()} title={wording.telemetry.period} onClick={() => setAsking(asking() ? null : period())}>{periodLabel(period())} ▾</Button>
           <IconButton label={wording.telemetry.later} disabled={atEnd()} onClick={() => setPeriod(shifted(period(), 1))}>›</IconButton>
           <Show when={asking() !== null}>
-            <form class="tm-ask" role="dialog" aria-label={wording.telemetry.period} onSubmit={(e) => { e.preventDefault(); apply(); }}>
+            <form class="tm-ask ui-pop" role="dialog" aria-label={wording.telemetry.period} onSubmit={(e) => { e.preventDefault(); apply(); }}>
               <label>{wording.telemetry.from}<input ref={(el) => focusSoon(() => el)} class="ui-field" type="date" max={dayOf(new Date())} value={asking()!.from} aria-invalid={!validPeriod(asking()!)} onInput={(e) => setAsking({ ...asking()!, from: e.currentTarget.value })} /></label>
               <label>{wording.telemetry.to}<input class="ui-field" type="date" max={dayOf(new Date())} value={asking()!.to} aria-invalid={!validPeriod(asking()!)} onInput={(e) => setAsking({ ...asking()!, to: e.currentTarget.value })} /></label>
               <Button type="submit" variant="primary" disabled={!validPeriod(asking()!)} title={validPeriod(asking()!) ? undefined : wording.telemetry.badPeriod(MAX_DAYS)}>{wording.telemetry.apply}</Button>
@@ -284,8 +284,8 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
       </div>
       <div class="tm-head tm-by">
         <span class="micro">{wording.telemetry.groupBy}</span>
-        <div class="tm-pick" role="group" aria-label={wording.telemetry.groupBy}>
-          <For each={SLICES}>{(s) => <Button variant={slice() === s ? "primary" : "secondary"} aria-current={slice() === s ? "true" : undefined} onClick={() => setSlice(s)}>{wording.telemetry.slices[s]}</Button>}</For>
+        <div class="tm-pick ui-seg" role="group" aria-label={wording.telemetry.groupBy}>
+          <For each={SLICES}>{(s) => <button type="button" classList={{ on: slice() === s }} aria-current={slice() === s ? "true" : undefined} onClick={() => setSlice(s)}>{wording.telemetry.slices[s]}</button>}</For>
         </div>
         <span class="sp" />
         <Show when={!inTauri}><Tag>{wording.telemetry.demo}</Tag></Show>
@@ -296,6 +296,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
           <div class="tm-fail"><Notice tone="danger">{wording.telemetry.notIncluded(view()!.missing.map((m) => `${m.name} (${reason(m.error)})`).join(", "))}</Notice><Button onClick={again}>{wording.telemetry.retry}</Button></div>
         }>
           <div class="tm-body" ref={body} classList={{ stale: stale() }}>
+            <section class="ui-region" aria-label={wording.telemetry.totals[metric()]}>
             <div class="tm-total" title={metric() === "tokens" && view()?.answered ? count(view()!.value) : undefined}>
               <span>{wording.telemetry.totals[metric()]}</span>
               <b>{loading() ? "…" : atLeast(figure(metric(), view()?.value ?? null), !!view()?.gap)}</b>
@@ -312,15 +313,16 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
               </div>
             </Show>
             <UsageChart columns={loading() ? [] : view()?.columns ?? []} metric={metric()} week={week()} missing={missing()} />
+            </section>
             <Show when={!none()} fallback={<div class="arc-empty">{wording.telemetry.none}</div>}>
               <Show when={slice() === "consumers" && view()?.answered ? shown() : null}>{(s) => (
                 <TelemetryWaste replies={(rev(), usage.bots())} period={{ from: s().edges[0], to: s().edges[s().edges.length - 1] }} periodText={periodText()} nodeName={nodeLabel()} tooOld={tooOld} reason={reason}
                   away={[...view()!.missing.map((m) => `${m.name} (${reason(m.error)})`), ...view()!.waiting]} onOpen={openBot} onRetry={usage.againBots} />
               )}</Show>
-              <div class="tm-table" role="table" aria-label={wording.telemetry.slices[slice()]} style={{ "--tm-cols": cols().length }}>
-                <div class="tm-row tm-th" role="row">
+              <section class="ui-region tm-sheet"><div class="tm-table" role="table" aria-label={wording.telemetry.slices[slice()]} style={{ "--tm-cols": cols().length }}>
+                <div class="tm-row tm-th ui-tr is-head" role="row">
                   <span role="columnheader">{wording.telemetry.group[slice()]}</span>
-                  <For each={cols()}>{(c) => <span role="columnheader" aria-sort={c.main ? "descending" : undefined}>{c.head}{c.main ? " ↓" : ""}</span>}</For>
+                  <For each={cols()}>{(c) => <span role="columnheader" class="is-num" aria-sort={c.main ? "descending" : undefined}>{c.head}{c.main ? " ↓" : ""}</span>}</For>
                   <span role="columnheader">{wording.telemetry.heads.share}</span>
                 </div>
                 <Rows each={drawn()}>{(item) => {
@@ -328,29 +330,29 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
                   const as = <K extends Item["kind"]>(_: K) => item() as Extract<Item, { kind: K }>;
                   switch (item().kind) {
                     case "row": return (
-                      <div class="tm-row" role="row" data-id={item().id}>
+                      <div class="tm-row ui-tr" role="row" data-id={item().id}>
                         <Name id={as("row").id} depth={item().depth} label={as("row").label} can={as("row").row.kind !== "other"} open={() => openRow(as("row").row)} />
                         <Cells sum={as("row").row.sum} gap={as("row").row.gap} share={as("row").row.share} approx={!!view()?.approx} />
                       </div>
                     );
                     case "line": return (
-                      <div class="tm-row sub" role="row" data-id={item().id}>
+                      <div class="tm-row sub ui-tr" role="row" data-id={item().id}>
                         <Name id={as("line").id} depth={item().depth} label={as("line").label} can={as("line").line.level !== "call"} open={() => openLine(as("line").line, as("line").where)}
                           note={[as("line").line.project, as("line").line.stage && !as("line").line.rest ? wording.telemetry.stage[as("line").line.stage!] : null, as("line").line.mark ? wording.telemetry.mark[as("line").line.mark!] : null].filter(Boolean).join(" · ")} />
                         <Cells sum={as("line").line.sum} gap={as("line").line.sum.gaps[metric()]} share={as("line").share} approx />
                       </div>
                     );
                     case "cause": return (
-                      <div class="tm-row sub" role="row">
+                      <div class="tm-row sub ui-tr" role="row">
                         <Name id={item().id} depth={item().depth} label={{ text: as("cause").name, id: null }} can={false} open={() => {}} note={as("cause").note} />
                         <Cells sum={as("cause").sum} gap={as("cause").sum.gaps[metric()]} share={as("cause").share} approx />
                       </div>
                     );
-                    case "bot": return <div class="tm-row note" role="row"><span role="cell" class="micro"><Summary sum={as("bot").sum} path={as("bot").path} cover={as("bot").cover} /></span></div>;
-                    case "part": return <div class="tm-row note" role="row"><span role="cell" class="micro">{as("part").text}</span></div>;
-                    case "about": return <div class="tm-row note" role="row"><span role="cell" class="micro">{about(as("about").row)}</span></div>;
+                    case "bot": return <div class="tm-row note ui-tr" role="row"><span role="cell" class="micro"><Summary sum={as("bot").sum} path={as("bot").path} cover={as("bot").cover} /></span></div>;
+                    case "part": return <div class="tm-row note ui-tr" role="row"><span role="cell" class="micro">{as("part").text}</span></div>;
+                    case "about": return <div class="tm-row note ui-tr" role="row"><span role="cell" class="micro">{about(as("about").row)}</span></div>;
                     case "foot": return (
-                      <div class="tm-row note" role="row"><span role="cell" class="micro" style={{ "padding-left": `${17 + item().depth * 18}px` }}>
+                      <div class="tm-row note ui-tr" role="row"><span role="cell" class="micro" style={{ "padding-left": `${10 + item().depth * 18}px` }}>
                         <Show when={!as("foot").busy} fallback="…">
                           <Show when={as("foot").error}>{(e) => <span class="bad">{reason(e())} </span>}</Show>
                           <Show when={as("foot").more || as("foot").error} fallback={as("foot").none ? wording.telemetry.none : ""}>
@@ -361,8 +363,8 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
                     );
                   }
                 }}</Rows>
-                <Show when={items().length > MAX_LINES}><div class="tm-row note" role="row"><span role="cell" class="micro">{wording.telemetry.cut(MAX_LINES)}</span></div></Show>
-              </div>
+                <Show when={items().length > MAX_LINES}><div class="tm-row note ui-tr" role="row"><span role="cell" class="micro">{wording.telemetry.cut(MAX_LINES)}</span></div></Show>
+              </div></section>
             </Show>
           </div>
         </Show>

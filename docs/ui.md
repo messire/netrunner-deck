@@ -1,13 +1,101 @@
 # Shared controls
 
-One implementation per role. Controls: `Button` / `IconButton`, `Tag` / `Badge`,
+One implementation per role. Areas: `Region` / `RegionHead`, `Row`, the table and
+toolbar classes. Controls: `Button` / `IconButton`, `Tag` / `Badge`,
 `Switch`, `ChoiceGroup`, `Option`, `MenuRow`, `InlineEdit`, `QuotaBar`, `TaskProgress`. Frames: `Dialog`,
 `ActionCard` / `CardActions`, `Notice`, `ServerSection`, `NodeSection`. Behaviour without a
 look: `createArmed` (with its `confirm` button props), the dialog key rules, `focusSoon`,
-`cursorAfter` / `digitPick` / `choiceAfter`, `listenOutsidePress`. Components: `src/ui/`. Look: `src/ui/ui.css` for the buttons, fields,
-marks and quota bar; the frames still read their rules from `src/styles/` under
-their old class names (the colour and token move is #18). The registry at the end
+`cursorAfter` / `digitPick` / `choiceAfter`, `listenOutsidePress`. Components: `src/ui/`. Look: `src/ui/ui.css`. The registry at the end
 lists every family found, where it is used and what stayed apart.
+
+## Three levels
+
+Since #233 a screen is built of three levels, whatever the theme:
+
+1. **`Region`**: a large area. One contour, one ornament, a title on its ledge. Never a region in a region.
+2. **Row** (`Row`, `.ui-row`, `.ui-tr`, `MenuRow`, `Option`): what is pointed at and chosen. No frame
+   at rest; selected, a weak fill and an edge at its left. Only the run on screen is a whole plate.
+3. **Nested data**: a divider (`line-divider`) and an indent. Never a box in a box.
+
+What a selection's colour says: cyan / blue / cinnabar chosen inside a panel (`row-*`, `choice-*`), red
+plate the run on screen (`run-fill-selected`), yellow the current tab (`tab-current-fill`), red the
+active section (`view-current-fill`). The tokens per theme: [theming.md › The three levels](theming.md#the-three-levels).
+
+Sizes as the browser draws them (1440 × 900, 100 %); px, height unless said:
+
+| What | Netrunner | Classic | Zen | Before #233 |
+| --- | --- | --- | --- | --- |
+| title bar; a section's tab, text | 38; 12 | 38; 12 | 38; 12 | 44; 13 |
+| tab strip; its text | 30; 14 | 30; 14 | 30; 14 | 36; 14 |
+| key bar; its text | 26; 12 | 26; 12 | 26; 12 | 34; 12 |
+| region head; title | 28; 14 | 28; 12 | 28; 15 | 31; 14 (Zen 16) |
+| button; text; side padding | 26; 12; 10 | 26; 12; 10 | 26; 12; 10 | 29; 12.5; 13 |
+| compact button; text; side padding | 22; 11; 7 | 22; 11; 7 | 22; 11; 7 | 21; 11; 8 |
+| icon button, compact; its hit area | 22; 24 | 22; 24 | 22; 24 | 21; 21 |
+| tree row; gap; name | 28; 2; 13 | 28; 2; 13 | 28; 2; 13.5 | 30; 5; 14 (Zen 14.5) |
+| table row; text | 28; 12.5 | 28; 12.5 | 28; 12.5 | 51; 12.5 |
+| menu row; text | 26; 13 | 26; 13 | 26; 13 | 30.8; 13 |
+| padding of a region, sides; of a row, left | 6; 10 | 6; 10 | 10; 10 | 8; 14 |
+| chat text, line height | 14.5, 22.475 | 14.5, 22.475 | 14.5, 23.2 | the same |
+
+Rows seen at 1440 × 900 on the same data, before → now: RUNS 16 → 22, LOADOUT 10 → 16.
+
+## The contour
+
+One shape for everything that has an edge (`ui.css`, its first rule): a 1px line and one 45° cut at the
+lower right, on a `::before` under the content, so a focus ring and a shadow are never clipped. Three
+variables draw it: `--ui-line`, `--ui-fill`, `--ui-cut` (0 in a theme without cuts). A part sets them from
+its tokens; a screen never sets them.
+
+States are classes or ARIA on the part: `:hover`, `:active`, `:focus-visible`, `.sel` / `aria-selected`,
+`aria-pressed`, `:disabled` / `aria-disabled`, `is-attention`, `is-error`. None changes a size.
+
+## Region, RegionHead
+
+`Region` is a `<section>`: the contour, the head, the body. `RegionHead` is the head alone, where the
+frame is the screen's own element (the sidebar's panels: class `ui-region` on it).
+
+| Prop | Values | Use |
+| --- | --- | --- |
+| `title` | text or elements | on the ledge, cut with an ellipsis |
+| `meta` | elements | small mono at the right; gives way before the title does |
+| `actions` | elements | compact buttons at the right; a press on them does not fold |
+| `open`, `onFold` | boolean, `() => void` | with `onFold` the whole head folds, the title is the button (`aria-expanded`); the state is the caller's; folded, only the head is drawn |
+| `seal` | `runs`, `identities`, `map` | the seal a theme may draw after the title (Zen) |
+| `hint`, `class`; `label` (`Region`) | string | tooltip; placement only; the section's accessible name |
+
+A screen's own title, outside a region: `<span class="ui-region-t">`.
+
+## Row
+
+One native button: `mark`, `name`, `meta`, `selected`, `tone` (`attention`, `error`: the edge's colour, the
+words beside it say why), `run` (selected, it is the plate), and any button attribute. A row that holds
+buttons of its own is an element with the class `ui-row`, `sel` when selected, `is-attention` /
+`is-error` / `is-run`; its parts may take `ui-row-n` (the name) and `ui-row-m` (the meta). `.ui-row` is at
+least `row-tree` high and grows with a text of several lines.
+
+## Table, toolbar
+
+- On a `<table class="ui-table">`, or on grid lines `<div class="ui-tr">` whose columns are the screen's
+  (`grid-template-columns`). `is-head` the head, `is-num` a figure (right, tabular; on the head too), `sel`,
+  `is-total` the last line. `aria-sort` on a head's cell marks the sorted column.
+- `.ui-bar`: a line of controls that wraps; what follows an element `.sp` goes to the right; `.ui-bar-k` is
+  a small label in it.
+
+## Popups
+
+`.ui-pop` is the frame of every menu, list and tip (the contour, `line-accent`, `shadow-menu`); the screen
+places it (`position`, width). `is-scroll` where the list itself scrolls: a real border, no cut. `.ui-pop-t`
+is its small title. `MenuRow` and `Option` are rows in it.
+
+## The kit's page
+
+`npm run dev`, then `/?kit`: every part in every state, long Russian and English labels, regions, rows, a
+table, notices, a menu; `?kit=dialog` the dialog's frame. The development build only (`src/index.tsx`
+imports `src/kit/` behind `import.meta.env.DEV`). A state is forced by `data-force="hover"`, `"focus"` or
+`"active"`, a second selector on the very rule of the state. Pictures of it:
+`scripts/visual/capture.mjs --scenarios scripts/visual/scenarios-kit.mjs`. A part that is new or changed is
+looked at there in all five looks first.
 
 ## The rule
 
@@ -67,17 +155,16 @@ Netrunner; see [theming.md › Letter case](theming.md#letter-case)). Contours a
 `src/theme/hardcoded.test.ts` fails on a literal colour, a `var()` fallback or an
 old short name (`--cy`, `--fh`, …) here as anywhere in `src/`.
 
-Shape: radius 0, 45° cuts at the top left and bottom right, one unbroken 1px contour
-(the cut geometry is TH-03 #19).
+Shape: [the contour](#the-contour), one cut at the lower right.
 
 ## Field
 
-`.ui-field` on an `<input>`: fill, contour, ink, mono type, focus contour, and two
+`.ui-field` on an `<input>`, a `<select>` or a `<textarea>`: fill, contour, ink, mono type, focus contour, and two
 invalid states: `aria-invalid="true"` marks the contour; the class `invalid` also
 inks a value that cannot be saved (a bad key). A screen sets only the size: width,
 padding, `font-size`, margins. Used by the palette filter, the add-node fields and the
 Key Vault table. Apart, on purpose (they look different): the search fields `.arc-q`
-(text type, translucent fill), the answer fields in cards `.ask-own`, and the inline
+(text type), the answer fields in cards `.ask-own`, and the inline
 rename `.ren` (always shows the focus contour); they read `line-field` and the focus
 roles too.
 
@@ -90,8 +177,10 @@ roles too.
 | `quiet` | closing, clearing, a toggle that is off |
 | `danger` | deleting, removing, stopping for good |
 | `success` | restoring |
+| `caution` | ending something that can be brought back |
 
-- `normal` is 29px high; `compact` (21px) is for dense rows.
+- `normal` is 26px high; `compact` (22px) is for dense rows; its hit area is 24px at least.
+- A toggle is `aria-pressed`: it takes the look of a chosen segment.
 - `icon` puts a glyph before the label.
 - `confirm` + `armed`: the second step of a destructive action. The width stays.
 - `IconButton` is square and needs `label`, its accessible name. ✕ that closes is
@@ -113,8 +202,10 @@ A button that names its keyboard twin: a key cap and the action beside it,
 ## ChoiceGroup
 
 One value out of a few, all shown at once: a setting that takes effect at once (DECK CONFIG ›
-OPTICS). A row of `.ui-btn` (`secondary`, `normal` or `compact`) in a `role=radiogroup`; each
-button is `role=radio` with `aria-checked`.
+OPTICS). Joined segments in one contour (`.ui-seg`) in a `role=radiogroup`; each
+button is `role=radio` with `aria-checked`. Tabs and sorts that are no radio group put their plain
+buttons into an element `ui-seg` (`ui-sm` compact) and mark the chosen one `on`, `aria-selected` or
+`aria-pressed`.
 
 | Prop | Values | Use |
 | --- | --- | --- |
@@ -133,9 +224,8 @@ button is `role=radio` with `aria-checked`.
   hold the tab stop when it is the checked one, so a screen reader hears why it is not shown.
 - The buttons are keyed by `id`: a new label (a lexicon switch) or state (a theme switch)
   updates them in place and the focused one keeps the focus.
-- Look (`ui.css`): checked is drawn like a pressed button (`aria-pressed` and `aria-checked`
-  share one rule); disabled is `opacity-disabled` at rest colours; a checked one that cannot be
-  shown stays marked, dimmed. Focus ring: `focus-ring`, like every `.ui-shape`. No new token.
+- Look (`ui.css`): checked is a fill and a 2px line under it (`choice-*`); disabled is `opacity-disabled` at rest colours; a checked one that cannot be
+  shown stays marked, dimmed. Focus ring: `focus-ring`, inside the segment, so a neighbour never covers it.
 - Not for actions (that is `Button`), not for on/off (that is `Switch`), not for a filter that
   can be on or off together with others (that is `Tag` with `selected`).
 
@@ -167,10 +257,9 @@ cards, and the new run / repository / worktree / node dialogs.
 Left as they are, on purpose:
 
 - the composer and its buttons, fields, opened menus;
-- tabs: section tabs, CATALOGUE / SYNC, Key Vault machines;
+- tabs: section tabs, terminal tabs;
 - the title bar, window buttons and gear;
-- the tree's creation buttons (`NEW RUN`, `NEW WORKTREE`, `OPEN REPOSITORY`) and its `+`;
-- the QuickHacks card itself, the construct cards (`.ct`), the Daemons panel's tabs;
+- the tree's `+`; the Daemons panel's tabs;
 - plain words that only look like marks: kinds in waiting rows, question headers,
   account plan, the chat's `summary`.
 
@@ -365,7 +454,7 @@ them is there for the look. Taking one away would change what a person meets.
 
 | Primitive | Props | Notes |
 | --- | --- | --- |
-| `Notice` | `tone`: `danger`, `warning`, `success` | a result or a problem in a dialog or card; Netrunner Dark draws `danger` as a red line, the others as framed boxes. No `role`: the notices never had one, and the alerts that have one (`.herr`) look different (below) |
+| `Notice` | `tone`: `danger`, `warning`, `success` | a result or a problem: a sign (cross, triangle, tick), an edge and a tint of the tone. No `role`: the notices never had one, and the alerts that have one (`.herr`) look different (below) |
 | `Switch` | `checked`, `onChange(next)`, `label`, `disabled` | `button role=switch`; one press, one `onChange` |
 | `ActionCard` | `kind`: `menu`, `question`, `plan`, `signin`; `width`: `fit`, `fill`; `heading` | a card that waits for the user; the flow behind it is the caller's |
 | `CardActions` | `note`, `align`: `start`, `end` | the card's action row |
@@ -386,7 +475,7 @@ them is there for the look. Taking one away would change what a person meets.
 Found by comparing markup, computed styles and handlers in `src/components`,
 `src/App.tsx`, `src/ui` and the styles. Every migration was checked against the #17
 baseline (115 scenarios at 100 % and 125 %): no pixel, style, attribute or element
-changed.
+changed then (#233 changed the look on purpose).
 
 | Family | Places | Differences | Shared primitive / variants | Migrated, or why apart |
 | --- | --- | --- | --- | --- |
@@ -405,7 +494,7 @@ changed.
 | Job progress | NewRepoBox clone, transfer dialogs | class name only (`.clone-progress` / `.xfer-progress`, the same rules) | `TaskProgress`, one class `.task-progress` | both. `QuotaBar` stays apart: a level with tiers and effects, not a task meter |
 | Tabs | TabBar, the view rail, Deck Config nav, Key Vault machines, CATALOGUE / SYNC, Daemons tabs | semantics from none to full ARIA, counts, look per place | — | apart: the shapes differ, and giving them one markup changes roles and attributes. The terminal tab strip is a `tablist` of buttons with one Tab stop (`choiceAfter`; the arrows move the focus, Enter or Space opens), without `tabpanel`: its tabs are open documents (close, status) shown in one pane view that is not theirs, so there is no panel to name with `aria-controls` |
 | Status pips and labels | tree, session map, chat header, daemons, links, sync pills | the same state has different colours per surface | — | apart; #18 names the paints by kind, not surface (`status-run-*`, `-soft`, `-emphasis`, `-faint`) |
-| Creation buttons | NEW RUN, NEW WORKTREE, OPEN REPOSITORY, `+` | glyph, shape, hover sweep per entity | — | apart on purpose (per-entity iconography); their tints are `create-*` tokens, the sweep lights `fx-scan-accent-soft` and the entity glows |
+| Creation buttons | NEW RUN, NEW WORKTREE, OPEN REPOSITORY, `+` | glyph, shape, hover sweep per entity | — | since #233 one quiet row (`tr-btn ui-row`), told apart by its words |
 | Pane headers | TerminalView, ChatView | status colours inline, popovers | — | apart: two places with different content; the inline colours go with #18 |
 | Inline rename | Sidebar identity name, Deck Config node name | blur saves vs blur cancels; the sidebar stops every key and its clicks (the tree's own keys), Deck Config only Esc | `InlineEdit` `blur` save / cancel | both; the sidebar passes its key and click stops as handlers. Both now end once and prevent Esc's default |
 | Glitch and Think | Glitch (tab pulse), Think sprite | — | — | apart: two effects, gated by the theme's effects |

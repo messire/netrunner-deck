@@ -93,12 +93,12 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
 
   return (
     <>
-      <div class="menu" ref={el} onContextMenu={(e) => e.preventDefault()}>
-        <div class="menu-title">{p.menu.title}</div>
+      <div class="menu ui-pop" ref={el} onContextMenu={(e) => e.preventDefault()}>
+        <div class="ui-pop-t">{p.menu.title}</div>
         <For each={p.menu.items}>{(item, i) => <Row item={item} i={i()} inSub={false} />}</For>
       </div>
       <Reveal as="menu" when={sub()}>{(s) => (
-        <div class="menu sub" ref={(n) => { subEl = n; queueMicrotask(() => place(n, s().x, s().y)); }} onContextMenu={(e) => e.preventDefault()}>
+        <div class="menu sub ui-pop" ref={(n) => { subEl = n; queueMicrotask(() => place(n, s().x, s().y)); }} onContextMenu={(e) => e.preventDefault()}>
           <For each={s().items} fallback={<div class="menu-item off"><span>{wording.menu.noTarget}</span></div>}>{(item, i) => <Row item={item} i={i()} inSub />}</For>
         </div>
       )}</Reveal>

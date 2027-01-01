@@ -1,47 +1,132 @@
-/* Deck's shared controls: Button / IconButton, Tag / Badge and Field (docs/ui.md).
-   A screen places them (position, width, gaps) and never restyles them: colour,
-   shape and type change only with the variant, the size and the state. */
+/* Deck's shared parts (docs/ui.md): the contour, regions, rows, tables, toolbars, buttons, fields,
+   choices, marks, menus, notices, dialogs, tips. A screen places them (position, width, gaps) and
+   never restyles them: colour, shape and type change only with the variant, the size and the state.
+   `data-force` (the kit's page, src/kit) draws a state without the pointer or the keyboard: the very
+   same rule, never a second one. */
 :root{
   --ui-surface:var(--surface-control);--ui-ink:var(--text-on-solid);--ui-focus:var(--focus-ring);
   --ui-danger-text:var(--text-danger-control);
   --ui-mark-surface:var(--tag-fill);--ui-mark-line:var(--tag-line);--ui-mark-count:var(--tag-count);
-  --ui-field-surface:var(--surface-field);--ui-field-line:var(--line-field);--ui-field-ink:var(--text-accent);
+  --ui-field-surface:var(--surface-field);--ui-field-line:var(--line-field);--ui-field-ink:var(--text-default);
   --ui-field-focus:var(--focus-field);--ui-field-invalid:var(--invalid);--ui-field-invalid-ink:var(--text-danger);
 }
 
-/* The shape: two 45° cuts (top left, bottom right) and one unbroken 1px contour.
-   The straight edges are a real border, so they stay crisp at 125%; the gradients
-   draw the diagonals, and the clip runs 1px outside the box so it never thins an edge. */
-.ui-shape{position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;max-width:100%;margin:0;border:0;border-radius:0;background:none;color:var(--ui-text);white-space:nowrap;text-transform:none;font-style:normal;user-select:none}
-.ui-shape::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;border:1px solid var(--ui-line);--ui-diag:calc(var(--ui-cut)*.7071 + 1px);
-  background:linear-gradient(135deg,var(--ui-line) var(--ui-diag),transparent calc(var(--ui-diag) + .3px)) border-box,linear-gradient(315deg,var(--ui-line) var(--ui-diag),transparent calc(var(--ui-diag) + .3px)) border-box,var(--ui-fill);
-  clip-path:polygon(calc(var(--ui-cut) + 1px) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--ui-cut) - 1px),calc(100% - var(--ui-cut) - 1px) calc(100% + 1px),-1px calc(100% + 1px),-1px calc(var(--ui-cut) + 1px));
-  mask:var(--mask-control) 0 0/100% 100% no-repeat}
-/* On the box itself, which is not clipped: the ring is whole. */
-.ui-shape:focus-visible{outline:1px solid var(--ui-focus);outline-offset:2px}
+/* ---- The contour ----
+   One shape for everything that has an edge: a 1px line, one 45° cut at the lower right (--ui-cut, 0 in
+   a theme without cuts). The straight edges are a real border, so they stay crisp at 125%; the gradient
+   draws the diagonal, and the clip runs 1px outside the box so it never thins an edge. It lies under the
+   content on a layer of its own: the box is not clipped, so its focus ring and its shadow are whole. */
+:is(.ui-shape,.ui-row,.ui-region,.ui-seg,.ui-pop,.dlgbox,.menu-item,.cm-opt,.ui-notice,.term)::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;box-sizing:border-box;
+  border:var(--border-hairline) solid var(--ui-line);border-radius:var(--radius-inline);--ui-diag:calc(var(--ui-cut)*.7071 + 1px);
+  background:linear-gradient(315deg,var(--ui-line) var(--ui-diag),transparent calc(var(--ui-diag) + .3px)) border-box,var(--ui-fill);
+  clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--ui-cut) - 1px),calc(100% - var(--ui-cut) - 1px) calc(100% + 1px),-1px calc(100% + 1px))}
+.ui-shape{position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:safe center;flex:none;box-sizing:border-box;max-width:100%;margin:0;border:0;border-radius:0;background:none;color:var(--ui-text);white-space:nowrap;text-transform:none;font-style:normal;user-select:none}
+:is(.ui-shape,.ui-seg>button):is(:focus-visible,[data-force~=focus]){outline:1px solid var(--ui-focus);outline-offset:2px}
+
+/* ---- Region: a sidebar or dock panel, a block of a screen (level 1) ----
+   The contour with the theme's ornament over it; the head holds the title on its ledge, the hatching or
+   the seal, what is said of the region at the right, its actions and the fold arrow. Folded, only the
+   head stays. Never a region in a region: inside stand rows and dividers. */
+.ui-region{--ui-line:var(--panel-line);--ui-fill:var(--panel-fill);--ui-cut:var(--cut-panel);position:relative;isolation:isolate;min-width:0;padding:0 var(--panel-pad-x) var(--panel-pad-bottom)}
+.ui-region::before{border-radius:0;mask:var(--panel-mask)}
+.ui-region::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--panel-frame)}
+.ui-region.is-folded{padding-bottom:0}
+.ui-region.is-folded::after{background:none}
+.ui-region+.ui-region{margin-top:var(--panel-gap)}
+.ui-region-hd{position:relative;isolation:isolate;display:flex;align-items:center;gap:var(--space-2);flex:none;box-sizing:content-box;min-width:0;height:var(--panel-head-height);padding:0 var(--space-2) 0 0;line-height:1;color:var(--text-accent);background:var(--panel-head-fill)}
+.ui-region>.ui-region-hd{margin:0 calc(-1 * var(--panel-pad-x)) var(--space-2)}
+.ui-region-hd{border-block:var(--border-hairline) solid var(--panel-head-line)}
+.ui-region.is-folded>.ui-region-hd{margin-bottom:0}
+.ui-region-hd.is-click{cursor:pointer;user-select:none}
+.ui-region-hd.is-click:is(:hover,[data-force~=hover]) .ui-region-t{filter:brightness(1.15)}
+/* The ledge: as high as the head, its right side slanted; Zen lays it as a stroke of ink. */
+.ui-region-t{flex:var(--panel-title-grow) 1 auto;min-width:0;max-width:260px;height:var(--panel-head-height);margin:0;display:flex;align-items:center;gap:6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;
+  padding:0 calc(var(--panel-title-slant) + var(--panel-title-pad) + var(--panel-title-tail)) 0 var(--panel-title-pad);background:var(--panel-title-fill);color:var(--panel-title-ink);
+  font:var(--panel-title-weight) var(--panel-title-size)/1 var(--panel-title-font);letter-spacing:var(--tracking-heading);text-transform:var(--case-display);
+  clip-path:polygon(0 0,100% 0,calc(100% - var(--panel-title-slant)) 100%,0 100%);mask:var(--panel-title-mask)}
+.ui-region-t>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* After the ledge: short hatching, or the region's seal; it gives way first. */
+.ui-region-rule{position:relative;flex:1 1 0;min-width:max(0px,var(--panel-seal-size));align-self:stretch;background:var(--panel-hatch);overflow:hidden}
+.ui-region-rule::before{content:"";position:absolute;left:2px;top:50%;width:var(--panel-seal-size);height:var(--panel-seal-size);transform:translateY(-50%) rotate(-3deg);background:var(--seal-ink);mask:var(--sh-seal) center/100% 100% no-repeat;pointer-events:none}
+.ui-region-rule{--sh-seal:none}.ui-region-rule.seal-runs{--sh-seal:var(--panel-seal-runs)}.ui-region-rule.seal-identities{--sh-seal:var(--panel-seal-identities)}.ui-region-rule.seal-map{--sh-seal:var(--panel-seal-map)}
+.ui-region-m{flex:0 100 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--size-meta)/var(--leading-dense) var(--font-mono);color:var(--text-dim)}
+.ui-region-a{flex:none;display:flex;align-items:center;gap:var(--space-1)}
+button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
+/* the ring goes round the head: the ledge itself is clipped */
+.ui-region-hd:is(:has(>.ui-region-t:focus-visible),[data-force~=focus]){outline:1px solid var(--ui-focus);outline-offset:-2px}
+/* The same ledge as a screen's title, outside a region's head */
+:not(.ui-region-hd)>.ui-region-t{flex:none;display:inline-flex;align-self:center}
+/* The fold arrow turns with the fold (150 ms, the easing of Reveal). */
+.arr{display:block;flex:none;width:12px;height:12px;background:currentColor;clip-path:var(--arrow-clip);mask:var(--mask-arrow) 0 0/100% 100% no-repeat;transform:rotate(0deg);transition:transform .15s cubic-bezier(.4,0,.2,1)}
+.arr.on{transform:rotate(90deg);transition-timing-function:cubic-bezier(.2,.7,.2,1)}
+/* "active only" on a repository or a worktree */
+.arr.dia{clip-path:var(--arrow-clip-filter);mask-image:var(--mask-arrow-filter)}
+
+/* ---- Row: a session, a file, a bot, a slot, a line of a menu (level 2) ----
+   No frame at rest. Selected: a weak fill and the edge at the left. is-attention and is-error colour the
+   edge alone, so they stand beside a selection's fill. A row grows with a text of several lines. */
+:is(.ui-row,.menu-item,.cm-opt){--ui-line:var(--row-line);--ui-fill:var(--row-fill);--ui-edge:transparent;--ui-cut:var(--cut-row);position:relative;isolation:isolate;box-sizing:border-box;cursor:pointer}
+.ui-row{display:flex;align-items:center;gap:var(--space-2);min-width:0;min-height:var(--row-tree);padding:0 var(--space-2) 0 10px;border:0;background:none;color:var(--text-default);font:inherit;text-align:left}
+:is(.ui-row,.menu-item,.cm-opt)::after{content:"";position:absolute;z-index:-1;left:0;top:calc((100% - min(100%,var(--row-edge-height))) / 2);width:var(--row-edge-width);height:min(100%,var(--row-edge-height));background:var(--ui-edge);pointer-events:none}
+:is(.ui-row,.menu-item,.cm-opt):is(:hover,[data-force~=hover]){--ui-fill:var(--row-fill-hover)}
+:is(.ui-row,.menu-item,.cm-opt):is(.sel,.cur,[aria-selected=true]){--ui-fill:var(--row-fill-selected);--ui-line:var(--row-line-selected);--ui-edge:var(--row-edge)}
+.ui-row:is(.sel,.cur,[aria-selected=true]){color:var(--row-ink-selected)}
+.ui-row.is-attention{--ui-edge:var(--warning)}
+.ui-row.is-error{--ui-edge:var(--danger)}
+/* The run on screen: the one row that is a plate. */
+.ui-row.is-run.sel{--ui-fill:var(--run-fill-selected);--ui-line:transparent;--ui-edge:transparent;color:var(--text-on-selected)}
+:is(.ui-row,.menu-item,.cm-opt):is(:focus-visible,[data-force~=focus]){outline:1px solid var(--ui-focus);outline-offset:-2px}
+.ui-row.is-run.sel:is(:focus-visible,[data-force~=focus]){outline-color:var(--text-on-selected)}
+.ui-row:is(:disabled,[aria-disabled=true]){opacity:var(--opacity-disabled);cursor:default;--ui-fill:var(--row-fill)}
+.ui-row-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ui-row-m{flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--size-meta) var(--font-mono);color:var(--text-muted)}
+.ui-row.is-run.sel .ui-row-m{color:var(--text-on-selected-muted)}
+
+/* ---- Table: figures in columns, parted by dividers (level 3) ----
+   On a table or on grid rows alike: the head is quiet, a figure stands at the right (is-num), the sorted
+   column is named in the accent (aria-sort), the total is the last line, over a firmer divider. */
+.ui-table{width:100%;border-collapse:collapse}
+.ui-tr{display:grid;align-items:center;gap:0 var(--space-3);min-height:var(--row-table);padding:0 var(--space-2);border-bottom:var(--border-hairline) solid var(--line-divider);font:var(--size-code) var(--font-mono);color:var(--text-default)}
+.ui-table :is(th,td){height:var(--row-table);padding:2px var(--space-2);border-bottom:var(--border-hairline) solid var(--line-divider);text-align:left;font:var(--size-code) var(--font-mono);color:var(--text-default)}
+.ui-tr.is-head,.ui-table th{font:var(--weight-strong) var(--size-label-tiny)/1 var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-label)}
+.ui-tr.is-head{min-height:24px}.ui-table th{height:24px}
+:is(.ui-tr>*,.ui-table :is(th,td)).is-num{text-align:right;font-variant-numeric:tabular-nums}
+:is(.ui-tr.is-head>*,.ui-table th)[aria-sort]{color:var(--text-accent)}
+.ui-tr:not(.is-head,.is-total):is(:hover,[data-force~=hover]),.ui-table tbody tr:is(:hover,[data-force~=hover]){background:var(--row-fill-hover)}
+.ui-tr.sel,.ui-table tr.sel{background:linear-gradient(var(--row-edge),var(--row-edge)) left center/var(--row-edge-width) min(100%,var(--row-edge-height)) no-repeat,var(--row-fill-selected)}
+.ui-tr.is-total,.ui-table tr.is-total>*{border-top:var(--border-hairline) solid var(--line-field);border-bottom:0;font-weight:var(--weight-strong);color:var(--text-figure)}
+
+/* ---- Toolbar: a line of controls; the space before .sp pushes the rest to the right ---- */
+.ui-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--space-2);min-width:0;min-height:var(--control-height)}
+.ui-bar>.sp{flex:1}
+.ui-bar-k{font:var(--size-meta) var(--font-mono);color:var(--text-dim);white-space:nowrap}
 
 /* ---- Button / IconButton ---- */
-.ui-btn{--ui-cut:var(--cut-control);height:var(--control-height);padding:0 var(--control-pad);gap:var(--control-gap);font:var(--weight-control) var(--size-control)/1 var(--font-display);letter-spacing:var(--tracking-control);cursor:pointer;
+.ui-btn{--ui-cut:var(--cut-control);--ui-h:var(--control-height);height:var(--ui-h);padding:0 var(--control-pad);gap:var(--control-gap);font:var(--weight-control) var(--size-control)/1 var(--font-display);letter-spacing:var(--tracking-control);cursor:pointer;
   --ui-fill:var(--ui-surface);--ui-line:var(--ui-rest)}
-.ui-btn.ui-sm{--ui-cut:var(--cut-control-small);height:var(--control-height-compact);padding:0 var(--control-pad-compact);gap:var(--control-gap-compact);font-size:var(--size-control-compact);letter-spacing:var(--tracking-meta)}
-.ui-btn.ui-sq{width:var(--control-height);padding:0;letter-spacing:0}
-.ui-btn.ui-sq.ui-sm{width:var(--control-height-compact)}
+.ui-btn.ui-sm{--ui-cut:var(--cut-control-small);--ui-h:var(--control-height-compact);padding:0 var(--control-pad-compact);gap:var(--control-gap-compact);font-size:var(--size-control-compact)}
+.ui-btn.ui-sq{width:var(--ui-h);padding:0;letter-spacing:0;font-size:var(--size-glyph-chrome)}
+.ui-btn.ui-sq.ui-sm{font-size:var(--size-glyph-small)}
+/* A small icon button is aimed at in 24 by 24 at least, whatever it looks like. */
+.ui-btn.ui-sm::after{content:"";position:absolute;inset:min(0px,calc((var(--ui-h) - 24px) / 2))}
 /* --ui-hue: the variant's colour; --ui-rest: its contour at rest; --ui-text-tint: its label while
    the fill is tinted with that hue (hover, pressed, checked), so it keeps its contrast there. */
 .ui-btn,.ui-mark{--ui-text-tint:var(--ui-text)}
 .ui-btn.v-secondary{--ui-hue:var(--accent-primary);--ui-rest:var(--line-quiet);--ui-text:var(--text-accent);--ui-text-tint:var(--text-accent-on-tint)}
-.ui-btn.v-quiet{--ui-hue:var(--text-muted);--ui-rest:color-mix(in srgb,var(--text-muted) 70%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix))}
+.ui-btn.v-quiet{--ui-hue:var(--text-muted);--ui-rest:color-mix(in srgb,var(--text-muted) 45%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix))}
 /* Quiet until it is pointed at: it ends something, but nothing that cannot be brought back. */
-.ui-btn.v-caution{--ui-hue:var(--accent-highlight);--ui-rest:color-mix(in srgb,var(--text-muted) 70%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix));--ui-text-tint:var(--text-highlight)}
+.ui-btn.v-caution{--ui-hue:var(--accent-highlight);--ui-rest:color-mix(in srgb,var(--text-muted) 45%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix));--ui-text-tint:var(--text-highlight)}
 .ui-btn.v-danger{--ui-hue:var(--danger);--ui-rest:var(--danger);--ui-text:var(--ui-danger-text);--ui-text-tint:var(--text-danger-on-tint)}
 .ui-btn.v-success{--ui-hue:var(--success);--ui-rest:var(--success);--ui-text:var(--text-success);--ui-text-tint:var(--text-success-on-tint)}
 .ui-btn.v-primary{--ui-hue:var(--accent-primary);--ui-rest:var(--accent-primary);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);--ui-fill:var(--accent-primary)}
-.ui-btn[aria-pressed=true],.ui-btn[aria-checked=true]{--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 22%,var(--ui-surface));color:var(--ui-text-tint)}
-.ui-btn:hover:not(:disabled){--ui-line:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-hover-mix));--ui-fill:color-mix(in srgb,var(--ui-hue) 14%,var(--ui-surface));color:var(--ui-text-tint)}
-.ui-btn:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 32%,var(--ui-surface));color:var(--ui-text-tint)}
-.ui-btn.v-primary:hover:not(:disabled){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-hover-mix))}
-.ui-btn.v-primary:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-press-mix))}
-.ui-btn.is-armed,.ui-btn.is-armed:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink)}
+/* A quiet icon is the icon alone until it is pointed at. */
+.ui-btn.ui-sq.v-quiet{--ui-rest:transparent;--ui-fill:transparent}
+.ui-btn:is([aria-pressed=true],[aria-checked=true]){--ui-line:var(--choice-line);--ui-fill:var(--choice-fill);color:var(--choice-ink)}
+.ui-btn:is(:hover,[data-force~=hover]):not(:disabled){--ui-line:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-hover-mix));--ui-fill:color-mix(in srgb,var(--ui-hue) 14%,var(--ui-surface));color:var(--ui-text-tint)}
+.ui-btn:is(:active,[data-force~=active]):not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 32%,var(--ui-surface));color:var(--ui-text-tint)}
+.ui-btn.v-primary:is(:hover,[data-force~=hover]):not(:disabled){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-hover-mix))}
+.ui-btn.v-primary:is(:active,[data-force~=active]):not(:disabled){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-press-mix))}
+.ui-btn.is-armed,.ui-btn.is-armed:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);color:var(--ui-ink)}
 .ui-btn.is-armed:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-press-mix))}
 .ui-btn:disabled{opacity:var(--opacity-disabled);cursor:default}
 .ui-ico{flex:none;line-height:1;letter-spacing:0}
@@ -49,33 +134,43 @@
 .ui-arm{display:inline-grid;justify-items:center}.ui-arm>*{grid-area:1/1}.ui-arm>.is-off{visibility:hidden}
 
 /* ---- KeyButton (a key cap and its action, [ENTER] SEND: one click area, one focus ring) ----
-   The contour is the control's shape; the cap is the theme's key (key-cap-*): a solid
-   accent key with cut corners in Netrunner, an oblong vermilion hanko in Zen. */
+   The cap is the theme's key (key-cap-*): a solid accent key with a cut corner in Netrunner, an
+   oblong vermilion hanko in Zen. */
 .ui-key{--ui-cut:var(--key-cut);--ui-line:var(--key-line);--ui-fill:var(--key-fill);--ui-text:var(--key-label);
-  height:var(--key-height);padding:0 16px 0 4px;gap:12px;font:var(--weight-control) var(--size-control-compact)/1 var(--font-display);letter-spacing:var(--tracking-control);cursor:pointer}
-.ui-key-cap{--kc:var(--key-cap-cut);display:inline-flex;align-items:center;height:calc(100% - 8px);padding:0 7px;background:var(--key-cap-fill);color:var(--key-cap-ink);
+  height:var(--key-height);padding:0 var(--space-3) 0 4px;gap:var(--space-2);font:var(--weight-control) var(--size-control-compact)/1 var(--font-display);letter-spacing:var(--tracking-control);cursor:pointer}
+.ui-key-cap{--kc:var(--key-cap-cut);display:inline-flex;align-items:center;height:calc(100% - 8px);padding:0 6px;background:var(--key-cap-fill);color:var(--key-cap-ink);
   font:var(--weight-strong) var(--size-caption)/1 var(--font-mono);letter-spacing:var(--tracking-meta);transform:rotate(var(--key-cap-tilt));transition:transform 80ms ease-out;
-  clip-path:polygon(var(--kc) 0,100% 0,100% calc(100% - var(--kc)),calc(100% - var(--kc)) 100%,0 100%,0 var(--kc));mask:var(--key-cap-mask) 0 0/100% 100% no-repeat}
+  clip-path:polygon(0 0,100% 0,100% calc(100% - var(--kc)),calc(100% - var(--kc)) 100%,0 100%);mask:var(--key-cap-mask) 0 0/100% 100% no-repeat}
 .ui-key-label{line-height:1}
-.ui-key:hover:not(:disabled){--ui-fill:var(--key-fill-hover)}
-.ui-key:active:not(:disabled){--ui-fill:var(--key-fill-pressed)}
+.ui-key:is(:hover,[data-force~=hover]):not(:disabled){--ui-fill:var(--key-fill-hover)}
+.ui-key:is(:active,[data-force~=active]):not(:disabled){--ui-fill:var(--key-fill-pressed)}
 .ui-key:active:not(:disabled)>.ui-key-cap{transform:translateY(1px) rotate(var(--key-cap-tilt))}
 .ui-key:disabled{opacity:var(--opacity-disabled);cursor:default}
-/* The key's own shape: the control's mask, or the theme's stroke (Zen: a short brush stroke, #55). */
+/* The theme's shape of SEND, the one painted control (Zen: a short brush stroke, #55). */
 .ui-key::before{mask:var(--key-mask)}
 
-/* ---- ChoiceGroup (one of a few, a row of buttons: role=radiogroup) ----
-   The checked choice is drawn like a pressed button. A choice that cannot be
-   picked keeps its focus and title (aria-disabled) and does not answer the
+/* ---- Joined choices: ChoiceGroup (role=radiogroup), a mode switch, tabs inside a region ----
+   One frame, the choices side by side, the one that holds tinted and underlined, whichever role says it
+   is on. A choice that cannot be picked keeps its focus and title (aria-disabled) and does not answer the
    pointer; a checked one that cannot be shown stays marked, dimmed. */
-.ui-choice{display:inline-flex;flex-wrap:wrap;gap:6px}
-.ui-choice>.ui-btn[aria-disabled=true]{opacity:var(--opacity-disabled);cursor:default;--ui-line:var(--ui-rest);--ui-fill:var(--ui-surface);color:var(--ui-text)}
-.ui-choice>.ui-btn[aria-disabled=true][aria-checked=true]{--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 22%,var(--ui-surface));color:var(--ui-text-tint)}
+.ui-seg{--ui-line:var(--line-quiet);--ui-fill:var(--ui-surface);--ui-cut:var(--cut-control);position:relative;isolation:isolate;display:inline-flex;flex:none;max-width:100%;box-sizing:border-box;height:var(--control-height);padding:1px}
+.ui-seg.ui-sm{--ui-cut:var(--cut-control-small);height:var(--control-height-compact)}
+.ui-seg>button{--ui-fill:transparent;--ui-under:transparent;position:relative;isolation:isolate;flex:0 1 auto;min-width:0;height:100%;box-sizing:border-box;padding:0 var(--control-pad);border:0;background:none;color:var(--text-accent);font:var(--weight-control) var(--size-control)/var(--leading-dense) var(--font-display);letter-spacing:var(--tracking-control);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.ui-seg.ui-sm>button{padding:0 var(--control-pad-compact);font-size:var(--size-control-compact)}
+.ui-seg>button+button{border-left:var(--border-hairline) solid color-mix(in srgb,var(--line-quiet) 45%,transparent)}
+.ui-seg>button::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(var(--ui-under),var(--ui-under)) left bottom/100% 2px no-repeat,var(--ui-fill)}
+.ui-seg>button:last-child::before{clip-path:polygon(0 0,100% 0,100% calc(100% - var(--ui-cut) + 1px),calc(100% - var(--ui-cut) + 1px) 100%,0 100%)}
+.ui-seg>button:is(:hover,[data-force~=hover]):not(:disabled,[aria-disabled=true]){--ui-fill:var(--interactive-hover-bg)}
+.ui-seg>button:is(.on,[aria-checked=true],[aria-pressed=true],[aria-selected=true]){--ui-fill:var(--choice-fill);--ui-under:var(--choice-line);color:var(--choice-ink)}
+.ui-seg>button:is(:disabled,[aria-disabled=true]){opacity:var(--opacity-disabled);cursor:default}
+.ui-seg>button:is(:focus-visible,[data-force~=focus]){outline-offset:-3px}
+.ui-seg>button.ui-sq{display:grid;place-items:center;width:calc(var(--control-height) - 2px);padding:0;flex:none}
+.ui-seg.ui-sm>button.ui-sq{width:24px}
 
 /* ---- Tag / Badge ---- */
 .ui-mark{--ui-text-tint:var(--text-accent-on-tint);--ui-cut:var(--cut-control-small);height:var(--mark-height);padding:0 var(--mark-pad);gap:var(--mark-gap);font:400 var(--size-badge)/1 var(--font-mono);letter-spacing:0;vertical-align:middle;
   --ui-text:var(--text-accent);--ui-line:var(--ui-mark-line);--ui-fill:var(--ui-mark-surface)}
-.ui-mark.ui-sm{--ui-cut:var(--cut-mark);height:var(--mark-height-compact);padding:0 var(--mark-pad-compact);gap:var(--mark-gap-compact);font-size:var(--size-badge-compact)}
+.ui-mark.ui-sm{--ui-cut:0px;height:var(--mark-height-compact);padding:0 var(--mark-pad-compact);gap:var(--mark-gap-compact);font-size:var(--size-badge-compact)}
 .ui-mark>.ui-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:var(--leading-field)}
 .ui-mark>.ui-n{line-height:var(--leading-field);flex:none;color:var(--ui-mark-count)}
 .ui-mark.tone-info{--ui-line:var(--info)}
@@ -85,24 +180,84 @@
 /* A domain state keeps the colour its own table gives it (--ui-state). */
 .ui-mark.is-state{--ui-text:var(--ui-state);--ui-text-tint:var(--ui-state);--ui-line:var(--ui-state)}
 .ui-mark.is-state.is-solid{--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);--ui-line:color-mix(in srgb,var(--ui-state) 70%,var(--interactive-hover-mix));--ui-fill:var(--ui-state)}
-/* Only an interactive tag answers the pointer. */
+/* Only an interactive tag answers the pointer; on, it is a choice like any other. */
 button.ui-tag{cursor:pointer}
-button.ui-tag:hover:not(:disabled){--ui-line:var(--ui-text);--ui-fill:color-mix(in srgb,var(--ui-text) 20%,var(--ui-mark-surface));color:var(--ui-text-tint)}
-button.ui-tag:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-text) 36%,var(--ui-mark-surface));color:var(--ui-text-tint)}
-button.ui-tag:disabled{opacity:var(--opacity-disabled)}
-button.ui-tag[aria-pressed=true]{--ui-hue:var(--interactive-checked);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue)}
-button.ui-tag.is-state[aria-pressed=true]{--ui-hue:var(--ui-state)}
-button.ui-tag[aria-pressed=true]>.ui-n{color:var(--ui-ink)}
-button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-hover-mix))}
+button.ui-tag:is(:hover,[data-force~=hover]):not(:disabled){--ui-line:var(--ui-text);--ui-fill:color-mix(in srgb,var(--ui-text) 20%,var(--ui-mark-surface));color:var(--ui-text-tint)}
+button.ui-tag:is(:active,[data-force~=active]):not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-text) 36%,var(--ui-mark-surface));color:var(--ui-text-tint)}
+button.ui-tag:disabled{opacity:var(--opacity-disabled);cursor:default}
+button.ui-tag[aria-pressed=true]{--ui-line:var(--choice-line);--ui-fill:var(--choice-fill);color:var(--choice-ink)}
+button.ui-tag.is-state[aria-pressed=true]{--ui-line:var(--ui-state);--ui-fill:var(--ui-state);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);color:var(--ui-ink)}
+button.ui-tag[aria-pressed=true]>.ui-n{color:inherit}
 
-/* ---- Field (a text input) ----
-   The look of every plain text field: fill, contour, ink, type, focus and invalid.
-   A screen gives it its size only (width, padding, font-size, margins). */
-.ui-field{background:var(--ui-field-surface);border:var(--border-hairline) solid var(--ui-field-line);color:var(--ui-field-ink);font:var(--size-field) var(--font-mono);outline:none}
-.ui-field:focus{border-color:var(--ui-field-focus)}
+/* ---- Field: an input, a textarea, a select ----
+   The look of every plain field: fill, contour, ink, type, focus and invalid. A screen gives it its
+   size only (width, margins; a font-size where the text is read, not typed in passing). */
+.ui-field{box-sizing:border-box;min-height:var(--control-height);padding:0 var(--space-2);background-color:var(--ui-field-surface);border:var(--border-hairline) solid var(--ui-field-line);border-radius:var(--radius-inline);color:var(--ui-field-ink);font:var(--size-field) var(--font-mono);outline:none}
+textarea.ui-field{padding:5px var(--space-2);line-height:var(--leading-field);resize:vertical}
+select.ui-field{cursor:pointer;color:var(--text-accent)}
+.ui-field::placeholder{color:var(--text-placeholder);opacity:1}
+.ui-field:is(:hover,[data-force~=hover]):not(:disabled){border-color:var(--line-quiet)}
+.ui-field:is(:focus,[data-force~=focus]){border-color:var(--ui-field-focus);box-shadow:0 0 0 1px var(--ui-field-focus)}
+.ui-field:disabled{opacity:var(--opacity-disabled);cursor:default}
 /* aria-invalid marks the field; .invalid also inks a value that cannot be saved */
 .ui-field[aria-invalid=true]{border-color:var(--ui-field-invalid)}
 .ui-field.invalid{border-color:var(--ui-field-invalid);color:var(--ui-field-invalid-ink)}
+
+/* ---- Switch ---- */
+.sw{flex:none;width:32px;height:16px;border:var(--border-hairline) solid var(--checked-off);border-radius:var(--radius-inline);background:var(--surface-field);position:relative;cursor:pointer;padding:0}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:10px;background:var(--checked-off);transition:left .12s}
+/* aimed at in 24px of height */
+.sw::before{content:"";position:absolute;inset:-5px}
+.sw:is(:hover,[data-force~=hover]):not(:disabled){border-color:var(--text-default)}
+.sw[aria-checked=true]{border-color:var(--checked-on)}
+.sw[aria-checked=true]::after{left:16px;background:var(--checked-on)}
+.sw:is(:focus-visible,[data-force~=focus]){outline:1px solid var(--ui-focus);outline-offset:2px}
+.sw:disabled{opacity:var(--opacity-disabled);cursor:default}
+
+/* ---- Popups: menus, lists under a field, the palette. MenuRow and Option are rows in them ---- */
+.ui-pop{--ui-line:var(--line-accent);--ui-fill:var(--surface-panel);--ui-cut:var(--cut-panel);isolation:isolate;box-sizing:border-box;padding:var(--space-1);box-shadow:var(--shadow-menu);user-select:none}
+/* A list that scrolls keeps its edge still: a real border, no cut. */
+.ui-pop.is-scroll{overflow:auto;border:var(--border-hairline) solid var(--ui-line);background:var(--ui-fill)}.ui-pop.is-scroll::before{content:none}
+.ui-pop-t{padding:3px var(--space-2) 5px;margin-bottom:var(--space-1);border-bottom:var(--border-hairline) solid var(--line-divider);color:var(--text-dim);font:var(--size-caption) var(--font-mono);letter-spacing:var(--tracking-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu-item{--ui-fill:transparent;display:flex;align-items:center;justify-content:space-between;gap:18px;min-height:var(--row-menu);padding:2px var(--space-2) 2px 10px;color:var(--text-default);font-size:var(--size-text-small);white-space:nowrap}
+.menu-item:is(:hover,.cur,[data-force~=hover]){color:var(--row-ink-selected)}
+.menu-item .hint{color:var(--text-muted);font:var(--size-caption) var(--font-mono)}
+.menu-item.danger{color:var(--text-warning)}
+.menu-item.danger.armed{--ui-fill:var(--danger-bg);--ui-line:var(--danger);--ui-edge:var(--danger);color:var(--text-danger-on-tint);font-weight:var(--weight-strong)}
+.menu-item.off,.menu-item.off:hover{--ui-fill:transparent;--ui-line:transparent;--ui-edge:transparent;color:var(--text-muted);cursor:default}
+.menu-item .num{display:inline-block;min-width:18px;color:var(--text-muted);font:var(--size-meta) var(--font-mono);margin-right:6px}
+.cm-opt{--ui-fill:var(--surface-well);display:flex;gap:var(--space-2);align-items:flex-start;width:100%;min-height:var(--control-height);text-align:left;border:0;background:none;color:var(--text-default);font:var(--size-message-reading)/var(--leading-field) var(--font-text);padding:4px var(--space-2) 4px 10px}
+.cm-opt .n{flex:none;color:var(--text-figure);font:var(--weight-strong) var(--size-name-small)/var(--leading-loose) var(--font-mono);min-width:14px}
+.cm-opt .lb{min-width:0;overflow-wrap:anywhere}
+.cm-opt .hint{display:block;color:var(--text-muted);font-size:var(--size-label)}
+.cm-opt:disabled{opacity:var(--opacity-disabled);cursor:default}
+
+/* ---- Notice: what happened, with its sign; the tone is said by the sign and the edge, not by colour alone ---- */
+.ui-notice{--ui-line:color-mix(in srgb,var(--ui-hue) 45%,transparent);--ui-fill:color-mix(in srgb,var(--ui-hue) 8%,var(--surface-panel));--ui-cut:var(--cut-row);position:relative;isolation:isolate;display:flex;align-items:flex-start;gap:var(--space-2);box-sizing:border-box;min-height:var(--row-tree);padding:5px 10px 5px 12px;color:var(--ui-text);font:var(--size-text-small)/var(--leading-dense) var(--font-text);overflow-wrap:anywhere}
+.ui-notice::after{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--ui-hue)}
+.ui-notice>div{flex:1;min-width:0}
+.ui-notice.t-danger{--ui-hue:var(--danger);--ui-text:var(--text-danger)}
+.ui-notice.t-warning{--ui-hue:var(--warning);--ui-text:var(--text-warning)}
+.ui-notice.t-success{--ui-hue:var(--success);--ui-text:var(--text-success)}
+.ui-notice>i{flex:none;width:12px;height:12px;margin-top:3px;background:var(--ui-hue)}
+.ui-notice.t-danger>i{clip-path:polygon(20% 0,50% 30%,80% 0,100% 20%,70% 50%,100% 80%,80% 100%,50% 70%,20% 100%,0 80%,30% 50%,0 20%)}
+.ui-notice.t-warning>i{clip-path:polygon(50% 0,100% 100%,0 100%)}
+.ui-notice.t-success>i{clip-path:polygon(0 52%,15% 37%,38% 60%,85% 12%,100% 27%,38% 90%)}
+
+/* ---- Dialog: the veil and the box; a band at its left where the theme has one (dialog-band) ---- */
+.veil{position:fixed;inset:0;z-index:50;background:var(--overlay-scrim);display:grid;place-items:center;backdrop-filter:blur(2px)}
+.dlgbox{--ui-line:var(--dialog-frame);--ui-fill:var(--dialog-paper);--ui-cut:var(--cut-panel);position:relative;isolation:isolate;box-sizing:border-box;min-width:380px;max-width:94vw;padding:12px 16px 12px calc(16px + var(--dialog-band))}
+.dlgbox::before{border-left-width:max(1px,var(--dialog-band));border-radius:var(--radius-block);mask:var(--mask-dialog)}
+.veil>.dlgbox{filter:drop-shadow(var(--shadow-dialog))}
+/* the theme's small seal in the paper's top right corner, under the text */
+.dlgbox::after{content:"";position:absolute;top:10px;right:12px;z-index:-1;width:var(--dialog-seal-size);height:var(--dialog-seal-size);background:var(--dialog-seal) center/contain no-repeat;pointer-events:none}
+.dlgt{color:var(--text-heading);font:var(--weight-display) var(--size-heading-large)/var(--leading-dense) var(--font-display);letter-spacing:var(--tracking-heading);margin-bottom:10px;padding-right:var(--dialog-seal-size);overflow-wrap:anywhere}
+.dlgt .crumb{margin-left:10px;font:400 var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-meta);color:var(--text-muted)}
+.dlga{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:12px}
+
+/* ---- Tip (one tooltip per group of things: src/ui/Tip.tsx; placed by script, so hidden until then) ---- */
+.ui-tip{position:fixed;z-index:60;visibility:hidden;left:0;top:0;width:max-content;max-width:min(360px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:hidden;padding:var(--space-2) 10px;pointer-events:none;
+  color:var(--text-default);font:var(--size-text-small)/var(--leading-dense) var(--font-text);overflow-wrap:anywhere}
 
 /* ---- QuotaBar (usage of a 5h / 7d window) ----
    Geometry comes from the theme (quota-*, slant-segment; docs/ui.md › QuotaBar). QuotaBar
@@ -206,9 +361,6 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
 .is-compact .ui-q-bar>*{transform:none}
 .is-compact .ui-q-scan{--sw:12px;top:0;bottom:0}
 
-/* ---- Tip (one tooltip per group of things: src/ui/Tip.tsx; placed by script, so hidden until then) ---- */
-.ui-tip{position:fixed;z-index:60;visibility:hidden;left:0;top:0;box-sizing:border-box;width:max-content;max-width:min(360px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:hidden;padding:9px 12px;pointer-events:none;
-  background:var(--surface-panel);color:var(--text-default);border:var(--border-hairline) solid var(--line-accent);border-radius:var(--radius-block);box-shadow:var(--shadow-menu);font:var(--size-text-small)/var(--leading-dense) var(--font-text);overflow-wrap:anywhere}
 
 /* ---- A run's row mark (.ss-st, styles.css) when it failed or its state is not known: the shapes of RunMark, a cross and a dashed box ---- */
 .ss-st.f{--c:var(--danger)}

@@ -143,7 +143,7 @@ export default function Constructs(p: Props) {
     /** Its life under its state: until when, who is busy, what comes next. An older server says none of it. */
     const more = () => { const x = b(), look = x.life?.last_look; return x.life?.ended ? [] : [lifeOf(x.life?.spec), look && x.life!.spec.kind !== "persistent" ? w().looked(w().looks[look.evidence.state] ?? look.evidence.state, span(now() + q.x.node.skew - look.at_ms)) : null, x.queue ? slotsOf(x.queue) : null, x.next ? w().upNext(x.next) : null].filter((t) => t !== null); };
     return (
-      <article class={`ct is-${q.x.node.error !== null ? "unknown" : b().state}`} data-bot={q.x.id} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
+      <article class={`ct ui-row is-${q.x.node.error !== null ? "unknown" : b().state}`} data-bot={q.x.id} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
         <span class="ct-seal" aria-hidden="true"><DockGlyph tab="constructs" /></span>
         <button type="button" class="ct-main" onClick={() => press(q.x, "details")} title={[b().name, b().about].filter(Boolean).join("\n")}>
           <b class="ct-n">{b().name}</b>

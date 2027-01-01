@@ -3,7 +3,7 @@ import { inTauri, invoke } from "../tauri";
 import { labelOf, type ServerView } from "../servers";
 import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
-import { Badge, Button, ChoiceGroup, Notice, Tag } from "../ui";
+import { Badge, Button, ChoiceGroup, Notice, Region, Tag } from "../ui";
 import {
   CALL_PARTS, DASH, LATE_MS, RANGES, RANGE_IDS, alternatives, callRows, clock, colAbout, colName, coverOf, coverText, eventText, failedText, factText, figure, freshFinding, groupName, ioOf, markOf, placeName, procName, seenUntil, sentence, span, stateOf, topRows, verdictOf, whyNone,
   type By, type CallRow, type NameOf, type Range,
@@ -98,7 +98,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
   const answerState = (): StationState => ({ found: "bad", seen: "unknown", clear: "ok", partly: "unknown", unclear: "slow", unknown: "unknown" } as const)[verdict()!.kind];
 
   const Answer = (q: { v: View }) => (
-    <div class="hl-answer" role="status">
+    <div class="hl-answer ui-region" role="status">
       <div class="tm-total">
         <StateMark state={answerState()} /><b class={answerState()}>{answer()}</b>
         <small>{verdict()!.why.length ? verdict()!.why.join(" · ") : verdict()!.kind === "clear" ? w().clearNote : ""}</small>
@@ -133,11 +133,9 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
     };
     const Cell = (z: { x: Proc; col: "cpu_pm" | "rss_kib" | "io"; main: boolean }) => <span role="cell" classList={{ "tm-main": z.main }} title={cell(z.x, z.col)[1]}>{cell(z.x, z.col)[0]}</span>;
     return (
-      <div class="hl-top">
-        <div class="hl-head">
-          <b>{w().top}</b>
+      <Region class="hl-top" title={w().top}>
+        <div class="ui-bar">
           <ChoiceGroup size="compact" label={w().topWhere} value={side()} onChange={setSide} items={[{ id: "node", label: w().place.server, title: nodeName() }, { id: "desk", label: w().place.desk }]} />
-          <span class="sp" />
           <ChoiceGroup size="compact" label={w().topBy} value={sort()} onChange={setSort} items={(["cpu", "rss", "io"] as const).map((id) => ({ id, label: w().by[id] }))} />
         </div>
         <Show when={topRows(top(), sort()).length} fallback={<p class="micro">{w().noTop}</p>}>
@@ -152,21 +150,20 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
           </div>
           <p class="micro">{w().topNote[sort()]} · {w().seen(top()!.seen, top()!.hidden)}</p>
         </Show>
-      </div>
+      </Region>
     );
   };
 
   const Events = (q: { v: View }) => {
     const list = createMemo(() => [...q.v.events].filter((e) => e.began <= q.v.to && (e.ended ?? q.v.to) >= q.v.from).sort((a, b) => b.began - a.began));
     return (
-      <div class="hl-events">
-        <div class="hl-head"><b>{w().events}</b><span class="sp" /><span class="micro">{list().length ? w().many(list().length) : ""}</span></div>
+      <Region class="hl-events" title={w().events} meta={list().length ? w().many(list().length) : undefined}>
         <Show when={list().length} fallback={<p class="micro">{w().noEvents}</p>}>
           <ul><For each={list().slice(0, EVENTS)}>{(e) => (
             <li title={[eventText(e), ...e.facts.map(factText)].join("\n")}><MarkShape kind={markOf(e.kind)} /><time>{clock(e.began, whole())}</time><span>{eventText(e)}</span><small>{markOf(e.kind) !== "trouble" ? "" : e.ended === null ? (late() || coverOf(q.v, e.side)?.stale ? w().lastSeen.toLowerCase() : w().goesOn) : span(e.ended - e.began)}</small></li>
           )}</For></ul>
         </Show>
-      </div>
+      </Region>
     );
   };
 
@@ -176,9 +173,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
     const pc = (n: number | null) => (n === null ? DASH : n > 0 && n < 1 ? "<1%" : `${Math.round(n)}%`);
     const hint = (r: CallRow, part: (typeof CALL_PARTS)[number]) => (!r.parts ? w().whole : part === "serve" && r.node ? w().ofIt(figure("x_us", r.node.wait), figure("x_us", r.node.run), figure("x_us", r.node.write)) : w().partHint[part]);
     return (
-      <div class="hl-calls">
-        <div class="hl-head"><b>{w().calls}</b><span class="micro">{w().callsNote}</span><span class="sp" />
-          <span class="micro">{w().outbox}: {q.v.queues.filter((x) => x.n).map((x) => w().outboxOf(w().prio[x.prio] ?? String(x.prio), figure("x_bytes", x.bytes), figure("x_ms", x.oldest_ms))).join(" · ") || w().outboxNone}</span></div>
+      <Region class="hl-calls" title={w().calls} meta={<>{w().callsNote} · {w().outbox}: {q.v.queues.filter((x) => x.n).map((x) => w().outboxOf(w().prio[x.prio] ?? String(x.prio), figure("x_bytes", x.bytes), figure("x_ms", x.oldest_ms))).join(" · ") || w().outboxNone}</>}>
         <Show when={rows().length} fallback={<p class="micro">{w().noCalls}</p>}>
           <div class="hl-table wide" role="table" aria-label={w().calls}>
             <div class="hl-tr hl-th" role="row">
@@ -196,14 +191,14 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
             )}</For>
           </div>
         </Show>
-      </div>
+      </Region>
     );
   };
 
   return (
     <section class="telemetry health">
       <div class="tm-head">
-        <span class="plate">{lexicon.sections.telemetry}</span>
+        <span class="ui-region-t">{lexicon.sections.telemetry}</span>
         {p.tabs}
         <Show when={nodes().length}>
           <select class="asel hl-node" aria-label={w().pickNode} title={nodeName()} onChange={(e) => p.onNode(e.currentTarget.value)}><For each={nodes()}>{(n) => <option value={n.id} selected={n.id === server()}>{n.name}</option>}</For></select>
@@ -232,10 +227,9 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
                 <Answer v={v()} />
                 <Chain v={v()} />
                 <div class="hl-mid">
-                  <div>
-                    <div class="hl-head"><b>{w().timeline}</b><span class="sp" /><span class="micro hl-legend"><span><i class="hl-key peak" aria-hidden="true" />{w().legend.peak}</span><span><i class="hl-key limit" aria-hidden="true" />{w().legend.limit}</span><span><i class="hl-key gap" aria-hidden="true" />{w().legend.gap}</span></span></div>
+                  <Region title={w().timeline} meta={<span class="hl-legend"><span><i class="hl-key peak" aria-hidden="true" />{w().legend.peak}</span><span><i class="hl-key limit" aria-hidden="true" />{w().legend.limit}</span><span><i class="hl-key gap" aria-hidden="true" />{w().legend.gap}</span></span>}>
                     <HealthCharts view={v()} late={late()} />
-                  </div>
+                  </Region>
                   <div><TopList v={v()} /><Events v={v()} /></div>
                 </div>
                 <Calls v={v()} />

@@ -1,29 +1,35 @@
-/* account cards, the session map, panel headers. */
-/* ── Account cards and the session map: frames with the top left and bottom
-   right corners cut, like the tree's repository headers. ── */
-.bio:not(.fold),.map{--bc:var(--line-frame);position:relative;isolation:isolate;border:0;background:none;padding:10px 12px 10px}
-.bio:not(.fold):after,.map:before{content:"";position:absolute;inset:0;z-index:-1;border:1px solid var(--bc);background:linear-gradient(135deg,var(--bc) calc(var(--cut-card) * 8.1 / 11),transparent calc(var(--cut-card) * 8.1 / 11)),linear-gradient(315deg,var(--bc) calc(var(--cut-card) * 8.1 / 11),transparent calc(var(--cut-card) * 8.1 / 11)),var(--surface-plate);background-origin:border-box;clip-path:polygon(var(--cut-card) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-card)),calc(100% - var(--cut-card)) calc(100% + 1px),-1px calc(100% + 1px),-1px var(--cut-card));font:0/0 a;mask:var(--mask-plate) 0 0/100% 100% no-repeat}
-.bio:not(.fold){margin:6px 0 10px}
-.bio.off{--bc:var(--line-frame-muted)}
-.bio .hd{margin:-10px 0 8px -12px;gap:10px;min-height:34px}
-/* Number and name on a dark tab with a slanted right edge. */
-.bio .nt{display:flex;align-items:center;gap:12px;min-width:0;height:34px;padding:0 30px 0 12px;background:var(--surface-name-tab);clip-path:polygon(var(--cut-plate) 0,calc(100% - var(--slant-plate)) 0,100% 100%,0 100%,0 var(--cut-plate))}
-.bio .num{font:var(--weight-strong) var(--size-badge) var(--font-mono);padding:0 7px;line-height:20px;border:var(--border-hairline) solid var(--text-accent);color:var(--text-accent)}
-.bio .acc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-title);letter-spacing:var(--tracking-display)}
-.bio.off .acc{color:var(--text-inactive-card)}.bio.off .num{color:var(--text-muted);border-color:var(--card-number-line-inactive)}
-.bio .act{position:relative;isolation:isolate;margin-left:auto;margin-right:-2px;padding:4px 14px 4px 20px;font:var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--text-on-status-active);background:var(--status-active-line);clip-path:polygon(var(--cut-plate) 0,100% 0,100% 100%,0 100%)}
-.bio .act:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--status-active-fill);clip-path:polygon(calc(var(--cut-plate) * 9.6 / 10) 0,100% 0,100% 100%,0 100%)}
-.bio .hd .tag{margin-left:auto}
+/* account cards, the session map. */
+/* An identity: a block of its panel, parted from the next by a line. The active one has the edge a
+   selected row has, in the colour of what runs. */
+.bio{position:relative;padding:6px var(--space-2) 8px 10px;cursor:default}
+.bio:not(.fold)+.bio{border-top:var(--border-hairline) solid var(--line-divider)}
+.bio:not(.off,.fold):before{content:"";position:absolute;left:0;top:6px;bottom:8px;width:var(--row-edge-width);background:var(--success)}
+.bio .hd{display:flex;align-items:center;gap:var(--space-2);min-height:24px;margin-bottom:2px}
+.bio .nt{flex:1;display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.bio .num{flex:none;color:var(--text-dim);font:var(--size-meta) var(--font-mono)}
+.bio .acc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-accent);font:var(--weight-strong) var(--size-name-large) var(--font-display);letter-spacing:var(--tracking-label)}
+.bio.off .acc{color:var(--text-inactive-card)}
+.bio .acc-edit{flex:1;max-width:60%;padding:0;border:0;border-bottom:var(--border-hairline) solid var(--text-accent);background:transparent;outline:none}
+.bio .act{flex:none;color:var(--text-success);font:var(--size-caption) var(--font-mono)}
 /* An identity's bars with the quota ring beside them (#56); the ring goes where the panel is narrow. */
 .bio-q{display:flex;align-items:center;container-type:inline-size}
 .bio-qs{flex:1 1 auto;min-width:0}
 @container (max-width:230px){.bio-q .ui-enso{display:none}}
+/* Folded: the active account's name, then 5H and 7D as compact bars (QuotaBar compact) in one line. */
+.bio.fold{container-type:inline-size;display:flex;align-items:center;gap:14px;min-height:34px;padding:4px var(--space-2) 2px 10px;cursor:pointer}
+.bio.fold .tm-name{display:flex;align-items:center;flex:0 100 auto;min-width:0;max-width:46%}
+.bio.fold .tm-q{flex:1 1 auto;display:flex;align-items:center;gap:14px;min-width:0}
+.bio.fold .ui-quota{flex:1 1 0}
+/* Narrow: the name ellipsizes; labels, figures and bars stay (the bars hold fewer segments). */
+@container (max-width:250px){.bio.fold .tm-q{gap:10px}.bio.fold .ui-q-pc{padding-left:5px}}
 /* Session map: header counts, then one indicator per tab. */
-.map .hd{display:flex;justify-content:space-between;padding:0 4px 8px;border-bottom:var(--border-hairline) solid var(--line-frame-muted);font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label)}
+.map{padding:2px var(--space-2) 0 10px}
+.map .hd{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 10px;font:var(--size-meta) var(--font-mono);white-space:nowrap}
 .map .hd .y{color:var(--entity-repo)}.map .hd .g{color:var(--entity-worktree)}.map .hd .t{color:var(--entity-session)}
-.cells{grid-template-columns:repeat(auto-fill,26px);grid-auto-rows:26px;gap:6px;margin-top:10px}
-.cells b{--pc:var(--line-frame);position:relative;width:26px;height:26px;border:0;background:none;box-shadow:none;animation:none;outline:0}
-.cells b:before{content:"";position:absolute;inset:0;box-sizing:border-box;border:1px solid var(--pc);background:linear-gradient(315deg,transparent calc(var(--cut-state) * 3.5 / 7),var(--pc) calc(var(--cut-state) * 3.5 / 7) calc(var(--cut-state) * 4.6 / 7),var(--surface-plate) calc(var(--cut-state) * 4.6 / 7)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state)),calc(100% - var(--cut-state)) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--mask-mark-frame) 0 0/100% 100% no-repeat;opacity:var(--cell-frame-weight)}
+/* Fixed-size cells with a fixed gap, packed from the left; a wider panel only leaves more room on the right. */
+.cells{display:grid;grid-template-columns:repeat(auto-fill,24px);grid-auto-rows:24px;justify-content:start;gap:3px;margin-top:6px}
+.cells b{--pc:var(--line-field);position:relative;display:block;width:24px;height:24px;cursor:pointer}
+.cells b:before{content:"";position:absolute;inset:0;box-sizing:border-box;border:1px solid var(--pc);background:linear-gradient(315deg,var(--pc) calc(var(--cut-state) * .7071 + 1px),transparent calc(var(--cut-state) * .7071 + 1.3px)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state) - 1px),calc(100% - var(--cut-state) - 1px) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--mask-mark-frame) 0 0/100% 100% no-repeat;opacity:var(--cell-frame-weight)}
 /* A state mark (map cells and legend, one renderer): a square with a cut corner in the state's
    colour, or the theme's shape per state (mask-state-*) filled with it (state-ink). */
 .smk{--c:var(--status-run-shell);--f:transparent;--smk:var(--mask-state-shell);position:relative;display:inline-block;flex:none;width:9px;height:9px;box-sizing:border-box;border:var(--state-mark-border) solid var(--c);background:linear-gradient(315deg,transparent calc(var(--cut-state-mark) * 2.8 / 5),var(--c) calc(var(--cut-state-mark) * 2.8 / 5) calc(var(--cut-state-mark) * 4.3 / 5),var(--f) calc(var(--cut-state-mark) * 4.3 / 5)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state-mark)),calc(100% - var(--cut-state-mark)) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--smk) center/contain no-repeat}
@@ -32,60 +38,13 @@
 .smk.b{--c:var(--status-run-blocked-emphasis);--f:var(--status-run-blocked-emphasis);--smk:var(--mask-state-blocked)}
 .smk.a{--c:var(--status-run-recent);--f:var(--status-run-recent);--smk:var(--mask-state-recent)}
 .smk.i{--c:var(--status-run-idle-faint);--f:var(--status-run-idle-faint);--smk:var(--mask-state-idle)}
-.cells .smk{position:absolute;inset:0;margin:auto;width:55%;height:55%}
+.cells .smk{position:absolute;inset:0;margin:auto;width:13px;height:13px}
 .cells .smk.b{animation:ss-blink var(--motion-blink)}
-.cells b:hover{--pc:var(--line-frame-hover)}
+.cells b:hover{--pc:var(--line-accent)}
 .cells b:hover:before{opacity:var(--cell-frame-weight-hover)}
 /* The current session: its frame in the selection colour, and the active stroke under the cell
    (a family without one keeps the frame only), apart from any state's shape. */
 .cells b.cur{--pc:var(--selected-marker);background:var(--stroke-active) center bottom/72% var(--stroke-active-height) no-repeat}
-.map .lg{flex-wrap:wrap;gap:6px 12px;margin-top:10px}.map .lg>span{white-space:nowrap}
-
-/* Account card, compact: header, then one row per window — label, bar, figure
-   and (active account) the time to reset; no separate reset block. */
-.bio:not(.fold){padding:10px 14px 12px}
-.bio .hd{margin:-10px 0 10px -14px;min-height:30px}
-.bio .nt{height:30px}
-.bio .act{padding:3px 14px 3px 20px;margin-right:-4px;margin-top:4px}
-
-/* Accounts folded — micro telemetry: the active account's name on a dark tab
-   with a slanted right edge, then 5H and 7D as compact bars (Quota compact) in
-   a thin frame with the bottom right corner cut. Straight clip edges reach 1px
-   outward so they stay even under display scaling. */
-.bio.fold{--bc:var(--line-frame);container-type:inline-size;position:relative;isolation:isolate;display:flex;align-items:stretch;gap:14px;height:38px;box-sizing:border-box;padding:0 12px 0 0;margin:2px 0 8px;border:0;background:none;cursor:pointer}
-.bio.fold:after{content:"";position:absolute;inset:0;z-index:-1;box-sizing:border-box;border:1px solid var(--bc);background:linear-gradient(315deg,transparent calc(var(--cut-step) * 4.9 / 8),var(--bc) calc(var(--cut-step) * 4.9 / 8) calc(var(--cut-step) * 5.9 / 8),var(--surface-plate) calc(var(--cut-step) * 5.9 / 8)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-step)),calc(100% - var(--cut-step)) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--mask-plate) 0 0/100% 100% no-repeat}
-.bio.fold .tm-name{display:flex;align-items:center;flex:0 100 auto;min-width:0;max-width:46%;margin:1px 0 1px 1px;padding:0 24px 0 11px;background:var(--surface-name-tab);clip-path:polygon(-1px -1px,calc(100% - var(--slant-name)) -1px,100% calc(100% + 1px),-1px calc(100% + 1px))}
-.bio.fold .acc{font-weight:var(--weight-heavy);font-size:var(--size-heading-large);letter-spacing:var(--tracking-display);color:var(--text-accent)}
-.bio.fold .tm-q{flex:1 1 auto;display:flex;align-items:center;gap:14px;min-width:0}
-/* Compact bars (QuotaBar compact) share the row. */
-.bio.fold .ui-quota{flex:1 1 0}
-/* Narrow: the name ellipsizes; labels, figures and bars stay (the bars hold fewer segments). */
-@container (max-width:250px){
-  .bio.fold{gap:10px}
-  .bio.fold .tm-name{padding-right:18px}
-  .bio.fold .tm-q{gap:10px}
-  .bio.fold .ui-q-pc{padding-left:5px}
-}
-
-/* Section headers (SESSIONS / ACCOUNTS / SESSION MAP): the fold arrow sits at the
-   right edge and turns 90° with the content's fold (150 ms, same easing as Reveal);
-   hover lights the plate and sends one scan across it (300 ms). Nothing runs idle. */
-/* The sidebar keeps its scrollbar gutter, so headers do not change width when a fold adds or removes the scrollbar. */
-.side{scrollbar-gutter:stable}
-.plate.sec{display:flex;align-items:center;gap:10px;flex:1 1 100%;min-width:0;box-sizing:border-box;height:31px;padding:0 12px 0 15px;line-height:1}
-.plate.sec:before{transition:box-shadow .3s,background-color .3s}
-.plate.sec .sh-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:text-shadow .3s}
-.arr{display:block;flex:none;width:12px;height:12px;background:currentColor;clip-path:var(--arrow-clip);mask:var(--mask-arrow) 0 0/100% 100% no-repeat;transform:rotate(0deg);transition:transform .15s cubic-bezier(.4,0,.2,1)}
-.arr.on{transform:rotate(90deg);transition-timing-function:cubic-bezier(.2,.7,.2,1)}
-.plate.sec .arr{margin-left:auto}
-/* SESSIONS-style mode "active only" on a repository / worktree toggle. */
-.arr.dia{clip-path:var(--arrow-clip-filter);mask-image:var(--mask-arrow-filter)}
-.rp-hd .tg .arr,.wt-hd .tg .arr{margin:auto}
-/* Mode badge: smaller than the title, no frame, a thin divider before the arrow. */
-.plate.sec .md{margin-left:auto;font-size:var(--size-caption);font-weight:var(--weight-strong);line-height:1;letter-spacing:var(--tracking-label);padding:2px 3px;white-space:nowrap}
-.plate.sec .md~.arr{margin-left:0}
-.plate.sec .sh-div{flex:none;width:1px;height:14px;background:currentColor;opacity:.45}
-.plate.sec .sh-scan{--sw:48px;position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;background:linear-gradient(90deg,transparent,var(--fx-scan-accent),transparent) no-repeat calc(-1 * var(--sw)) 0/var(--sw) 100%}
-.plate.sec:hover:before{box-shadow:inset 0 0 12px var(--glow-accent-soft);background-color:var(--section-fill-hover)}
-.plate.sec:hover .sh-t{text-shadow:0 0 6px var(--glow-accent)}
-.plate.sec:hover .sh-scan{animation:q-scan .3s ease-out 1}
+.cells b.cur:before{opacity:1}
+.map .lg{flex-wrap:wrap;gap:4px 12px;margin-top:8px}.map .lg>span{white-space:nowrap}
+.acc-where{color:var(--text-dim);margin:0 0 4px 10px;font-size:var(--size-label-tiny)}

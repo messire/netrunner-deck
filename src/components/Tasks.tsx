@@ -40,7 +40,7 @@ export default function Tasks(p: { store: Store; /** The shown run. */ pane?: st
   const Row = (q: { x: PlacedTask }) => {
     const mine = () => { const a = q.x.t.attempt; return !!a && a.ended_ms === undefined && p.pane === tagId(q.x.node, a.pane); };
     return (
-      <button type="button" class={`dc tk is-${q.x.asks ? "now" : q.x.lost ? "lost" : q.x.t.at}`} classList={{ mine: mine() }} data-task={q.x.id} style={{ "--tk-depth": Math.min(q.x.depth, 4) }} title={q.x.t.title} onClick={() => { setMissing(false); setOpen(q.x.id); }}>
+      <button type="button" class={`dc tk ui-row is-${q.x.asks ? "now" : q.x.lost ? "lost" : q.x.t.at}`} classList={{ mine: mine() }} data-task={q.x.id} style={{ "--tk-depth": Math.min(q.x.depth, 4) }} title={q.x.t.title} onClick={() => { setMissing(false); setOpen(q.x.id); }}>
         <span class="dc-h"><b>{q.x.t.title}</b><Badge size="compact" tone={AT_TONE[q.x.t.at]}>{wording.tasks.states[q.x.t.at]}</Badge></span>
         <span class="dc-a">{q.x.asks ? `? ${w().nAsking(q.x.asks)} · ` : ""}{standsText(q.x.t, now(), q.x.skew)}</span>
         <Show when={!q.x.depth}><span class="dc-w">{[mine() && w().here, q.x.nodeName, q.x.t.attempt?.role?.id, q.x.t.children > 0 && w().parts(q.x.t.children)].filter(Boolean).join(" · ")}</span></Show>

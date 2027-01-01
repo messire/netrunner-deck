@@ -113,7 +113,7 @@ export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week
       <Show when={callout()}>{(o) => (
         <>
           <svg class="uc-lead" aria-hidden="true"><polyline points={o().line} /></svg>
-          <div class="uc-call" aria-hidden="true" style={{ left: `${o().x}px`, top: `${o().top}px`, width: `${CALLOUT.width}px`, "min-height": `${CALLOUT.height}px` }}>
+          <div class="uc-call ui-pop" aria-hidden="true" style={{ left: `${o().x}px`, top: `${o().top}px`, width: `${CALLOUT.width}px`, "min-height": `${CALLOUT.height}px` }}>
             <span>{columnLabel(o().c)}</span><b>{facts(o().c)}</b><Show when={rest(o().c)}>{(r) => <small>{r()}</small>}</Show><Show when={p.missing}><small>{p.missing}</small></Show>
           </div>
         </>

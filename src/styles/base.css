@@ -1,4 +1,4 @@
-/* the page, scrollbars, the frame's grid, section plates. */
+/* the page, scrollbars, the frame's grid. */
 /* Type: Oxanium (display: headings, tabs, indicators), Golos Text (reading: messages, body), JetBrains Mono (technical: paths, logs, metadata). */
 /* Every colour, font and themed fill comes from the theme engine (src/theme, docs/theming.md): var(--token), never a literal. */
 *{box-sizing:border-box;margin:0;padding:0}
@@ -11,11 +11,8 @@
 *::-webkit-scrollbar-button,*::-webkit-scrollbar-corner{display:none;width:0;height:0;background:transparent}
 html,body,#root{height:100%;background:var(--surface-app);color:var(--text-default);font:var(--size-text)/var(--leading-body) var(--font-text);overflow:hidden;user-select:none}
 body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pattern);background-size:26px 26px;opacity:.55;pointer-events:none}
-.frame{position:relative;height:100%;display:grid;grid-template-rows:44px 1fr 34px;grid-template-columns:320px 1fr}
+.frame{position:relative;height:100%;display:grid;grid-template-rows:var(--bar-title) 1fr var(--bar-keys);grid-template-columns:320px 1fr}
 .micro{font:var(--size-meta) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-meta)}
 .sp{flex:1}
 .r{color:var(--status-run-working)}.d{color:var(--entity-session)}.m{color:var(--text-muted)}.o{color:var(--status-run-blocked)}.t{color:var(--status-run-recent)}
-/* Section plate: border colour clipped to the chamfered shape, fill 1px inside (a CSS border would be cut at the chamfer). */
-.plate{position:relative;isolation:isolate;display:inline-block;padding:5px 15px;background:var(--stroke-heading) left bottom/100% var(--stroke-heading-height) no-repeat,var(--plate-line);color:var(--text-accent);font-weight:var(--weight-heavy);letter-spacing:var(--tracking-heading);font-size:var(--size-heading);text-transform:var(--case-display);clip-path:polygon(0 0,calc(100% - var(--cut-plate)) 0,100% var(--cut-plate),100% 100%,0 100%);margin:6px 0 8px}
-.plate:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--plate-fill);clip-path:polygon(0 0,calc(100% - calc(var(--cut-plate) * 9.6 / 10)) 0,100% calc(var(--cut-plate) * 9.6 / 10),100% 100%,0 100%)}
 .tag{font:var(--size-caption) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-label)}

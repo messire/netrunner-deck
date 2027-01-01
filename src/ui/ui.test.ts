@@ -130,10 +130,9 @@ describe("Dialog", () => {
 });
 
 describe("Notice", () => {
-  it("each tone keeps its look: danger a red line, warning and success a framed box", () => {
-    expect(html("Notice", { tone: "danger", children: "failed" })).toBe('<div class="repo-error"><span>failed</span></div>');
-    expect(html("Notice", { tone: "warning", children: "removes" })).toBe('<div class="xfer-warn">removes</div>');
-    expect(html("Notice", { tone: "success", children: "done" })).toBe('<div class="xfer-done">done</div>');
+  it("each tone: the same block, its mark drawn by the style, the text in one box (#233)", () => {
+    for (const tone of ["danger", "warning", "success"])
+      expect(html("Notice", { tone, children: "text" })).toBe(`<div class="ui-notice t-${tone}"><i aria-hidden="true"></i><div>text</div></div>`);
   });
 });
 
@@ -161,7 +160,7 @@ describe("ServerSection", () => {
   it("the header: fold arrow that says its state, link pip, name, marks, count", () => {
     const s = sec({ variant: "view", folded: true, link: "wait", marks: "M" });
     expect(s).toContain('aria-expanded="false"');
-    expect(s).toMatch(/▸<\/button><span class="dot wait" aria-hidden="true"><\/span><span class="nm">DECK<\/span>M<span class="cnt">3<\/span>/);
+    expect(s).toMatch(/<i class="arr"><\/i><\/button><span class="dot wait" aria-hidden="true"><\/span><span class="nm">DECK<\/span>M<span class="cnt">3<\/span>/);
   });
 });
 
@@ -304,7 +303,7 @@ describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () =
   });
   it("of a closed session stays in the list, says so and can be removed (#113)", () => {
     const s = draw("Bookmarks", { tree: tree("idle", false), list: [{ pane: "gone", session: "s1", name: "report", closed: Date.UTC(2026, 0, 1, 12) }, { pane: "waits", session: null }], selectedPane: null, serverName: () => undefined });
-    expect(s.match(/class="bm-line"/g)).toHaveLength(1);
+    expect(s.match(/class="bm-line ui-row/g)).toHaveLength(1);
     expect(s).toContain(">report<");
     expect(s).toContain(">CLOSED<");
     expect(s).toMatch(/title="report · CLOSED · kept until [^"]*2026[^"]*, back when the run is restored"/);
@@ -439,13 +438,13 @@ describe("one implementation", () => {
 
   it("the scans see the tree (the file list is not empty, the samples above are found in it)", () => {
     expect(tsx.length).toBeGreaterThan(30);
-    expect(using(["ui/Notice.tsx"], ["repo-error"])).toEqual(["ui/Notice.tsx"]);
+    expect(using(["ui/Notice.tsx"], ["ui-notice"])).toEqual(["ui/Notice.tsx"]);
     expect(using(["ui/Dialog.tsx"], ["dlgbox"])).toEqual(["ui/Dialog.tsx"]);
     expect(pressListeners(read("ui/dialogRules.ts"))).toHaveLength(1);
   });
   it("screens only place the shared controls", () => {
     const look = /(^|;)\s*(color|background[\w-]*|border[\w-]*|clip-path|box-shadow|text-shadow|filter|font[\w-]*|letter-spacing|--ui-[\w-]*)\s*:/;
-    const bad = [...screens.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel, body]) => /\.ui-/.test(sel) && look.test(body)).map(([rule]) => rule.trim());
+    const bad = [...screens.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel, body]) => sel.split(",").some((s) => /\.ui-[^\s>+~]*$/.test(s.trim())) && look.test(body)).map(([rule]) => rule.trim());
     expect(bad).toEqual([]);
   });
   it("the replaced families are gone from the styles and the screens", () => {

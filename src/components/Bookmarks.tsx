@@ -44,8 +44,8 @@ export default function Bookmarks(p: {
           };
           const about = () => [name(), from(), p.serverName(serverOf(id)), offline() ? lexicon.states.offline : chatState(state())].filter(Boolean).join(" · ");
           return (
-            <div class="bm-line">
-              <button class={`bm-it ${id === p.selectedPane ? "sel" : ""}`} aria-current={id === p.selectedPane ? "true" : undefined}
+            <div class="bm-line ui-row" classList={{ sel: id === p.selectedPane }}>
+              <button class="bm-it" aria-current={id === p.selectedPane ? "true" : undefined}
                       title={about()} aria-label={about()}
                       onClick={() => p.onSelect(id)} onContextMenu={(e) => { e.preventDefault(); const x = pane(); if (x) p.onMenu(e, x); }}>
                 <RunMark state={state()} />
@@ -61,7 +61,7 @@ export default function Bookmarks(p: {
           const name = () => b.name ?? lexicon.phrases.unnamed;
           const until = () => new Date(b.closed! + CLOSED_KEEP_MS).toLocaleDateString([], { day: "2-digit", month: "2-digit", year: "numeric" });
           return (
-            <div class="bm-line">
+            <div class="bm-line ui-row">
               <span class="bm-it" style={{ cursor: "default" }} title={[name(), p.serverName(serverOf(b.pane)), lexicon.phrases.closed, wording.nav.closedHint(until())].filter(Boolean).join(" · ")}>
                 <RunMark state="unknown" />
                 <span class="nm">{name()}</span>

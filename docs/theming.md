@@ -129,56 +129,57 @@ inverting the other one: give it its own palette and tokens.
 
 ## Token catalogue
 
-`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 550 tokens in 26
+`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 482 tokens in 28
 groups. The kind is `color` unless shown.
 
 | Group | Tokens | Names |
 | --- | --- | --- |
-| surface | 25 | `surface-app`, `surface-panel`, `surface-field`, `surface-field-translucent`, `surface-control`, `surface-chrome`, `surface-tabstrip`, `surface-side-panel`, `surface-terminal`, `surface-plate`, `surface-plate-soft`, `surface-plate-firm`, `surface-plate-quiet`, `surface-card`, `surface-inset`, `surface-code`, `surface-code-detail`, `surface-well`, `surface-well-strong`, `surface-media`, `surface-name-tab`, `surface-banner-danger`, `surface-badge`, `surface-tint`, `surface-on-selected` |
-| overlay | 8 | `overlay-scrim`, `overlay-scrim-soft`, `overlay-scrim-strong`, `overlay-drop`, `overlay-wash-side`, `overlay-wash-main`, `overlay-wash-header`, `backdrop-dot` |
-| text | 26 | `text-default`, `text-muted`, `text-dim`, `text-accent`, `text-label`, `text-heading`, `text-figure`, `text-highlight`, `text-on-highlight`, `text-on-brand`, `text-on-brand-accent`, `text-on-danger`, `text-on-selected`, `text-on-selected-muted`, `text-on-solid`, `text-on-attention`, `text-on-hover-solid`, `text-danger`, `text-danger-control`, `text-warning`, `text-success`, `text-link`, `text-link-hover`, `text-code-output`, `text-inactive-card`, `text-placeholder` |
-| line | 13 | `line-default`, `line-subtle`, `line-field`, `line-accent`, `line-quiet`, `line-brand`, `line-highlight`, `line-muted`, `line-frame`, `line-frame-hover`, `line-frame-muted`, `line-selected`, `line-connector` |
+| surface | 18 | `surface-app`, `surface-panel`, `surface-field`, `surface-control`, `surface-chrome`, `surface-tabstrip`, `surface-side-panel`, `surface-terminal`, `surface-plate-soft`, `surface-plate-quiet`, `surface-code`, `surface-code-detail`, `surface-well`, `surface-well-strong`, `surface-media`, `surface-banner-danger`, `surface-badge`, `surface-tint` |
+| overlay | 8 | `overlay-scrim`, `overlay-scrim-soft`, `overlay-scrim-strong`, `overlay-drop`, `overlay-wash-side`, `overlay-wash-main`, `overlay-wash-page`, `backdrop-dot` |
+| text | 24 | `text-default`, `text-muted`, `text-dim`, `text-accent`, `text-label`, `text-heading`, `text-figure`, `text-highlight`, `text-on-highlight`, `text-on-brand`, `text-on-danger`, `text-on-selected`, `text-on-selected-muted`, `text-on-solid`, `text-on-attention`, `text-danger`, `text-danger-control`, `text-warning`, `text-success`, `text-link`, `text-link-hover`, `text-code-output`, `text-inactive-card`, `text-placeholder` |
+| line | 11 | `line-default`, `line-subtle`, `line-field`, `line-accent`, `line-quiet`, `line-brand`, `line-highlight`, `line-muted`, `line-frame`, `line-frame-hover`, `line-selected` |
 | accent | 10 | `accent-primary`, `accent-brand`, `accent-highlight`, `danger`, `danger-bg`, `warning`, `warning-bg`, `success`, `info`, `attention` |
-| interactive | 21 | `interactive-hover-bg`, `interactive-hover-bg-soft`, `interactive-hover-bg-faint`, `interactive-hover-chrome`, `interactive-hover-solid`, `interactive-hover-mix`, `interactive-press-mix`, `interactive-selected`, `interactive-checked`, `focus-ring`, `focus-field`, `focus-field-attention`, `selected-marker`, `checked-on`, `checked-off`, `check-accent`, `invalid`, `selection-text-bg`, `scrollbar-thumb`, `scrollbar-thumb-hover`, `opacity-disabled` (number) |
+| interactive | 18 | `interactive-hover-bg`, `interactive-hover-bg-soft`, `interactive-hover-bg-faint`, `interactive-hover-chrome`, `interactive-hover-mix`, `interactive-press-mix`, `focus-ring`, `focus-field`, `focus-field-attention`, `selected-marker`, `checked-on`, `checked-off`, `check-accent`, `invalid`, `selection-text-bg`, `scrollbar-thumb`, `scrollbar-thumb-hover`, `opacity-disabled` (number) |
 | status | 48 | `status-run-working`, `status-run-working-soft`, `status-run-blocked`, `status-run-blocked-emphasis`, `status-run-idle`, `status-run-idle-faint`, `status-run-idle-soft`, `status-run-recent`, `status-run-shell`, `status-daemon-running`, `status-daemon-done`, `status-daemon-failed`, `status-daemon-stopped`, `status-daemon-default`, `status-link-online`, `status-link-connecting`, `status-link-degraded`, `status-link-offline`, `status-link-off`, `status-link-new`, `status-quota-q0`, `status-quota-q1`, `status-quota-q2`, `status-quota-q3`, `quota-segment-off`, `status-sync-conflict`, `status-sync-here`, `status-sync-there`, `status-sync-new`, `status-sync-deleted`, `status-sync-same`, `status-sync-summary`, `status-step-default`, `status-step-ok`, `status-step-running`, `status-step-error`, `status-update-default`, `status-update-pending`, `status-update-restored`, `status-update-failed`, `status-git-behind`, `status-git-ahead`, `status-archive-active`, `status-archive-restored`, `status-archive-failed`, `status-archive-pending`, `status-file-uploading`, `status-file-error` |
 | entity | 11 | `entity-repo`, `entity-worktree`, `entity-session`, `entity-pane`, `entity-shell`, `entity-personal`, `entity-agent`, `entity-user`, `entity-branch`, `entity-skill`, `entity-command` |
-| typography | 19 | `font-display` (font), `font-text` (font), `font-mono` (font), `font-fault` (font, the fault screen), `weight-display` (number), `case-display` (keyword), `weight-medium` (number), `weight-strong` (number), `weight-control` (number), `weight-heavy` (number), `weight-extra` (number), `weight-black` (number), `tracking-fine` (length), `tracking-meta` (length), `tracking-control` (length), `tracking-label` (length), `tracking-heading` (length), `tracking-display` (length), `tracking-wide` (length) |
+| typography | 19 | `font-display` (font), `font-text` (font), `font-mono` (font), `font-fault` (font), `weight-display` (number), `case-display` (keyword), `weight-medium` (number), `weight-strong` (number), `weight-control` (number), `weight-heavy` (number), `weight-extra` (number), `weight-black` (number), `tracking-fine` (length), `tracking-meta` (length), `tracking-control` (length), `tracking-label` (length), `tracking-heading` (length), `tracking-display` (length), `tracking-wide` (length) |
 | geometry | 7 | `border-hairline` (length), `border-marker` (length), `border-bar` (length), `radius-inline` (length), `radius-block` (length), `radius-tile` (length), `radius-media` (length) |
-| elevation | 13 | `shadow-menu` (shadow), `shadow-menu-wide` (shadow), `shadow-palette` (shadow), `shadow-window` (shadow), `shadow-dialog` (shadow), `shadow-popover` (shadow), `shadow-dropdown` (shadow), `shadow-badge` (shadow), `glow-accent`, `glow-accent-soft`, `glow-media`, `glow-attention`, `glow-brand` |
-| tree | 14 | `tree-row-line`, `tree-repo-line`, `tree-repo-bracket`, `tree-server-fill`, `tree-server-line`, `tree-session-fill-hover-flat`, `card-active-fill`, `card-number-line-inactive`, `tree-row-fill-hover` (paint), `tree-fill-selected` (paint), `tree-session-fill-hover` (paint), `tree-session-fill-selected` (paint), `tree-worktree-fill` (paint), `tree-worktree-fill-hover` (paint) |
-| create | 16 | `create-session-line`, `create-session-glow`, `create-worktree-line`, `create-worktree-line-hover`, `create-worktree-fill`, `create-worktree-fill-hover`, `create-worktree-glow`, `create-repo-line`, `create-repo-fill`, `create-repo-fill-hover`, `create-repo-glow-soft`, `create-account-line`, `create-account-fill`, `create-account-fill-hover`, `create-account-glow`, `create-account-glow-soft` |
-| panels | 9 | `command-card-line`, `command-card-line-personal`, `command-card-fill-hover` (paint), `section-fill-hover`, `drop-target-fill`, `progress-track`, `tag-fill`, `tag-line`, `tag-count` |
-| chat | 25 | `chat-agent-rim`, `chat-agent-fill`, `chat-user-rim`, `chat-user-fill`, `chat-tool-rim`, `chat-tool-fill`, `chat-compact-fill`, `chat-question`, `chat-question-bg`, `chat-question-bg-hover`, `chat-blocked-bg`, `chat-prompt`, `chat-thumb-line`, `chat-chip-line`, `chat-badge-line`, `code-inline-bg`, `code-inline-line`, `composer-code-mark`, `composer-code-ring`, `diff-add-text`, `diff-add-bg`, `diff-del-text`, `diff-del-bg`, `xterm-bubble-agent-fill`, `xterm-bubble-user-fill` |
+| elevation | 7 | `shadow-menu` (shadow), `shadow-dialog` (shadow), `shadow-popover` (shadow), `shadow-badge` (shadow), `glow-accent-soft`, `glow-media`, `glow-brand` |
+| tree | 1 | `run-fill-selected` (paint) |
+| panels | 7 | `command-card-line`, `command-card-line-personal`, `drop-target-fill`, `progress-track`, `tag-fill`, `tag-line`, `tag-count` |
+| chat | 26 | `chat-agent-rim`, `chat-agent-fill`, `chat-user-rim`, `chat-user-fill`, `chat-tool-rim`, `chat-tool-fill`, `chat-compact-fill`, `chat-question`, `chat-question-bg`, `chat-question-bg-hover`, `chat-blocked-bg`, `chat-prompt`, `chat-thumb-line`, `chat-chip-line`, `chat-badge-line`, `code-inline-bg`, `code-inline-line`, `composer-code-mark`, `composer-field` (any), `composer-code-ring`, `diff-add-text`, `diff-add-bg`, `diff-del-text`, `diff-del-bg`, `xterm-bubble-agent-fill`, `xterm-bubble-user-fill` |
 | terminal | 27 | `term-background`, `term-foreground`, `term-cursor`, `term-cursor-accent`, `term-selection`, `term-black`, `term-red`, `term-green`, `term-yellow`, `term-blue`, `term-magenta`, `term-cyan`, `term-white`, `term-bright-black`, `term-bright-red`, `term-bright-green`, `term-bright-yellow`, `term-bright-blue`, `term-bright-magenta`, `term-bright-cyan`, `term-bright-white`, `term-dialogue-user`, `term-dialogue-agent`, `term-composition-bg`, `term-composition-fg`, `term-font` (font), `term-min-contrast` (number) |
-| effects | 18 | `fx-channel-a`, `fx-channel-b`, `fx-slice-title`, `fx-slice-a`, `fx-slice-b`, `fx-slice-c`, `fx-flash`, `fx-void`, `fx-scan-light`, `fx-scan-accent`, `fx-scan-accent-soft`, `fx-reveal-sweep` (paint), `fx-title-fringe` (shadow), `fx-title-fringe-hot` (shadow), `fx-slice-fringe` (shadow), `fx-scanlines` (image), `fx-scanlines-hot` (image), `fx-badge-glow` |
-| shape | 19 | `cut-control`, `cut-control-small`, `cut-mark`, `cut-chip`, `cut-state`, `cut-state-mark`, `cut-step`, `cut-row`, `cut-plate`, `cut-card`, `cut-menu-wide`, `cut-panel`, `cut-window`, `slant-tab`, `slant-plate`, `slant-name`, `slant-branch`, `slant-segment`, `slant-row-tab` (all length) |
-| type | 50 | `size-*` (length, 41 roles: text, message, document, heading, title, name, label, control, badge, field, meta, caption, micro, code, figure, glyph, markdown heading and code), `leading-*` (number, 9: body, field, message, message-dense, code, code-dense, diff, dense, loose) |
+| effects | 16 | `fx-channel-a`, `fx-channel-b`, `fx-slice-title`, `fx-slice-a`, `fx-slice-b`, `fx-slice-c`, `fx-flash`, `fx-void`, `fx-scan-light`, `fx-reveal-sweep` (paint), `fx-title-fringe` (shadow), `fx-title-fringe-hot` (shadow), `fx-slice-fringe` (shadow), `fx-scanlines` (image), `fx-scanlines-hot` (image), `fx-badge-glow` |
+| shape | 9 | `cut-control` (length), `cut-control-small` (length), `cut-row` (length), `cut-message` (length), `cut-state` (length), `cut-state-mark` (length), `cut-panel` (length), `slant-tab` (length), `slant-segment` (length) |
+| decoration | 5 | `backdrop-pattern` (image), `backdrop-side` (image), `backdrop-main` (image), `backdrop-aside` (image), `glyph-working` (image) |
+| type | 49 | `size-*` (length, 41 roles: text, message, document, heading, title, name, label, control, badge, field, meta, caption, micro, code, figure, glyph, markdown heading and code), `leading-*` (number, 9: body, field, message, message-dense, code, code-dense, diff, dense, loose) |
 | control | 12 | `control-height`, `control-height-compact`, `control-pad`, `control-pad-compact`, `control-gap`, `control-gap-compact`, `mark-height`, `mark-height-compact`, `mark-pad`, `mark-pad-compact`, `mark-gap`, `mark-gap-compact` (all length) |
-| brush | 38 | `mask-plate`, `mask-plate-selected`, `mask-control`, `mask-mark`, `mask-mark-frame`, `mask-segment`, `mask-segment-2`, `mask-segment-3`, `rule-side`, `rule-bar`, `stroke-heading`, `stroke-active`, `brand-mark`, `backdrop-aside-mist` (image); `rule-side-width`, `rule-bar-width`, `stroke-heading-height`, `stroke-active-height`, `brand-mark-size`, `brand-mark-gap`, `backdrop-aside-mist-height` (length); `plate-line`, `plate-fill`, `logo-ink`, `tab-current-ink`, `view-current-ink`, `chat-question-line`; `logo-fill`, `tab-current-fill`, `view-current-fill` (paint); `mask-message`, `mask-message-rim`, `mask-step`, `mask-step-rim` (any: whole `mask` values), `backdrop-side-place`, `backdrop-main-place`, `backdrop-aside-place`, `motion-blink` (any) |
-| mark | 61 | ZEN-FIX (#31–#36) and `tree-mark-*` (#40), see [Marks and outlines](#marks-and-outlines): `view-glyph`, `seal-*`, `arrow-clip*`, `mask-arrow*`, `mask-connector`, `connector-height`, `rule-connector*`, `create-edge`, `mask-outline`, `outline-weight`, `plate-weight`, `create-*-ink`, `create-session-fill*`, `status-active-*`, `text-on-status-active`, `text-*-on-tint`, `mask-state-*`, `state-mark-border`, `state-ink`, `cell-frame-weight*`, `status-run-idle-label`, `tab-overlap`, `tab-fill*`, `rule-tab*`, `dialog-*`, `mask-dialog`, `scroll-edge` |
-| decoration | 8 | `backdrop-pattern` (image), `backdrop-side` (image), `backdrop-main` (image), `backdrop-aside` (image), `glyph-working` (image), `frame-corner` (length), `frame-bracket` (length), `frame-dash` (length) |
-| chart | 3 | `chart-fill`, `chart-empty`, `chart-mark`: the usage chart, see [UsageChart](ui.md#sharebar-usagechart) |
-| quota | 6 | `quota-segment`, `quota-gap`, `quota-segment-min`, `quota-height`, `quota-height-compact` (length), `quota-glow` (number) |
+| brush | 29 | `mask-message` (any), `mask-message-rim` (any), `mask-step` (any), `mask-step-rim` (any), `mask-mark` (image), `mask-mark-frame` (image), `mask-segment` (image), `mask-segment-2` (image), `mask-segment-3` (image), `rule-side` (image), `rule-side-width` (length), `rule-bar` (image), `rule-bar-width` (length), `stroke-heading` (image), `stroke-heading-height` (length), `stroke-active` (image), `stroke-active-height` (length), `stroke-active-width` (length), `tab-current-fill` (paint), `tab-current-ink`, `view-current-fill` (paint), `view-current-ink`, `chat-question-line`, `backdrop-side-place` (any), `backdrop-main-place` (any), `backdrop-aside-place` (any), `backdrop-aside-mist` (image), `backdrop-aside-mist-height` (length), `motion-blink` (any) |
+| mark | 45 | `view-glyph` (any), `seal-deck` (image), `seal-loadout` (image), `seal-uplink` (image), `seal-archive` (image), `seal-telemetry` (image), `seal-size` (length), `seal-lift` (length), `seal-ink`, `arrow-clip` (any), `arrow-clip-filter` (any), `mask-arrow` (image), `mask-arrow-filter` (image), `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint`, `mask-state-working` (image), `mask-state-blocked` (image), `mask-state-recent` (image), `mask-state-idle` (image), `mask-state-shell` (image), `state-mark-border` (length), `state-ink` (number), `cell-frame-weight` (number), `cell-frame-weight-hover` (number), `status-run-idle-label`, `tree-mark-working` (image), `tree-mark-blocked` (image), `tree-mark-idle` (image), `tree-mark-shell` (image), `tree-mark-border` (length), `tree-mark-ink` (number), `tab-overlap` (length), `tab-fill`, `tab-fill-hover`, `rule-tab` (image), `rule-tab-width` (length), `dialog-frame`, `dialog-band` (length), `dialog-paper` (paint), `mask-dialog` (any), `dialog-seal` (image), `dialog-seal-size` (length), `scroll-edge` (shadow) |
+| page | 11 | `bar-title` (length), `bar-tabs` (length), `bar-keys` (length), `row-tree` (length), `row-tree-gap` (length), `row-table` (length), `row-menu` (length), `space-1` (length), `space-2` (length), `space-3` (length), `space-4` (length) |
+| region | 26 | `panel-inset` (length), `panel-gap` (length), `panel-pad-x` (length), `panel-pad-bottom` (length), `panel-fill` (paint), `panel-mask` (any), `panel-line`, `panel-frame` (any), `panel-head-height` (length), `panel-head-line`, `panel-head-fill` (paint), `panel-title-fill`, `panel-title-ink`, `panel-title-slant` (length), `panel-title-pad` (length), `panel-hatch` (any), `panel-title-mask` (any), `panel-title-grow` (number), `panel-title-tail` (length), `panel-title-font` (font), `panel-title-size` (length), `panel-title-weight` (number), `panel-seal-runs` (image), `panel-seal-identities` (image), `panel-seal-map` (image), `panel-seal-size` (length) |
+| row | 13 | `row-fill` (paint), `row-fill-hover` (paint), `row-fill-selected` (paint), `row-line`, `row-line-selected`, `row-edge`, `row-edge-width` (length), `row-edge-height` (length), `row-ink-selected`, `line-divider`, `choice-fill`, `choice-line`, `choice-ink` |
+| key | 13 | `key-height` (length), `key-cut` (length), `key-line`, `key-fill`, `key-fill-hover`, `key-fill-pressed`, `key-label`, `key-cap-fill`, `key-cap-ink`, `key-cap-cut` (length), `key-cap-mask` (image), `key-cap-tilt` (any), `key-mask` (any) |
+| chart | 3 | `chart-fill`, `chart-empty`, `chart-mark` |
+| quota | 9 | `quota-segment` (length), `quota-gap` (length), `quota-segment-min` (length), `quota-height` (length), `quota-height-compact` (length), `quota-glow` (number), `quota-enso` (image), `quota-enso-size` (length), `quota-enso-track` |
 
 What the groups are for:
 
 - **surface**, **overlay**: fills, from the app background to fields, plates
-  and menus; scrims and washes laid over pictures. Plates are four opacity
-  levels of one fill: `surface-plate` (.82: session rows, state boxes, cards,
-  the map), `-firm` (.78: repository header), `-soft` (.75: tree rows, command
-  cards), `-quiet` (.6: dashed creation buttons, range chips, metadata blocks).
+  and menus; scrims and washes laid over pictures. Two quiet plates:
+  `surface-plate-soft` and `-quiet` (metadata blocks, range chips).
   Scrims are three levels: `overlay-scrim-soft` (palette), `overlay-scrim`
   (dialogs), `overlay-scrim-strong` (image zoom); `overlay-drop` is the drop
-  target. `surface-tint` is a faint accent-tinted row, `surface-on-selected`
-  a chip that sits on a selected fill.
+  target. Washes lie over the pictures: `-side` the side panels, `-main` the
+  chat's ground, `-page` a full screen of rows (the strongest: text stands
+  right on it). `surface-tint` is a faint accent-tinted row.
 - **text**, **line**: ink and rules by role. `text-on-<fill>` is ink on that
   fill only (see [Fills and their ink](#fills-and-their-ink)). `line-field` is
   the contour of fields and selects; `line-frame*` the chamfered frames.
 - **accent**: the family's few signal hues by meaning (primary, brand,
   highlight, danger, warning, success, info, attention).
-- **interactive**: hover, pressed, selected, checked, focus, invalid, disabled
-  (`opacity-disabled` is a number). `interactive-hover-solid` is the solid
-  hover of a dropdown list (with `text-on-hover-solid`).
+- **interactive**: hover, pressed, focus, checked marks, invalid, disabled
+  (`opacity-disabled` is a number). A selected row is in the group row, a chosen segment too (`choice-*`).
   `interactive-hover-mix` / `interactive-press-mix` are what a control's hue is
   mixed toward with `color-mix()` on hover / press (and for the quiet button's
   text and a solid badge's edge): white and near-black on Netrunner's dark
@@ -201,9 +202,10 @@ What the groups are for:
   and a tracking scale ([Type and geometry](#type-and-geometry)).
 - **geometry**: border widths and radii that shape the style.
 - **elevation**: drop shadows (`shadow` kind, whole values) and glow colours.
-- **tree**, **create**, **panels**, **chat**: component roles that no generic
-  role covers, named by the component (the run tree and account cards, the
-  creation buttons, command cards / section headers / tags / progress, chat
+- **page**, **region**, **row**: the geometry and the three levels of the
+  redesign ([The three levels](#the-three-levels)).
+- **tree**, **panels**, **chat**: component roles that no generic role covers,
+  named by the component (the chosen run, command cards / tags / progress, chat
   bubbles, code and diff). See [Why some tokens have one reader](#why-some-tokens-have-one-reader).
 - **terminal** (`term-*`): what xterm paints ([Terminal](#terminal)): its
   ground and default ink, caret and the ink under a block caret, selection,
@@ -228,16 +230,14 @@ a fill. `theme.test.ts` checks each pair for 4.5:1 in both fixture modes.
 
 | Fill | Ink | Where |
 | --- | --- | --- |
-| `interactive-selected` | `text-on-selected` | Deck Config nav, Key Vault machine tabs, CATALOGUE / SYNC |
-| `tree-fill-selected`, `tree-session-fill-selected` | `text-on-selected` | selected tree rows and sessions |
-| `tree-fill-selected` | `text-on-selected-muted` | the path before a selected pinned row's name (INPUT REQUIRED list) |
-| `interactive-hover-solid` | `text-on-hover-solid` | Key Vault copy menu |
-| `accent-brand` | `text-on-brand` | the active view tab and the logo |
-| `accent-brand` | `text-on-brand-accent` | the scope menu's caret on the active DECK tab |
+| `run-fill-selected` | `text-on-selected`, `text-on-selected-muted` | the plate of the run on screen: its name; the kind beside it |
+| `row-fill-selected` | `row-ink-selected` | every other selected row: nav, lists, menus, tables |
+| `choice-fill` | `choice-ink` | the chosen segment of a ChoiceGroup, a pressed button or tag |
+| `accent-brand` | `text-on-brand` | the active view tab |
 | `accent-highlight` | `text-on-highlight` | the active terminal tab |
 | `danger` | `text-on-danger` | close-window hover, remove-chip hover |
 | `attention` | `text-on-attention` | the NEW badge (uplink), the warning triangle |
-| `accent-primary`, `interactive-checked`, `success`, `danger` (control hues) | `text-on-solid` (`--ui-ink`) | primary and armed buttons, a pressed tag, a solid state badge |
+| `accent-primary`, `success`, `danger` (control hues) | `text-on-solid` (`--ui-ink`) | primary and armed buttons, a pressed tag, a solid state badge |
 
 A chip on a filled item uses a surface role (`surface-panel` for the scope chip
 on the active view tab and the turned-over warning triangle on a selected nav
@@ -254,18 +254,11 @@ button's contour at rest) on `surface-control` (3:1); the quiet button's text
 (4.5:1). Translucent colours are laid over `surface-app`; a gradient counts by
 its weakest stop. The fixture passes all of them in both modes.
 
-Netrunner Dark is the reference and is not changed here. Its pairs under the
-threshold are listed in the test (`NETRUNNER_LOW`), so a new one fails:
-
-| Pair | Ratio |
-| --- | --- |
-| `tree-fill-selected` → `text-on-selected` (dark ink on the crimson selection) | 2.01 |
-| `tree-fill-selected` → `text-on-selected-muted` (the path of a selected pinned row: v0.21.1 kept `text-muted` there) | 1.06 |
-| `accent-brand` → `text-on-brand-accent` (the cyan caret on the red DECK tab) | 2.34 |
-| `tree-session-fill-selected` → `text-on-selected` | 2.30 |
-| `surface-app` → `text-muted` | 3.43 |
-| `surface-panel` → `text-muted` | 3.33 |
-| `surface-field` → `line-field` (field contour) | 1.33 |
+So do all five shipped looks, Netrunner Dark since #233 (its seven low pairs of
+before are gone). Text over pictures is checked too: the lightest spot of each
+picture of a dark theme, the darkest of a light one, under its wash and the
+region's fill, against `text-default`, `-muted`, `-dim`, `-label`, `-accent` and
+`-heading` (4.5:1).
 
 ### Type and geometry
 
@@ -279,7 +272,7 @@ small scale named by purpose, not one per number:
 | `weight-control` | 650 | 500 | button labels |
 | `weight-heavy` | 700 | 600 | headings, plates, figures |
 | `weight-extra` | 800 | 600 | message author lines |
-| `weight-black` | 900 | 700 | logo, view tabs, dialog titles |
+| `weight-black` | 900 | 700 | view tabs, dialog titles |
 | `tracking-fine` | .3px | 0 | paths and metadata in mono |
 | `tracking-meta` | .5px | 0 | small mono labels, small buttons |
 | `tracking-control` | .7px | 0 | button labels |
@@ -300,15 +293,15 @@ Type sizes, line heights and the metrics of the shared controls are tokens too
 text (`size-name` a session or repository name, `size-meta` metadata,
 `size-caption` small captions, `size-code` code), not by its number: roles
 that share a size today are two names, so a family can move one without the
-other. `DECK_TYPE` (`src/theme/shared.ts`) holds Deck's scale as v0.21.1 drew
-it; a family spreads it and overrides roles. `hardcoded.test.ts` refuses a
+other. `DECK_TYPE` (`src/theme/shared.ts`) holds Deck's scale (Netrunner's; the
+densities of #233); a family spreads it and overrides roles. `hardcoded.test.ts` refuses a
 literal `font-size`, `line-height` or size in a `font` shorthand outside its
 listed exceptions, in a stylesheet or a style object, and px heights, paddings and
 gaps on the shared controls. The map of the roles is in
 [theming-inventory.md](theming-inventory.md#15-type-and-control-roles-th-08-25).
 
 Stay literal, on purpose: line heights that fit text into a fixed box (`20px`,
-`1`, `normal`, the 22px caret, the 18px tag) and the few exceptions listed in
+`1`, `normal`, the 18px tag) and the few exceptions listed in
 `hardcoded.test.ts` (`TYPE_ALLOWED`); layout sizes; `letter-spacing:0` and
 `font-weight:400` (resets that undo an inherited value); the 1px contours, the
 1px offsets that run a clip outside the box, and the 1.5px inner markers of
@@ -325,33 +318,21 @@ are `shape` tokens named by what they shape, a small scale:
 
 | Token | Netrunner | Fixture | Shapes |
 | --- | --- | --- | --- |
-| `cut-control` / `-small` | 6 / 4px | 0 | Button (`--ui-cut`), small button and Tag |
-| `cut-mark` | 3px | 0 | small Badge, the matrix legend squares |
-| `cut-chip` | 6px | 0 | the fold summary chips |
-| `cut-state` / `cut-state-mark` | 7 / 5px | 0 | a session's state box and its inner mark (tree and activity matrix), the box corner of + NEW RUN |
-| `cut-step` | 8px | 0 | chat step rows (tool, fold), the folded account card |
-| `cut-row` | 9px | 0 | session rows, + NEW RUN, terminal chat bubbles, the compaction note |
-| `cut-plate` | 10px | 0 | section plates, context menus, chat messages, the account card's name and active tabs |
-| `cut-card` | 11px | 0 | tree rows, repository headers (and their brackets), account cards, the activity map, command cards |
-| `cut-menu-wide` | 12px | 0 | the server menu |
-| `cut-panel` | 14px | 0 | the palette, dialogs |
-| `cut-window` | 16px | 0 | DECK CONFIG |
-| `slant-tab` | 10px | 0 | title-bar logo, terminal tabs, view tabs, the stripe before OPEN REPOSITORY |
-| `slant-plate` | 14px | 0 | worktree tabs, + NEW WORKTREE / OPEN REPOSITORY plates, the account card's name tab |
-| `slant-name` | 12px | 0 | the folded account card's name tab |
-| `slant-branch` | 9px | 0 | the branch tab of an update offer |
-| `slant-segment` | 2px | 0 | task progress segments, QuotaBar card segments |
-| `slant-row-tab` | 25% | 0% | the slanted side tab of a tree row (how far its right edge is shorter, top and bottom, as a share of its height) |
+| `cut-panel` | 12px | 0 | level 1: regions, popups, dialogs, the palette |
+| `cut-row` | 5px | 0 | level 2: rows, notices |
+| `cut-control` / `-small` | 6 / 4px | 0 | Button, ChoiceGroup; compact ones, Tag, Badge |
+| `cut-message` | 8px | 0 | chat messages and steps |
+| `cut-state` / `cut-state-mark` | 7 / 5px | 0 | a session's state mark (tree and matrix) |
+| `slant-tab` | 10px | 0 | terminal tabs, view tabs |
+| `panel-title-slant` | (region) | 0 | the right edge of a region's ledge |
+| `slant-segment` | 2px | 0 | task progress and QuotaBar segments |
 
-Every `clip-path` of these shapes reads its token, so `0px` gives a plain
-rectangle. A chamfered frame draws its diagonal edge with a gradient (a CSS
-border would be cut off by the clip); that edge, and any inner layer's offset,
-is written as Netrunner's own value at Netrunner's cut, scaled by the token:
-`calc(var(--cut-card) * 7.4 / 11)`. Netrunner computes exactly the old value;
-another cut scales it; a cut of 0 draws no diagonal at all. Where one rule
-serves two cuts (chat messages and step rows) the scaled edge is a local
-variable (`--edge`). The repository header's corner brackets follow
-`cut-card` too.
+One cut per element, at its lower right, and one rule draws it: the contour in
+`ui.css` (`--ui-line`, `--ui-fill`, `--ui-cut`; [ui.md](ui.md#the-contour)). Its
+straight edges are a real border, so they stay whole at 125 %, and only the
+diagonal is a gradient. A cut of 0 draws no diagonal. Nothing else of a screen
+cuts a corner by hand, but the chat's messages and steps (`--edge`), which carry
+masks of their own.
 
 ### Decoration and pictures
 
@@ -364,13 +345,10 @@ them carries text or state:
 | `backdrop-pattern` | dot grid (`radial-gradient` of `backdrop-dot`) | `none` | `body:before` |
 | `backdrop-side`, `backdrop-main`, `backdrop-aside` | `bg-left.jpg`, `bg-center.jpg`, `bg-right.jpg` | `none` | sidebar, main area, quickhacks panel (under `overlay-wash-*`) |
 | `glyph-working` | `think-sprite.png` | `none` | the working glyph (chat, quickhacks); the words next to it carry the state |
-| `frame-corner` | 14px | 0 | the terminal's corner brackets |
-| `frame-bracket` | 64px | 0 | the repository header's corner brackets |
-| `frame-dash` | 2px | 0 | the repository header's dashes |
 
 Where each backdrop sits is a brush token (`backdrop-side-place`,
 `backdrop-main-place`, `backdrop-aside-place`: position/size, repeat and
-attachment; Netrunner's are the v0.21.1 values). A backdrop may be several
+attachment; Netrunner's pictures are v0.21.1's). A backdrop may be several
 layers: the place applies to the last one, earlier layers carry their own
 (Zen's aside is a picture of its own per mode, placed like the others).
 
@@ -383,18 +361,14 @@ the fixture spread it.
 
 | Slot | Laid on | Without brushwork |
 | --- | --- | --- |
-| `mask-plate`, `mask-plate-selected` | the fill layers of tree rows, session rows, repository headers, quickhack cards, account cards, the folded account card (`mask` on their `:before` / `:after`) | `none` |
 | `mask-message`, `mask-step` | the fill (`:after`) of chat bubbles; of tool and fold steps, compact notes. Whole `mask` values: Zen lays an even centre and a dry band along each edge, so the wash under the text is even | `none` |
 | `mask-message-rim`, `mask-step-rim` | the rim and side bar (`:before`) of the same: Zen keeps it to a broken line along the edges | `none` |
-| `mask-control` | `.ui-shape::before`, the face of every shared button | `none` |
 | `mask-mark`, `mask-mark-frame` | state marks (dots, diamonds, matrix cells) and their frames | `none` |
 | `mask-segment`, `-2`, `-3` | each QuotaBar segment, the three shapes in turn by position: a print per segment, still fully on or off | `none` |
 | `rule-side` / `-width`, `rule-bar` / `-width` | `border-image` of the side panels' edges, the title bar, tab strip, view headers, key bar and composer | `none` / `0px`: the hairline border draws |
 | `stroke-heading` / `-height` | under section plates | `none` |
 | `stroke-active` / `-height` | under the active tab and the active view tab | `none` |
-| `plate-line`, `plate-fill` | the plate's frame colour and its inner fill | the roles they always were |
-| `logo-fill` / `logo-ink`, `tab-current-*`, `view-current-*` | the logo block, the active tab, the active view tab | brand / highlight fills as before |
-| `brand-mark` / `-size` / `-gap` | `.logo:before` (Zen: the hanko seal) | `none` / `0px` |
+| `tab-current-*`, `view-current-*` | the active tab, the active view tab | brand / highlight fills as before |
 | `chat-question-line` | the border of a question menu | `chat-question` |
 | `backdrop-aside-mist` / `-height` | `.hacks:before`, mist over the bottom of the right panel; `drift` clears it | `none` / `0px` |
 | `motion-blink` | the blocked-state blink (`ss-blink`): Netrunner's hard steps, Zen's soft pulse | `1.2s steps(2,start) infinite` |
@@ -421,10 +395,6 @@ it drew before; no screen knows which family is on.
 | --- | --- | --- |
 | `view-glyph`; `seal-deck`, `seal-loadout`, `seal-uplink`, `seal-archive`, `seal-telemetry`, `seal-size`, `seal-lift`, `seal-ink` | the sign before a view tab's name (`.vseal`, chosen by the view's id in `data-view`): text `content`, or a seal picture painted in `seal-ink` | `"▞"`, `none`, `0px`, `transparent` |
 | `arrow-clip`, `arrow-clip-filter`; `mask-arrow`, `mask-arrow-filter` | the fold arrows (`.arr`: closed, open = turned 90°, the "active only" filter) | the clip-path triangle and diamond, `none` |
-| `mask-connector`, `connector-height`; `rule-connector`, `rule-connector-width` | the worktree rule and the create buttons' lines; the worktree's vertical guide (`border-image`) | `none`, `1px`; `none`, `0px` |
-| `create-edge`, `mask-outline`, `outline-weight`, `plate-weight` | the create buttons (+ NEW RUN, + NEW WORKTREE, + OPEN REPOSITORY, + ADD ACCOUNT): their dashed border style, the frame layer (`.cp`: a solid plate, or an open brush outline) and how much of the outline and of the drawn hover frame shows | `dashed`, `none`, `0`, `1` |
-| `create-*-ink`, `create-session-fill*` | the label of each create button; + NEW RUN's fill | the roles they always were |
-| `status-active-line`, `status-active-fill`, `text-on-status-active` | an account card's ACTIVE mark: its rim, fill and label | `accent-primary`, `card-active-fill`, `text-accent` |
 | `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint` | the label of a shared button or tag while its fill is tinted with its own hue (hover, pressed, checked, active) | the rest label |
 | `mask-state-working`, `-blocked`, `-recent`, `-idle`, `-shell`; `state-mark-border`, `state-ink` | the session map's state mark (`.smk`, one renderer for the cells and the legend): a shape per state, the square's contour, how much of the state colour fills the shape | `none`, `1.5px`, `0` |
 | `tree-mark-working`, `-blocked`, `-idle`, `-shell`; `tree-mark-border`, `tree-mark-ink` | the state mark beside a session row in the tree (`.ss-st:after`): its mask per state, its contour, how much of the state colour fills the mask (#40). A family with shapes per state gives the `mask-state-*` here, so the tree, the map and its legend agree | `mask-mark`, `1.5px`, `0` |
@@ -434,33 +404,40 @@ it drew before; no screen knows which family is on.
 | `scroll-edge` | the shadow along the moving edges of the `scroll` effect | `none` |
 
 Zen: the four views carry seals (田 deck, 工 loadout, 上 pull log, 回 archive,
-carved out of vermilion stamps); arrows are two brush strokes; connectors and
-the worktree guide are dry strokes; the create buttons an open outline over a
-dry print; the map's states a moss print (working), a double vermilion ring
+carved out of vermilion stamps); arrows are two brush strokes; the map's states a moss print (working), a double vermilion ring
 (input required), an ochre half circle (active), an open grey ensō (idle) and
 an indigo smear (shell); tabs sit apart with a short stroke between them;
 dialogs are paper with ragged sides and a seal.
 
-### Sidebar panels
+### The three levels
 
-The `section` group (#37) makes RUNS, IDENTITIES and ACTIVITY MATRIX panels
-(`.spanel` in Sidebar.tsx): the header, the body and its actions on one backing.
-Folded, the backing and the frame go; the header and its compact indication stay.
-The decor is two pseudo-elements under the content and takes no clicks.
+Since #233 every screen is built of three levels, and each has one group of
+tokens; the shared parts that read them are in [ui.md](ui.md#three-levels).
 
-| Slot | Laid on | Netrunner (`NO_BRUSH`) | Zen |
-| --- | --- | --- | --- |
-| `panel-gap`, `panel-pad-x`, `panel-pad-bottom` | space between panels, inside a panel | 14px, 8px, 12px | 16px, 10px, 14px |
-| `panel-fill`, `panel-mask`, `panel-cut` | the backing, its mask (whole value), its cut bottom-right corner | near-black wine (Netrunner's own `wine-950`), `none`, `cut-panel` | `paper-field` sheet with ragged sides, 0 |
-| `panel-frame`, `panel-corner`, `panel-line` | the frame over the backing (whole `background` value) and the two colours it reads | short `accent-brand` corner strokes, the cut, sides in `line-frame-muted` broken in places | one brush line closing the sheet |
-| `panel-head-line`, `panel-head-fill`, `panel-head-pad` | the header plate's outline, fill and left padding | transparent, transparent, 0 | the `plate-*` it always had |
-| `panel-title-fill`, `panel-title-ink`, `panel-title-slant`, `panel-title-pad` | the title's own plate | `accent-brand` plate with a slanted right edge, `text-on-brand` | a stroke of ink: `ink-strong` with `paper-0` letters (milky on black by day, dark on a pale stroke by night) |
-| `panel-title-mask`, `panel-title-grow`, `panel-title-tail` | the plate's mask (whole value), its share of the header's free room against the rule (1), the part of it at the right kept clear of the label | `none`, 0, 0px | the three-part brush (below), 2 (about two thirds; it gives way to the badge and arrow), 52px of dry tail |
-| `panel-title-font`, `panel-title-size`, `panel-title-weight` | the title's type | `font-display`, `size-heading`, `weight-display` (as before) | Kurale (Latin and Cyrillic) before Shippori Mincho, 16px, 400 |
-| `panel-seal-runs`, `panel-seal-identities`, `panel-seal-map`, `panel-seal-size` | the panel's seal after the title, in `seal-ink` | `none`, 0px | 川 runs, 主 identities, 目 the matrix (ronin.py), 15px |
-| `panel-rule` | the line from the title to the indicators and the arrow | `line-frame` | transparent |
-| `card-active-frame` | the frame of the active identity's card | `accent-primary` | `vermilion-soft` |
-| `create-side-weight` | how much of the side lines of OPEN REPOSITORY and ADD IDENTITY shows | .35 | 1 |
+1. **Region** (`panel-*`): a sidebar or dock panel, a block of a screen. A contour,
+   one ornament, a title on its ledge.
+2. **Row** (`row-*`, `choice-*`): what is pointed at and chosen. No frame at rest;
+   selected a weak fill and an edge. Only the run on screen is a plate (`run-fill-selected`).
+3. **Nested data**: a divider (`line-divider`) and an indent, never a box in a box.
+
+| Slot | What | Netrunner | Classic | Zen |
+| --- | --- | --- | --- | --- |
+| `bar-title`, `bar-tabs`, `bar-keys` | title bar, tab strip, key bar | 38, 30, 26px | same | same |
+| `row-tree`, `row-tree-gap`, `row-table`, `row-menu` | a row of a list and the gap between two, of a table, of a menu | 28, 2, 28, 26px | same | same |
+| `space-1` … `space-4` | the spacing scale | 4, 8, 12, 16px | same | same |
+| `panel-inset`, `panel-gap` | region to the edge of its column, to the next region | 6, 8px | 0, 0 | 8, 10px |
+| `panel-pad-x`, `panel-pad-bottom` | inside a region | 6, 8px | 6, 8px | 10, 12px |
+| `panel-fill`, `panel-mask`, `panel-line` | the backing, its mask (whole value), the contour | wine glass, `none`, ruby | transparent, `none`, transparent | a paper sheet with ragged sides, no line |
+| `panel-frame` | the one ornament over the backing (whole `background`) | a thick piece of the top edge | `none` | one brush line closing the sheet |
+| `panel-head-height`, `panel-head-fill`, `panel-head-line` | the head | 26px, clear | 26px, a grey bar between hairlines | 26px, clear |
+| `panel-title-fill`, `-ink`, `-slant`, `-pad`, `-mask`, `-grow`, `-tail` | the ledge: fill, ink, slanted end; a mask, its share of the free room and the part kept clear of text for a brush stroke | crimson, rose, 12px | none | a stroke of ink, paper letters, 52px of dry tail |
+| `panel-title-font`, `-size`, `-weight` | the title's type | `font-display`, 14px | 12px | Kurale, 15px |
+| `panel-hatch` | after the ledge (whole `background`) | short hatching | `none` | `none` |
+| `panel-seal-runs`, `-identities`, `-map`, `-size` | the seal after the title, in `seal-ink` | `none` | `none` | 15px seals |
+| `row-fill`, `-hover`, `-selected`; `row-line`, `-selected` | a row's fill and contour | cyan glass, a thin cyan contour when selected | blue wash | cinnabar wash |
+| `row-edge`, `row-edge-width`, `row-edge-height`, `row-ink-selected` | the edge at the left of a selected row, its ink | cyan, 3px, whole | blue, 3px, whole | a cinnabar seal mark, 4 by 16px |
+| `choice-fill`, `choice-line`, `choice-ink` | a chosen segment, a pressed button | cyan glass | blue wash | cinnabar wash |
+| `dialog-band` | the thick left edge of a dialog | 3px | 0 | 0 |
 
 ### Key button
 
@@ -468,12 +445,11 @@ The `key` group (#38) draws `KeyButton` (src/ui): `key-height`, `key-cut` (the
 control's cut corners), `key-line`, `key-fill` and `key-label` for the frame and the
 action, `key-fill-hover` and `key-fill-pressed` for the fill under the pointer and while pressed
 (`NO_BRUSH`: the contour mixed into the fill, 16 and 32 %; Zen: a wetter and a darker stroke); `key-cap-fill`, `key-cap-ink`, `key-cap-cut`, `key-cap-mask` and
-`key-cap-tilt` for the key cap. `NO_BRUSH`: 28px, 6px cuts, an `accent-primary`
+`key-cap-tilt` for the key cap. `NO_BRUSH`: 26px, 6px cuts, an `accent-primary`
 contour on `surface-field`, a solid `accent-primary` cap with `text-on-solid`, 3px
 cuts, no mask, no tilt. Zen: a `rule-quiet` rim under the control's brush mask on
 `paper-2`, ink label, the cap a vermilion hanko (`mask-key-cap.svg`, marks.py)
-tilted by −2°. `key-mask` is the whole key's mask (whole value): `NO_BRUSH` the
-control's (`mask-control`); Zen (#55) a short vermilion brush stroke with a light SEND
+tilted by −2°. `key-mask` is the whole key's mask (whole value): `NO_BRUSH` none; Zen (#55) a short vermilion brush stroke with a light SEND
 on it and ENTER as a paper hanko (`paper-field`, `ink-strong`).
 
 ### Path of the Ronin (#54–#56)
@@ -483,8 +459,7 @@ Zen's brush comes in three files from `scripts/zen-art/ronin.py`:
 laid at any width) and `mask-brush-tail.svg` (where it lifts, dry bristles). The
 theme lays them as one `mask` value with fixed ends (`brush(head, tail)` in
 zen/index.ts), so the stroke takes any width without stretching its ends. It is used
-by `panel-title-mask` (section titles), `mask-plate-selected` (the selected run, now a
-whole `mask` value) and `key-mask` (SEND). `stroke-active-width` is how much of the
+by `panel-title-mask` (region titles) and `key-mask` (SEND). `stroke-active-width` is how much of the
 current tab, view or filter the active underline covers (`NO_BRUSH` 100%, Zen 58%).
 `composer-field` is the chat field's paper and frame (whole `background` value;
 `NO_BRUSH` none). `quota-enso`, `quota-enso-size` and `quota-enso-track` draw the
@@ -647,7 +622,7 @@ chat): 70 + 2 unread before, 54 after.
 ### Naming
 
 - `<group-or-component>-<role>[-<variant>][-<state>]`: `surface-field`,
-  `line-frame-hover`, `status-run-idle-faint`, `create-worktree-fill-hover`.
+  `line-frame-hover`, `status-run-idle-faint`, `row-fill-selected`.
 - Name the purpose, never the hue, never the screen: no `red`, `cyan`, `map`,
   `chat`, `quickhack` in a token name. Effects too: `fx-channel-a` / `-b`,
   `fx-slice-a` / `-b` / `-c`.
@@ -684,7 +659,7 @@ properties: `src/theme/terminal.ts` is the adapter.
   have to guess); the adapter throws on anything else. `selectionForeground`
   and `selectionInactiveBackground` are not set: xterm derives them, as it did
   before.
-- Netrunner Dark gives exactly v0.21.1's literals (the test pins the whole
+- Netrunner Dark keeps v0.21.1's terminal literals (the test pins the whole
   look, string for string). The fixture has its own dark and light terminal
   palettes; in light every ANSI colour, `white` and `brightWhite` included,
   is an ink of at least 3:1 on the light ground (`white` is a mid grey,

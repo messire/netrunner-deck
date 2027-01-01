@@ -3,13 +3,13 @@
 .chat-row{display:grid;grid-template-columns:minmax(0,1fr) auto;min-height:0;min-width:0}
 .chat-row>.pane-body{min-height:0}
 .agents-side{width:min(340px,38vw);display:flex;flex-direction:column;min-height:0;border-left:var(--border-hairline) solid var(--line-default);border-image:var(--rule-side) 0 0 0 100%/0 0 0 var(--rule-side-width)/0 0 0 calc(var(--rule-side-width) / 2) stretch;background:var(--surface-side-panel)}
-.ag-head{display:flex;align-items:baseline;gap:10px;padding:6px 10px;border-bottom:var(--border-hairline) solid var(--line-default);font:var(--weight-heavy) var(--size-label-small) var(--font-display);letter-spacing:var(--tracking-heading);color:var(--text-heading)}
+.ag-head{display:flex;align-items:center;gap:10px;min-height:var(--bar-tabs);padding:0 var(--space-2) 0 10px;border-bottom:var(--border-hairline) solid var(--line-default);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-heading);color:var(--text-heading)}
 .ag-head .micro{color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-meta)}
 .ag-head .x{margin-left:auto}
-.ag-list{flex:1;overflow:auto;padding:6px 8px 10px;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+.ag-list{flex:1;overflow:auto;padding:var(--space-1);scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
 .ag-empty{color:var(--text-muted);font:var(--size-code-small) var(--font-mono);padding:10px 4px}
-.ag-row{border:var(--border-hairline) solid var(--line-default);border-left:var(--border-bar) solid var(--status-daemon-default);background:var(--surface-well-strong);padding:5px 8px;margin-bottom:6px;cursor:pointer}
-.ag-row:hover{border-color:var(--line-quiet)}
+.ag-row{border-left:3px solid var(--status-daemon-default);background:var(--row-fill);padding:4px var(--space-2);margin-bottom:var(--row-tree-gap);cursor:pointer}
+.ag-row:hover{background:var(--row-fill-hover)}
 .ag-row.st-running{border-left-color:var(--status-daemon-running)}
 .ag-row.st-done{border-left-color:var(--status-daemon-done);opacity:.82}
 .ag-row.st-failed{border-left-color:var(--status-daemon-failed)}
@@ -30,10 +30,10 @@
 .ag-detail pre{margin:2px 0 0;padding:6px 8px;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--surface-code-detail);border:var(--border-hairline) solid var(--line-default);font:var(--size-code-small)/var(--leading-code-dense) var(--font-mono);color:var(--text-default)}
 
 /* a new AGENTS row: empty line → blinking edge → bar across → "Initializing..." → opens to three lines */
-.ag-row.ag-enter{position:relative;height:26px;padding:0 10px;display:flex;align-items:center;overflow:hidden;border-color:transparent;border-left-color:var(--status-daemon-running);background:transparent;cursor:default;
+.ag-row.ag-enter{position:relative;height:26px;padding:0 10px;display:flex;align-items:center;overflow:hidden;border-left-color:var(--status-daemon-running);background:transparent;cursor:default;
   animation:agLine .25s ease-out both,agEdge .14s steps(1) .25s 4 both}
 .ag-row.ag-enter:before{content:"";position:absolute;inset:0;background:var(--fx-reveal-sweep);border:var(--border-hairline) solid var(--glow-accent-soft);border-left:0;transform:scaleX(0);transform-origin:left;animation:agSweep .5s cubic-bezier(.2,.7,.2,1) .85s both}
-.ag-init{position:relative;color:var(--status-daemon-running);font:var(--weight-heavy) var(--size-meta) var(--font-mono);letter-spacing:var(--tracking-display);opacity:0;animation:agBlinkTxt .5s steps(1) 1.3s infinite}
+.ag-init{position:relative;color:var(--status-daemon-running);font:var(--weight-heavy) var(--size-meta) var(--font-mono);letter-spacing:var(--tracking-heading);opacity:0;animation:agBlinkTxt .5s steps(1) 1.3s infinite}
 .ag-row.ag-reveal{overflow:hidden;animation:agOpen .5s cubic-bezier(.2,.7,.2,1) both}
 .ag-row.ag-reveal>*{animation:agFadeIn .45s ease-out .1s both}
 @keyframes agLine{from{height:0;margin-bottom:0;opacity:0}to{height:26px;opacity:1}}
@@ -54,7 +54,7 @@
 
 /* AGENTS tabs: working / done / fail */
 .ag-tabs{display:flex;border-bottom:var(--border-hairline) solid var(--line-default)}
-.ag-tab{flex:1;background:transparent;border:0;border-bottom:var(--border-bar) solid transparent;color:var(--text-muted);font:var(--weight-heavy) var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-heading);padding:6px 4px 5px;cursor:pointer}
+.ag-tab{flex:1;background:transparent;border:0;border-bottom:var(--border-bar) solid transparent;color:var(--text-muted);font:var(--weight-heavy) var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-label);min-height:26px;padding:0 4px;cursor:pointer}
 .ag-tab .n{font-weight:400;opacity:.8}
 .ag-tab:hover{color:var(--text-default)}
 .ag-tab.cur.t-working{color:var(--status-daemon-running);border-bottom-color:var(--status-daemon-running)}

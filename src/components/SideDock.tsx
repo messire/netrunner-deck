@@ -60,8 +60,8 @@ export default function SideDock(p: { width: number; over: boolean; notes: Recor
 export function DockHead(p: { tab: DockTab; children?: JSX.Element }) {
   const pinned = () => dock().pinned[p.tab];
   return (
-    <div class="hk-head">
-      <span class="plate"><DockGlyph tab={p.tab} /> {lexicon.sections[p.tab]}</span>
+    <div class="hk-head ui-region-hd">
+      <span class="ui-region-t"><DockGlyph tab={p.tab} /> {lexicon.sections[p.tab]}</span>
       {p.children}
       <IconButton size="compact" variant={pinned() ? "secondary" : "quiet"} class="dock-pin" aria-pressed={pinned()} label={wording.dock.pin} title={pinned() ? wording.dock.unpinHint : wording.dock.pinHint}
         onClick={() => setDock(togglePin(dock(), p.tab))}><PinGlyph /></IconButton>

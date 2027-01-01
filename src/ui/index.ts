@@ -1,4 +1,6 @@
 export { Button, IconButton, type ButtonVariant, type ControlSize } from "./Button";
+export { Region, RegionHead } from "./Region";
+export { Row, type RowTone } from "./Row";
 export { KeyButton } from "./KeyButton";
 export { Badge, Tag, type BadgeTone } from "./Tag";
 export { QuotaBar, quotaTier, type QuotaBarProps } from "./QuotaBar";

@@ -1,7 +1,7 @@
-/* the sidebar: resize handle, journal plates, account card, map cells. */
+/* the sidebar: resize handle, its picture, the lines of text and server headers between rows, map cells. */
 /* sidebar */
 /* Sidebar resize handle on its right edge (rows 2–3 of the frame; the titlebar spans both columns). */
-.side-grip{position:absolute;top:44px;bottom:34px;width:6px;cursor:col-resize;z-index:5;touch-action:none}
+.side-grip{position:absolute;top:var(--bar-title);bottom:var(--bar-keys);width:6px;cursor:col-resize;z-index:5;touch-action:none}
 .side-grip.right{left:auto}
 .side-grip:hover,.side-grip:active,.hgrip:hover,.hgrip:active{background:linear-gradient(90deg,transparent,var(--line-frame),transparent)}
 /* Panel backdrops: anchored to the WINDOW (background-attachment: fixed), so a
@@ -9,42 +9,20 @@
    Left pins to the top-left corner at the panel's maximum width (a third of
    the window), right to the top-right the same way, centre to the top centre
    at window height. A dark wash keeps text readable. */
-.side{background:linear-gradient(var(--overlay-wash-side),var(--overlay-wash-side)),var(--backdrop-side) var(--backdrop-side-place);border-right:var(--border-hairline) solid var(--line-default);border-image:var(--rule-side) 0 100% 0 0/0 var(--rule-side-width) 0 0/0 calc(var(--rule-side-width) / 2) 0 0 stretch;padding:10px 12px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
-/* Journal plates (Cyberpunk 2077 quest list): a chamfered dark-red plate per
-   row with a small red tab outside its left edge; the expanded/selected plate
-   fills solid red. The plate is the :after layer so the tab (:before) can sit
-   outside the chamfer's clip-path. */
-/* The plate (:after) keeps `--pc` (border colour) and `--pf` (fill). The
-   straight sides are a CSS border; the chamfer's edge, which clip-path would
-   cut off a border, is a 135° gradient stripe painted under the fill. */
-.row{display:flex;align-items:center;gap:12px;min-height:36px;margin:6px 0 6px 16px;padding:6px 12px 6px 14px;white-space:nowrap;position:relative;cursor:pointer;isolation:isolate;text-transform:var(--case-display);letter-spacing:var(--tracking-label);--pc:var(--tree-row-line);--pf:var(--surface-plate-soft)}
-.row:after{content:"";position:absolute;inset:0;z-index:-1;border:1px solid var(--pc);background:linear-gradient(135deg,var(--pc) calc(var(--cut-card) * 7.4 / 11),transparent calc(var(--cut-card) * 7.4 / 11)),var(--pf);clip-path:polygon(var(--cut-card) 0,100% 0,100% 100%,0 100%,0 var(--cut-card));mask:var(--mask-plate) 0 0/100% 100% no-repeat}
-.row:before{content:"";position:absolute;left:-15px;top:5px;width:8px;height:calc(100% - 10px);background:var(--tree-row-line);clip-path:polygon(0 0,100% var(--slant-row-tab),100% 100%,0 calc(100% - var(--slant-row-tab)))}
-.row:hover{--pf:var(--tree-row-fill-hover);--pc:var(--line-frame-hover)}
-.row.sel{--pf:var(--tree-fill-selected);--pc:var(--line-selected)}
-.row.sel:before{background:var(--selected-marker)}
-.row.sel:after,.ss.sel:after,.rp-hd.sel:before{mask:var(--mask-plate-selected)}
-.row.sel .nm,.row.sel .cnt,.row.sel .kind,.row.sel .tag,.row.sel .car{color:var(--text-on-selected)!important}
-.row .nm{flex:1;font-weight:var(--weight-heavy);letter-spacing:var(--tracking-label);overflow:hidden;text-overflow:ellipsis}
+.side{background:linear-gradient(var(--overlay-wash-side),var(--overlay-wash-side)),var(--backdrop-side) var(--backdrop-side-place);border-right:var(--border-hairline) solid var(--line-default);border-image:var(--rule-side) 0 100% 0 0/0 var(--rule-side-width) 0 0/0 calc(var(--rule-side-width) / 2) 0 0 stretch;padding:var(--panel-inset);overflow:auto;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+/* A line between the rows: a note (.micro) or, as a .ui-row, what waits for the user and a server's header */
+.row{display:flex;align-items:center;gap:var(--space-2);min-width:0;min-height:var(--row-tree);padding:0 var(--space-2) 0 10px;box-sizing:border-box}
+.row.micro{white-space:normal;overflow-wrap:anywhere}
+.row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--weight-strong)}
+.row .kind{flex:none;font:var(--size-caption) var(--font-mono);color:var(--text-muted)}
 .ws{color:var(--entity-repo)}.wt{color:var(--line-selected)}
 .st{width:10px;height:10px;transform:rotate(45deg);display:inline-block;border:var(--border-hairline) solid var(--status-run-idle);flex:none;mask:var(--mask-mark) 0 0/100% 100% no-repeat}
 .st.b{background:var(--status-run-blocked);border-color:var(--status-run-blocked)}
 .cnt{font:var(--weight-strong) var(--size-figure-large) var(--font-display);color:var(--text-figure);letter-spacing:var(--tracking-label)}
-.bio{border:var(--border-hairline) solid var(--line-default);background:var(--surface-card);padding:8px 10px;margin:4px 0 8px;position:relative;cursor:default}
-.bio .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.bio .num{color:var(--text-accent);border:var(--border-hairline) solid var(--text-accent);padding:0 6px;line-height:20px}
-.bio .acc{color:var(--text-accent);font-weight:var(--weight-heavy);letter-spacing:var(--tracking-display);font-size:var(--size-heading-large)}
-.bio.off .acc,.bio.off .num{color:var(--text-muted);border-color:var(--text-muted)}
-.bio .acc-edit{background:transparent;border:0;border-bottom:var(--border-hairline) solid var(--text-accent);color:var(--text-accent);font-family:var(--font-display);text-transform:var(--case-display);outline:none;padding:0;min-width:0;flex:1;max-width:60%}
-.map{border:var(--border-hairline) solid var(--line-default);background:var(--surface-card);padding:8px 10px;margin-top:0}
-.map .hd{display:flex;justify-content:space-between;font-size:var(--size-meta);letter-spacing:var(--tracking-heading);color:var(--text-muted);font-weight:var(--weight-heavy)}
-/* Fixed-size cells with a fixed gap, packed from the left; a wider panel only leaves more room on the right. */
-.cells{display:grid;grid-template-columns:repeat(auto-fill,32px);grid-auto-rows:18px;justify-content:start;gap:4px;margin-top:8px}
-.cells b{width:32px;height:18px;display:block;cursor:pointer;box-sizing:border-box}
 .map .lg .y{color:var(--status-run-blocked-emphasis)}.map .lg .m{color:var(--status-run-idle-label)}
 .map .lg,.tree-lg{display:flex;gap:10px;margin-top:6px;font:var(--size-caption) var(--font-mono);color:var(--text-muted)}
 .map .lg>span,.tree-lg>span{display:inline-flex;align-items:center;gap:4px}
 .tree-lg>span:before{content:"";width:8px;height:8px;box-sizing:border-box;background:currentColor;border:var(--border-hairline) solid currentColor}
 .tree-lg>span.sh:before{background:none}
-.tree-lg{margin:4px 0 0 16px}.tree-lg .y{color:var(--entity-repo)}.tree-lg .g{color:var(--entity-worktree)}.tree-lg .d{color:var(--entity-pane)}
+.tree-lg{margin:8px 0 0 10px}.tree-lg .y{color:var(--entity-repo)}.tree-lg .g{color:var(--entity-worktree)}.tree-lg .d{color:var(--entity-pane)}
 @keyframes pulse{from{opacity:.75}to{opacity:1}}
