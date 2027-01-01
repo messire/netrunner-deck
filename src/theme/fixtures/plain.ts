@@ -17,7 +17,7 @@
  * No colour or font is Netrunner's (theme.test.ts checks that too).
  */
 import type { ThemeFamily, ThemeVariant, Tokens } from "../contract";
-import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../shared";
+import { DECK_PAGE, DECK_TYPE, NO_BRUSH, PLAIN_CARD } from "../shared";
 
 const SANS = 'system-ui,Roboto,Arial,sans-serif';
 const SERIF = 'Georgia,"Times New Roman",serif';
@@ -368,6 +368,7 @@ const tokens: Tokens = {
   "control-height": "28px",
   "control-pad": "12px",
   ...NO_BRUSH,
+  ...PLAIN_CARD,
   "motion-blink": "1.6s ease-in-out infinite",
 };
 
