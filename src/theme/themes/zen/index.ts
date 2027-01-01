@@ -17,7 +17,7 @@ import { quickhackArt } from "../../quickhackIcons";
 import { ink } from "./ink";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
 import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../../shared";
-import { ruleBar, ruleSide, strokeActive, strokeHeading, type StrokeShape } from "./strokes";
+import { inkEdge, ruleBar, ruleSide, strokeActive, strokeHeading, type StrokeShape } from "./strokes";
 import { ruleConnector, ruleTab } from "./lines";
 
 /** Every colour a variant uses, by name; both palettes have the same names. */
@@ -433,7 +433,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "view-current-fill": "transparent",
     "view-current-ink": p("vermilion-ink"),
     // the open tool of the right strip: a strip of ink towards its panel
-    "dock-current-fill": `${strokeOf(ruleSide, hex["ink-strong"])} left center/6px 100% no-repeat,${a("ink", ".07")}`,
+    "dock-current-fill": `${strokeOf(inkEdge, hex["ink-strong"])} left center/4px 100% no-repeat,${a("ink", ".07")}`,
     "dock-current-ink": p("ink-strong"),
     "chat-question-line": "transparent",
     // placed exactly as Netrunner's pictures: fixed to the window, sides 33.334vw wide, the centre covering

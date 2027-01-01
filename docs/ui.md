@@ -109,7 +109,7 @@ least `row-tree` high and grows with a text of several lines.
 What is no control in the bar has `data-tauri-drag-region` itself: Tauri looks at the element pressed, not at its parents.
 
 The tab strip scrolls by itself (wheel, arrows, the shown session's tab always in view). Where more tabs are hidden it fades and has an arrow.
-A name is cut at 236px, sooner in a narrow strip; the title has all of it. The key bar names only keys that do something now: F2 while somebody waits, the right click on the deck.
+A name is cut at 236px, sooner in a narrow strip, where the agent's word goes first; the run on screen keeps its own up to the strip's width. The title has all of it. The key bar names only keys that do something now: F2 while somebody waits, the right click on the deck.
 `dock-current-fill` and `dock-current-ink` are the open tool of the right strip.
 
 ## Table, toolbar

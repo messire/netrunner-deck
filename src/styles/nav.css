@@ -25,6 +25,8 @@
 .nav-b:hover{color:var(--text-accent)}
 .nav-b:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-3px}
 .nav-b .nm{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;color:var(--text-default)}
+/* in a narrow strip the run on screen has the room; the button's title says whose it is */
+@container (max-width:480px){.nav-b .nm{display:none}}
 .nav-b:is(.x,.star){flex:none}.nav-b.star.on{color:var(--text-accent)}
 .nav-offer{min-width:0;display:flex;align-items:stretch}.nav-offer .x{margin-left:calc(-1*var(--space-1))}
 .nav-offer.request .nav-b:not(.x){color:var(--text-warning)}

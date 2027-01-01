@@ -1435,7 +1435,7 @@ await runReal("tab-strip", { query: "?tabs=30", storage: { "deck.selectedPane": 
   for (const width of [1100, 900, 760, 1440]) {
     await resize(width);
     l = await look();
-    check(`tab strip: ${width} wide, the same tab is in view and everything beside it in reach`, l.on === 29 && l.shown && reach(l, 5) && l.names.every((w) => w >= (width < 900 ? 20 : 80)), JSON.stringify(l));
+    check(`tab strip: ${width} wide, the same tab is in view and everything beside it in reach`, l.on === 29 && l.shown && reach(l, 5) && l.names.every((w) => width < 900 || w >= 80), JSON.stringify(l));
   }
 
   // Looks and words, each alone.

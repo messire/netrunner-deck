@@ -9,7 +9,7 @@ import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 
 /** One tab as the strip shows it. */
-interface TabItem { tab_id: string; pane?: string; label: string; status: AgentStatus; on: boolean }
+interface TabItem { tab_id: string; pane?: string; label: string; agent: string; status: AgentStatus; on: boolean }
 const EDGE = { l: "‹", r: "›" };
 /** A state's sign on a tab and in the pulse. */
 const markOf = (s: AgentStatus) => RUN_STATE[stateOf(s, false)];
@@ -53,8 +53,8 @@ export default function TabBar(p: {
       .map((tab) => {
         const panes = inTab.get(tab.tab_id) ?? [];
         const agent = panes.find((x) => x.agent);
-        const label = agent ? `${(agent.display_agent ?? agent.agent ?? "").toUpperCase()} · ${tab.label}` : tab.label;
-        return { tab_id: tab.tab_id, pane: (agent ?? panes[0])?.pane_id, label, status: tab.agent_status, on: panes.some((x) => x.pane_id === p.selectedPane) };
+        const kind = agent ? `${(agent.display_agent ?? agent.agent ?? "").toUpperCase()} · ` : "";
+        return { tab_id: tab.tab_id, pane: (agent ?? panes[0])?.pane_id, label: kind + tab.label, agent: kind, status: tab.agent_status, on: panes.some((x) => x.pane_id === p.selectedPane) };
       });
   }, "tab_id");
   const ids = createMemo(() => tabs().map((t) => t.tab_id));
@@ -147,7 +147,7 @@ export default function TabBar(p: {
               onFocus={() => setFocused(t.tab_id)} onBlur={() => setFocused(null)}
               onClick={(e) => { if (e.detail > 0) letGo(e); if (t.pane) p.onSelectPane(t.pane); }}
               onContextMenu={(e) => menu(e, t.tab_id)}>
-              <i class="tab-seal" aria-hidden="true" /><Show when={t.on} fallback={<StateIcon state={markOf(t.status)} />}><Icon name={`state.${markOf(t.status)}`} /></Show><span class="tab-n">{t.label.toUpperCase()}</span>
+              <i class="tab-seal" aria-hidden="true" /><Show when={t.on} fallback={<StateIcon state={markOf(t.status)} />}><Icon name={`state.${markOf(t.status)}`} /></Show><span class="tab-n"><span class="tab-a">{t.agent}</span><span>{t.label.slice(t.agent.length).toUpperCase()}</span></span>
             </button>
           );
         }}</For>
