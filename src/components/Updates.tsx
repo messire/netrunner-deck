@@ -68,7 +68,7 @@ export default function UpdatesPage(p: { servers: ServerView[]; rigs: Rigs; upda
     <>
       <div class="chat-defaults">
         <label for="upd-channel">{wording.updates.channel}</label>
-        <select id="upd-channel" class="asel" value={u.channel()} onChange={(e) => u.setChannel(e.currentTarget.value as Channel)}>
+        <select id="upd-channel" class="ui-field asel" value={u.channel()} onChange={(e) => u.setChannel(e.currentTarget.value as Channel)}>
           <option value="stable">{wording.updates.stable}</option>
           <option value="preview">{wording.updates.preview}</option>
         </select>

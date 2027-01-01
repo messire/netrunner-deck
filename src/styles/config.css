@@ -7,12 +7,12 @@
 .vtab .scope{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-label);padding:1px 6px;border:var(--border-hairline) solid currentColor;text-transform:none}
 /* on the brand-filled active tab the scope is a panel-coloured chip */
 .vtab.on .scope{background:var(--surface-panel);color:var(--text-accent);border-color:var(--surface-panel)}
-.vtab .scope.bad,.vtab.on .scope.bad{color:var(--status-link-offline)}
+.vtab .scope.bad,.vtab.on .scope.bad{color:var(--text-danger)}
 .vtab .car{font-size:var(--size-label-tiny);margin-left:-2px}
 .micro.link{white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
 /* The link label gives way first, so the window buttons stay on screen. */
 .pulse-strip,.gear,.clock,.win{flex:none}
-.micro.link.bad{color:var(--status-link-offline)}
+.micro.link.bad{color:var(--text-danger)}
 .dot{width:8px;height:8px;display:inline-block;transform:rotate(45deg);flex:none;border:var(--border-marker) solid var(--status-link-off);background:transparent;mask:var(--mask-mark) 0 0/100% 100% no-repeat}
 .dot.ok{background:var(--status-link-online);border-color:var(--status-link-online)}
 .dot.wait{border-color:var(--status-link-connecting)}
@@ -45,8 +45,7 @@
 .row.srv .car{display:grid;place-items:center;width:24px;height:24px;margin:0 -6px 0 -6px;flex:none;border:0;background:none;padding:0;color:var(--text-label);cursor:pointer}
 .row.srv .car .arr{width:10px;height:10px}
 .row.srv .cnt{font:var(--size-meta) var(--font-mono);color:var(--text-dim)}
-.srv-sec.down .row.srv{--ui-edge:var(--status-link-offline)}
-.srv-sec.down .row.srv .nm{color:var(--status-link-offline)}
+.srv-sec.down .row.srv .nm{color:var(--text-danger)}
 .srv-sec.down .srv-body{opacity:.45;pointer-events:none}
 /* HARNESS / UPLINK / ARCHIVE / QUICKHACKS: the server they show, one section per server under ALL */
 .view-sec.down .srv-body{opacity:1;pointer-events:auto}
@@ -95,7 +94,7 @@
 .prefs .who .addr{font:var(--size-meta-compact) var(--font-mono);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:text}
 .prefs .who .err{font:var(--size-meta) var(--font-mono);color:var(--text-warning);white-space:normal}
 .prefs .who .hint{font:var(--size-meta-compact) var(--font-mono);color:var(--text-muted)}
-.prefs tr.bad .who .nm{color:var(--status-link-offline)}
+.prefs tr.bad .who .nm{color:var(--text-danger)}
 .prefs tr.grp td{font:var(--size-caption) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-heading);padding-top:14px}
 .prefs .ren{background:var(--surface-field);border:var(--border-hairline) solid var(--focus-field);color:var(--text-accent);font:var(--size-figure) var(--font-mono);padding:3px 6px;outline:none;width:260px;max-width:100%}
 .prefs .add{display:flex;align-items:center;gap:10px;margin:14px 0 8px}
@@ -131,7 +130,7 @@
 .addhost .dlga .sp{flex:1}
 @media (max-width:700px){.prefs{grid-template-columns:1fr}.prefs .pnav{flex-direction:row;border-right:0;border-bottom:var(--border-hairline) solid var(--line-default);padding:6px 0}.prefs .pnav .h{display:none}}
 .first-run .row .kind{display:none}
-.mode-pop .slash-it.cur .sn{color:var(--warning)}
+.mode-pop .slash-it.cur .sn{color:var(--text-warning)}
 .chat-start{display:flex;flex-direction:column;gap:6px;align-items:center}.chat-start .micro{max-width:560px;text-align:center;line-height:var(--leading-body)}.chat-start b{color:var(--text-accent);font-weight:var(--weight-strong)}
 .repo-missing{display:flex;align-items:center;gap:12px;color:var(--text-highlight);font-size:var(--size-text-small);margin-top:4px}.repo-missing b{color:var(--text-accent);font-weight:var(--weight-strong)}.repo-missing .ui-btn{margin-left:auto}
 
@@ -168,7 +167,7 @@
 .conn-h .nm{color:var(--text-heading);font:var(--weight-strong) var(--size-name-small) var(--font-display);letter-spacing:var(--tracking-label)}
 .conn-row{display:flex;align-items:center;gap:12px;font:var(--size-text-small) var(--font-text);color:var(--text-default)}
 .conn-kind{font:var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--text-accent);min-width:70px}
-.conn-state b{color:var(--status-link-online);font-weight:var(--weight-strong)}
+.conn-state b{color:var(--text-success);font-weight:var(--weight-strong)}
 .sec-h{display:flex;align-items:center;gap:10px}
 .sec-h .sec-path{font:var(--size-meta-compact) var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .prefs .sec-table{width:100%;table-layout:fixed}
@@ -182,9 +181,9 @@
 .sec-menu{position:absolute;right:0;top:calc(100% + 2px);z-index:5;min-width:200px;display:flex;flex-direction:column}
 .sec-menu button{min-height:var(--row-menu);font:var(--size-code) var(--font-mono);white-space:nowrap}
 .sec-confirm{display:flex;align-items:center;gap:10px;padding:6px 8px;border:var(--border-hairline) solid var(--attention);font:var(--size-text-small) var(--font-text);color:var(--text-default)}
-.sec-confirm b{color:var(--attention)}
+.sec-confirm b{color:var(--text-warning)}
 .sec-confirm .sp{flex:1}
-.sec-unsaved{color:var(--attention)}
+.sec-unsaved{color:var(--text-warning)}
 .pnav a{cursor:pointer}
 .keys .build{color:var(--text-muted);opacity:.75}
 /* The build line gives way first; the key hints stay whole. */

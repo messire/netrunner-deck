@@ -70,7 +70,7 @@ import { lexicon } from "./lexicon";
 import { wording } from "./lexicon/copy";
 import { nativeError } from "./lexicon/native";
 import { LEGACY_SEARCH } from "./lexicon/terms";
-import { Button, Dialog, focusSoon } from "./ui";
+import { Button, Dialog, focusSoon, RegionTitle } from "./ui";
 import { createOnce } from "./once";
 import { syncAfter, type SyncTable } from "./gitSync";
 import { withOpen } from "./paths";
@@ -1459,7 +1459,7 @@ export default function App() {
         sections={sections()}
         empty={servers() && !connected().length ? () => (
           <div class="first-run">
-            <div class="ui-region-t">{wording.firstRun.title}</div>
+            <RegionTitle>{wording.firstRun.title}</RegionTitle>
             <For each={offered()} fallback={<div class="row micro">{servers()?.scanned ? wording.firstRun.none : wording.firstRun.looking}</div>}>{(s) => (
               <div class="row" title={s.status.error ?? s.address} onClick={() => connectServer(s.id)}>
                 <span class={`dot ${dotOf(s)}`} />

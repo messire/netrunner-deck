@@ -4,7 +4,7 @@
 .fold-stats{display:flex;gap:2px 14px;flex-wrap:wrap;padding:6px 4px 2px 10px;cursor:pointer}
 .fold-stats span{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap;font:var(--size-label-tiny)/var(--leading-body) var(--font-display);color:var(--text-dim)}
 .fold-stats span b{font:var(--weight-strong) var(--size-figure-large)/var(--leading-dense) var(--font-mono);color:var(--text-muted)}
-.fold-stats .y b{color:var(--entity-repo)}.fold-stats .g b{color:var(--entity-worktree)}.fold-stats .d b{color:var(--entity-session)}.fold-stats .o b{color:var(--status-run-blocked)}.fold-stats .r b{color:var(--status-run-working)}.fold-stats .t b{color:var(--status-run-recent)}.fold-stats .m b{color:var(--status-run-idle-label)}
+.fold-stats .y b{color:var(--entity-repo)}.fold-stats .g b{color:var(--entity-worktree)}.fold-stats .d b{color:var(--entity-session)}.fold-stats .o b{color:var(--text-warning)}.fold-stats .r b{color:var(--text-success)}.fold-stats .t b{color:var(--status-run-recent)}.fold-stats .m b{color:var(--status-run-idle-label)}
 .md{font:var(--weight-strong) var(--size-caption)/1 var(--font-display);color:var(--text-accent);white-space:nowrap}
 
 /* The fold arrow's button of any line */
@@ -44,7 +44,7 @@
 .oc-pin{width:10px;height:10px;flex:none;background:currentColor;clip-path:polygon(35% 0,100% 65%,80% 70%,60% 55%,20% 100%,0 100%,0 80%,45% 40%,30% 20%)}
 .oc-n{color:var(--text-dim);font:var(--size-meta) var(--font-mono);letter-spacing:0}
 .oc-sp{flex:1}
-.oc-alarm,.oc-bang{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px;border:0;background:transparent;cursor:pointer;color:var(--status-run-blocked-emphasis);font:var(--weight-strong) var(--size-caption) var(--font-mono)}
+.oc-alarm,.oc-bang{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px;border:0;background:transparent;cursor:pointer;color:var(--status-run-blocked-label);font:var(--weight-strong) var(--size-caption) var(--font-mono)}
 .oc-alarm:hover,.oc-bang:hover{background:var(--interactive-hover-bg-soft)}
 .oc-warn{width:12px;height:11px;flex:none;background:currentColor;clip-path:polygon(50% 0,100% 100%,0 100%)}
 .oc-bang-sp{width:22px;flex:none}
@@ -89,7 +89,7 @@
 .oc-pi.input{background:var(--status-run-blocked-emphasis);clip-path:polygon(50% 0,100% 100%,0 100%)}
 .oc-pi.failed{background:linear-gradient(45deg,transparent 38%,var(--danger) 38% 62%,transparent 62%),linear-gradient(-45deg,transparent 38%,var(--danger) 38% 62%,transparent 62%)}
 .oc-tag{flex:none;font:var(--weight-strong) var(--size-caption-tiny) var(--font-mono)}
-.oc-tag.input{color:var(--status-run-blocked-emphasis)}
+.oc-tag.input{color:var(--status-run-blocked-label)}
 .oc-tag.failed{color:var(--text-danger)}
 .oc-more{align-self:flex-start;min-height:24px;border:0;background:none;padding:0 10px;cursor:pointer;color:var(--text-accent);font:var(--weight-strong) var(--size-caption-tiny) var(--font-mono)}
 .oc-more:hover{color:var(--text-highlight)}
@@ -116,13 +116,12 @@
 @keyframes ss-blink{50%{opacity:.35}}
 /* + NEW …: a quiet row at the end of what it adds to; its sign stands where a row's name begins. */
 .tr-btn{width:100%;text-transform:var(--case-display);color:var(--text-dim);font:var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
-.tr-btn:not(:hover,[data-force~=hover]){--ui-fill:transparent}
 .tr-btn:is(:hover,:focus-visible){color:var(--text-accent)}
 .ss-new{margin-bottom:var(--row-tree-gap)}
-.tag.w{color:var(--status-run-working)}.tag.b{color:var(--status-run-blocked)}
+.tag.w{color:var(--text-success)}.tag.b{color:var(--text-warning)}
 /* What waits for the user, above the repositories */
 .pin{margin:0 0 var(--space-2);padding-bottom:var(--space-1);border-bottom:var(--border-hairline) solid var(--line-divider)}
-.pin .pl{display:flex;justify-content:space-between;padding:0 var(--space-2) 4px 10px;font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);color:var(--status-run-blocked)}
+.pin .pl{display:flex;justify-content:space-between;padding:0 var(--space-2) 4px 10px;font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-warning)}
 .pin .row{margin-bottom:var(--row-tree-gap)}
 .pin .path{color:var(--text-dim);font-weight:400}
 .tab.add{color:var(--text-accent);padding:0 10px;font-weight:var(--weight-strong)}

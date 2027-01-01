@@ -8,7 +8,7 @@ import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { dataOf } from "../orch";
 import { createPart, orch } from "../orchPart";
-import { Badge, Button, Notice, Switch } from "../ui";
+import { Badge, Button, Notice, Switch, RegionTitle } from "../ui";
 import LearnedDetail from "./LearnedDetail";
 import { Lost } from "./OrchParts";
 import RoleDetail from "./RoleDetail";
@@ -72,10 +72,10 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
   return (
     <section class="archive harness cv">
       <div class="arc-head">
-        <span class="ui-region-t">{lexicon.sections.loadout}</span>
+        <RegionTitle>{lexicon.sections.loadout}</RegionTitle>
         {p.modeToggle}
-        <input class="arc-q" aria-label={w().search[p.mode]} placeholder={w().search[p.mode]} value={words()} onInput={(e) => setWords(e.currentTarget.value)} />
-        <Show when={p.mode === "roles"}><select class="asel" aria-label={w().origin} onChange={(e) => setOrigin(e.currentTarget.value as OriginKind | "")}><option value="">{w().anyOrigin}</option><For each={ORIGINS}>{(o) => <option value={o} selected={o === origin()}>{w().origins[o]}</option>}</For></select></Show>
+        <input class="ui-field arc-q" aria-label={w().search[p.mode]} placeholder={w().search[p.mode]} value={words()} onInput={(e) => setWords(e.currentTarget.value)} />
+        <Show when={p.mode === "roles"}><select class="ui-field asel" aria-label={w().origin} onChange={(e) => setOrigin(e.currentTarget.value as OriginKind | "")}><option value="">{w().anyOrigin}</option><For each={ORIGINS}>{(o) => <option value={o} selected={o === origin()}>{w().origins[o]}</option>}</For></select></Show>
         <Show when={p.mode !== "index"}><span class="cv-sw"><Switch checked={away()} label={w().showAway} onChange={setAway} /><span class="micro">{w().showAway}</span></span></Show>
         <span class="sp" />
         <Show when={p.mode === "roles" && nodes().length > 0}><Button icon="+" onClick={() => setMaking("new")}>{w().newRole}</Button><Button onClick={() => setMaking("import")}>{w().import}</Button></Show>
@@ -86,7 +86,7 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
           <Show when={p.mode === "learned" && nodes().length > 0}>
             <form class="ct-row tk-do" onSubmit={(e) => { e.preventDefault(); void learnFrom(); }}>
               <NodePick nodes={refs()} value={learnAt()} onPick={setLearnNode} />
-              <input class="arc-q" aria-label={w().learnPath} placeholder={w().learnPath} title={w().learnHint} value={path()} disabled={learning()} onInput={(e) => setPath(e.currentTarget.value)} />
+              <input class="ui-field arc-q" aria-label={w().learnPath} placeholder={w().learnPath} title={w().learnHint} value={path()} disabled={learning()} onInput={(e) => setPath(e.currentTarget.value)} />
               <Button type="submit" size="compact" disabled={learning() || !path().trim()}>{learning() ? w().learning : w().learn}</Button>
             </form>
             <Show when={learnt()}>{(t) => <p class="micro" role="status">{t()}</p>}</Show>

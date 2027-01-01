@@ -321,8 +321,8 @@ box-shadows that the later `.cells b` block overrides. The `.hs-act`
 Kept as they are (fixing them would change the look; listed in
 [theming.md](theming.md#known-look-bugs)): the missing `.ss-st.d` rule, the
 unstyled `.err`, the overridden `.wt{color}`, the dormant `.thinkv`, the
-unreferenced classes (`.zone*`, `.logo`, `.qrow`, …), which now read tokens
-like everything else.
+unreferenced classes (`.zone*`, `.logo`, `.qrow`, …), which read tokens like
+everything else until they were removed (#24, #233).
 
 ## 11. Cross-cutting observations
 

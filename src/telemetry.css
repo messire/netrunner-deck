@@ -46,7 +46,7 @@
 .uc-col .uc-day{left:0;right:0;bottom:auto;top:calc(100% + 16px);text-align:center;white-space:nowrap;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
 .uc-lead{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .uc-lead polyline{fill:none;stroke:var(--line-accent);stroke-width:1}
-.uc-call{--ui-line:var(--line-accent);--ui-fill:var(--surface-panel);--ui-cut:var(--cut-row);position:absolute;isolation:isolate;display:flex;flex-direction:column;justify-content:center;gap:6px;padding:8px 12px;pointer-events:none;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
+.uc-call{position:absolute;isolation:isolate;display:flex;flex-direction:column;justify-content:center;gap:6px;padding:8px 12px;pointer-events:none;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
 .uc-call b{font-weight:var(--weight-medium);color:var(--text-highlight)}
 .uc-call small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-meta);color:var(--text-dim)}
 

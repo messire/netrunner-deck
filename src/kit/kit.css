@@ -4,7 +4,7 @@
 .kit-line{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:var(--space-2);margin-bottom:6px}
 .kit-name{color:var(--text-dim);font:var(--size-meta) var(--font-mono)}
 .kit-as{display:contents}
-.kit-narrow{width:150px;overflow:hidden;text-overflow:ellipsis}
+.kit-narrow{width:150px}
 .kit-wide{width:100%}
 .kit-line .ui-field:not(.kit-wide){width:112px}
 .kit-stack{display:flex;flex-direction:column;gap:var(--space-1);min-width:0;width:100%}

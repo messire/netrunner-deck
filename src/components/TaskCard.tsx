@@ -79,7 +79,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
             <For each={open()}>{(e) => (
               <div class="ct-ev" data-effect={e.id}><b>{w().effectKinds[e.kind] ?? e.kind} · {targetText(e.target) || e.tool}</b>
                 <p class="micro">{w().settleHint}</p>
-                <input class="arc-q wide" aria-label={w().settleProof} placeholder={w().settleProof} disabled={off()} value={proofs()[e.id] ?? ""} onInput={(x) => setProofs({ ...proofs(), [e.id]: x.currentTarget.value })} />
+                <input class="ui-field arc-q wide" aria-label={w().settleProof} placeholder={w().settleProof} disabled={off()} value={proofs()[e.id] ?? ""} onInput={(x) => setProofs({ ...proofs(), [e.id]: x.currentTarget.value })} />
                 <div class="ct-row tk-do"><Button size="compact" disabled={off() || !proofs()[e.id]?.trim()} onClick={() => void settle(e.id, true)}>{w().there}</Button><Button size="compact" variant="caution" disabled={off() || !proofs()[e.id]?.trim()} onClick={() => void settle(e.id, false)}>{w().notThere}</Button></div>
               </div>
             )}</For>
@@ -157,7 +157,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
         <Show when={!isOver(q.t)}>
           <Part title={w().hand}>
             <p class="micro">{w().handHint}</p>
-            <div class="ct-row tk-do"><input class="arc-q" aria-label={w().why} placeholder={w().why} disabled={off()} value={why()} onInput={(e) => setWhy(e.currentTarget.value)} />
+            <div class="ct-row tk-do"><input class="ui-field arc-q" aria-label={w().why} placeholder={w().why} disabled={off()} value={why()} onInput={(e) => setWhy(e.currentTarget.value)} />
               <Button size="compact" disabled={off()} onClick={() => hand(null)}>{w().handAny}</Button>
               <For each={route.data() ? offered(route.data()!) : []}>{(c) => <Button size="compact" disabled={off()} onClick={() => hand(c)}>{w().handTo(who(c))}</Button>}</For></div>
           </Part>

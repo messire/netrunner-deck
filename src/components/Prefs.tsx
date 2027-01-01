@@ -373,12 +373,12 @@ export default function Prefs(p: {
             </div>
             <div class="chat-defaults">
               <label for="def-mode">PERMISSION MODE</label>
-              <select id="def-mode" class="asel" value={p.chatDefaults.mode ?? ""} onChange={(e) => p.onChatDefaults({ ...p.chatDefaults, mode: e.currentTarget.value || null })}>
+              <select id="def-mode" class="ui-field asel" value={p.chatDefaults.mode ?? ""} onChange={(e) => p.onChatDefaults({ ...p.chatDefaults, mode: e.currentTarget.value || null })}>
                 <option value="">CLI DEFAULT</option>
                 <For each={[...PERMISSION_MODES]}>{(m) => <option value={m}>{MODE_TITLE[m]} — {MODE_HINT[m]}</option>}</For>
               </select>
               <label for="def-model">MODEL</label>
-              <select id="def-model" class="asel" value={p.chatDefaults.model ?? ""} onChange={(e) => p.onChatDefaults({ ...p.chatDefaults, model: e.currentTarget.value || null })}>
+              <select id="def-model" class="ui-field asel" value={p.chatDefaults.model ?? ""} onChange={(e) => p.onChatDefaults({ ...p.chatDefaults, model: e.currentTarget.value || null })}>
                 <option value="">CLI DEFAULT</option>
                 <For each={modelChoices(p.models, p.chatDefaults.model)}>{(m) => <option value={m}>{m.toUpperCase()}</option>}</For>
               </select>

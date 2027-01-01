@@ -26,7 +26,7 @@ export function Button(props: ButtonProps) {
   return (
     <button type="button" {...rest} class={classes(own)}>
       <Show when={own.icon}><span class="ui-ico" aria-hidden="true">{own.icon}</span></Show>
-      <Show when={own.confirm} fallback={own.children}>
+      <Show when={own.confirm} fallback={<span class="ui-tx">{own.children}</span>}>
         <span class="ui-arm"><span classList={{ "is-off": !!own.armed }}>{own.children}</span><span classList={{ "is-off": !own.armed }}>{own.confirm}</span></span>
       </Show>
     </button>

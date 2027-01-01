@@ -36,7 +36,7 @@ export function ServerSection(p: {
   const tree = p.variant === "tree";
   return (
     <div class={`srv-sec ${tree ? "" : "view-sec "}${p.down ? "down" : ""}`}>
-      <div class="row srv ui-row" title={p.title} onClick={(e) => p.onFold(e)}>
+      <div class={p.down ? "row srv ui-row is-error" : "row srv ui-row"} title={p.title} onClick={(e) => p.onFold(e)}>
         <button class="car cy" aria-expanded={!p.folded} title={p.folded ? "expand" : "collapse"} onClick={(e) => { e.stopPropagation(); p.onFold(e); }}><i class={p.folded ? "arr" : "arr on"} /></button>
         <span class={`dot ${p.link}`} aria-hidden="true" />
         <span class="nm">{p.name.toUpperCase()}</span>

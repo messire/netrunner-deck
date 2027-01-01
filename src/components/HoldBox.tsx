@@ -84,7 +84,7 @@ export function HoldBox(p: { hold: TaskHold; of: Pick<PlacedTask, "node" | "node
         <h4>{call() ? w().scope : w().scopeAnswer}</h4>
         <p class="ct-text">{w().scopes[p.hold.kind]}</p>
         <label class="dc-words"><span class="ct-k">{w().words}</span>
-          <textarea ref={(el) => { if (!call()) first = el; }} class="arc-q wide" rows={2} disabled={off()} placeholder={call() ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => write(e.currentTarget.value)} />
+          <textarea ref={(el) => { if (!call()) first = el; }} class="ui-field arc-q wide" rows={2} disabled={off()} placeholder={call() ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => write(e.currentTarget.value)} />
         </label>
       </div>
     </Dialog>

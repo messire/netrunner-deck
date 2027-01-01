@@ -7,7 +7,7 @@ import {
 } from "../harness-sync";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, Dialog, IconButton, Notice, Tag } from "../ui";
+import { Badge, Button, Dialog, IconButton, Notice, Tag, RegionTitle } from "../ui";
 
 /**
  * HARNESS › SYNC: the personal harness (`~/.claude`, user MCP servers) and
@@ -255,21 +255,21 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   return (
     <section class="archive harness hsync">
       <div class="arc-head">
-        <span class="ui-region-t">{lexicon.sections.loadout}</span>
+        <RegionTitle>{lexicon.sections.loadout}</RegionTitle>
         {p.modeToggle}
         <Show when={p.machines.length > 1} fallback={<span class="micro">{wording.loadoutSync.needTwo}</span>}>
           <div class="hs-pair">
-            <select class="asel" value={pair()?.[0] ?? ""} onChange={(e) => { const r = pair()?.[1] ?? ""; const l = e.currentTarget.value; setPair([l, l === r ? pair()?.[0] ?? r : r]); }}>
+            <select class="ui-field asel" value={pair()?.[0] ?? ""} onChange={(e) => { const r = pair()?.[1] ?? ""; const l = e.currentTarget.value; setPair([l, l === r ? pair()?.[0] ?? r : r]); }}>
               <For each={p.machines}>{(m) => <option value={m.id} selected={m.id === pair()?.[0]}>{m.name.toUpperCase()}</option>}</For>
             </select>
             <IconButton label="swap sides" title="swap sides" onClick={() => { const pr = pair(); if (pr) setPair([pr[1], pr[0]]); }}>⇄</IconButton>
-            <select class="asel" value={pair()?.[1] ?? ""} onChange={(e) => { const l = pair()?.[0] ?? ""; const r = e.currentTarget.value; setPair([r === l ? pair()?.[1] ?? l : l, r]); }}>
+            <select class="ui-field asel" value={pair()?.[1] ?? ""} onChange={(e) => { const l = pair()?.[0] ?? ""; const r = e.currentTarget.value; setPair([r === l ? pair()?.[1] ?? l : l, r]); }}>
               <For each={p.machines}>{(m) => <option value={m.id} selected={m.id === pair()?.[1]}>{m.name.toUpperCase()}</option>}</For>
             </select>
           </div>
         </Show>
         <span class="micro">{lastSync()}</span>
-        <input class="arc-q hs-q" placeholder="search: name, kind…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+        <input class="ui-field arc-q hs-q" placeholder="search: name, kind…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--text-danger)" : "color:var(--text-success)"}>{m()}</span>}</Show>
         <Button disabled={data.loading} onClick={() => { setPicked({}); refetch(); }} icon="↻">{wording.loadout.scan}</Button>

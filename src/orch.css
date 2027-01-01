@@ -20,9 +20,6 @@
 .pv-code:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
 .tk{width:calc(100% - var(--tk-depth) * 14px);margin-left:calc(var(--tk-depth) * 14px)}
 .tk .dc-h .ui-badge{margin-left:auto}
-.tk.is-failed{--ui-edge:var(--danger)}
-.tk.is-running,.tk.is-starting{--ui-edge:var(--success)}
-.tk.mine{--ui-line:var(--accent-highlight)}
 .tk.is-done,.tk.is-cancelled{color:var(--text-muted)}
 .tk-box .ct-body section:first-of-type h4{margin-top:4px}
 .tk-steps,.tk-prefer{margin:0 0 8px;padding:0;list-style:none;font:var(--size-code) var(--font-mono);line-height:var(--leading-loose);overflow-wrap:anywhere}

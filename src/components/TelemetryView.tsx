@@ -5,7 +5,7 @@ import { Rows } from "../rows";
 import { labelOf, type ServerView } from "../servers";
 import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
-import { Button, IconButton, Notice, ShareBar, Tag, createTip, focusSoon, listenOutsidePress } from "../ui";
+import { Button, IconButton, Notice, ShareBar, Tag, createTip, focusSoon, listenOutsidePress, RegionTitle } from "../ui";
 import {
   LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, addCell, atLeast, averageMs, botOf, buildView, count, coverOf, dateLabel, dayOf, daysIn, duration, edgesOf, emptySum, figure, lastDays, lineLabels, nodeNames, notesOf, notesText, overheadOf, periodLabel, rowLabels, shareText, shares,
   shifted, tokens, tokensPerCall, unitFor, usd, validPeriod, valueOf, whereOf, type Label, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
@@ -262,7 +262,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
   return (
     <section class="telemetry" aria-busy={busy()}>
       <div class="tm-head">
-        <span class="ui-region-t">{lexicon.sections.telemetry}</span>
+        <RegionTitle>{lexicon.sections.telemetry}</RegionTitle>
         {p.tabs}
         <div class="tm-pick ui-seg" role="group" aria-label={wording.telemetry.metric}>
           <For each={METRICS}>{(m) => <button type="button" classList={{ on: metric() === m }} aria-current={metric() === m ? "true" : undefined} onClick={() => setMetric(m)}>{wording.telemetry.metrics[m]}</button>}</For>

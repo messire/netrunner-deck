@@ -78,7 +78,7 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
     let box!: HTMLTextAreaElement;
     // The element keeps its own text while typing: only another text from outside is put in.
     createEffect(on(text, (t) => { if (box.value !== t) box.value = t; }));
-    return <textarea ref={box} class="arc-q wide ps-text" rows={q.rows} spellcheck={false} aria-label={w().text} placeholder={w().placeholder} onInput={(e) => edit(e.currentTarget.value)} />;
+    return <textarea ref={box} class="ui-field arc-q wide ps-text" rows={q.rows} spellcheck={false} aria-label={w().text} placeholder={w().placeholder} onInput={(e) => edit(e.currentTarget.value)} />;
   };
   const Buttons = () => (
     <>
@@ -96,7 +96,7 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
         <span class="sp" />
         <Button size="compact" disabled={trying() || !message().trim() || !text().trim()} onClick={preview}>{trying() ? w().previewing : w().preview}</Button>
       </div>
-      <textarea class="arc-q wide ps-text" rows={3} aria-label={w().message} placeholder={w().message} value={message()} onInput={(e) => setMessage(e.currentTarget.value)} />
+      <textarea class="ui-field arc-q wide ps-text" rows={3} aria-label={w().message} placeholder={w().message} value={message()} onInput={(e) => setMessage(e.currentTarget.value)} />
       <ChoiceGroup size="compact" label={w().scene} value={scene()} onChange={setScene} items={SCENES.map((id) => ({ id, label: w().scenes[id] }))} />
       <Show when={failed()}>{(e) => <Notice tone="danger">{e()}</Notice>}</Show>
       <Show when={shown()}>{(s) => (

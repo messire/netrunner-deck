@@ -45,10 +45,12 @@ Rows seen at 1440 × 900 on the same data, before → now: RUNS 16 → 22, LOADO
 One shape for everything that has an edge (`ui.css`, its first rule): a 1px line and one 45° cut at the
 lower right, on a `::before` under the content, so a focus ring and a shadow are never clipped. Three
 variables draw it: `--ui-line`, `--ui-fill`, `--ui-cut` (0 in a theme without cuts). A part sets them from
-its tokens; a screen never sets them.
+its tokens; a screen never sets them, whatever the state: it gives the part a tone
+(`acceptance.test.ts` fails on `--ui-*` in any other stylesheet).
 
 States are classes or ARIA on the part: `:hover`, `:active`, `:focus-visible`, `.sel` / `aria-selected`,
-`aria-pressed`, `:disabled` / `aria-disabled`, `is-attention`, `is-error`. None changes a size.
+`aria-pressed`, `:disabled` / `aria-disabled`, and a row's tone. None changes a size. What is on
+(`aria-pressed`) stays in `choice-*` under the pointer too, a step deeper: the click shows at once.
 
 ## Region, RegionHead
 
@@ -64,14 +66,17 @@ frame is the screen's own element (the sidebar's panels: class `ui-region` on it
 | `seal` | `runs`, `identities`, `map` | the seal a theme may draw after the title (Zen) |
 | `hint`, `class`; `label` (`Region`) | string | tooltip; placement only; the section's accessible name |
 
-A screen's own title, outside a region: `<span class="ui-region-t">`.
+A screen's own title, outside a region: `RegionTitle`. Its words lie on the whole part of the ledge
+(`panel-title-mask`); where a stroke lifts is a part of its own after them (`panel-title-tail`,
+`panel-title-tail-mask`) and gives way before a letter is cut. A head without `seal` draws none.
 
 ## Row
 
-One native button: `mark`, `name`, `meta`, `selected`, `tone` (`attention`, `error`: the edge's colour, the
-words beside it say why), `run` (selected, it is the plate), and any button attribute. A row that holds
+One native button: `mark`, `name`, `meta`, `selected`, `tone` (`attention`, `success`, `error`: the
+edge's colour, the words beside it say why), `run` (selected, it is the plate), and any button attribute. A row that holds
 buttons of its own is an element with the class `ui-row`, `sel` when selected, `is-attention` /
-`is-error` / `is-run`; its parts may take `ui-row-n` (the name) and `ui-row-m` (the meta). `.ui-row` is at
+`is-success` / `is-error` / `is-run`, `is-own` (it belongs to the chat on screen: its contour), `is-bare`
+(no fill at rest: + NEW RUN); its parts may take `ui-row-n` (the name) and `ui-row-m` (the meta). `.ui-row` is at
 least `row-tree` high and grows with a text of several lines.
 
 ## Table, toolbar
@@ -87,6 +92,10 @@ least `row-tree` high and grows with a text of several lines.
 `.ui-pop` is the frame of every menu, list and tip (the contour, `line-accent`, `shadow-menu`); the screen
 places it (`position`, width). `is-scroll` where the list itself scrolls: a real border, no cut. `.ui-pop-t`
 is its small title. `MenuRow` and `Option` are rows in it.
+
+One rule for the contour of what opens over the page: a popup that is used and goes away (menus, lists,
+the palette, the settings, a tip) has the contour of interaction, `line-accent`; a dialog, which asks for an
+answer, has the theme's own, `dialog-frame` with its band. No screen colours either.
 
 ## The kit's page
 
@@ -134,7 +143,7 @@ never a colour. `ui.css` names the few it uses everywhere:
 | `--ui-focus` | `focus-ring` | keyboard focus ring |
 | `--ui-danger-text` | `text-danger-control` | text of a danger button or badge |
 | `--ui-mark-surface`, `--ui-mark-line`, `--ui-mark-count` | `tag-fill`, `tag-line`, `tag-count` | tag and badge: fill, contour, count |
-| `--ui-field-surface`, `--ui-field-line`, `--ui-field-ink` | `surface-field`, `line-field`, `text-accent` | a text field: fill, contour, ink |
+| `--ui-field-surface`, `--ui-field-line`, `--ui-field-ink` | `surface-field`, `line-field`, `text-default` | a text field: fill, contour, ink (a `<select>` is written in `text-accent`) |
 | `--ui-field-focus`, `--ui-field-invalid`, `--ui-field-invalid-ink` | `focus-field`, `invalid`, `text-danger` | a field's focus and invalid contour, an unsavable value's ink |
 
 Variants read their hue from a role: `primary` and `secondary` `accent-primary`
@@ -163,8 +172,9 @@ Shape: [the contour](#the-contour), one cut at the lower right.
 invalid states: `aria-invalid="true"` marks the contour; the class `invalid` also
 inks a value that cannot be saved (a bad key). A screen sets only the size: width,
 padding, `font-size`, margins. Used by the palette filter, the add-node fields and the
-Key Vault table. Apart, on purpose (they look different): the search fields `.arc-q`
-(text type), the answer fields in cards `.ask-own`, and the inline
+Key Vault table. `.arc-q` beside it is the variant words are typed in
+(search, notes: text type), `.wide` the one field of a dialog, 30px high; `.asel` only places a `<select>`.
+Apart, on purpose (they look different): the answer fields in cards `.ask-own`, and the inline
 rename `.ren` (always shows the focus contour); they read `line-field` and the focus
 roles too.
 
@@ -181,7 +191,7 @@ roles too.
 
 - `normal` is 26px high; `compact` (22px) is for dense rows; its hit area is 24px at least.
 - A toggle is `aria-pressed`: it takes the look of a chosen segment.
-- `icon` puts a glyph before the label.
+- `icon` puts a glyph before the label; in a narrow place the label ends in an ellipsis, the glyph stays.
 - `confirm` + `armed`: the second step of a destructive action. The width stays.
 - `IconButton` is square and needs `label`, its accessible name. ✕ that closes is
   `quiet`; ✕ that removes is `danger`.

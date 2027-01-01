@@ -9,7 +9,7 @@ export default function PromptBox(q: { title: string; value: string; placeholder
     <Dialog onClose={() => q.onClose()} keys="box" keyStop="all" onEnter={submit} initialFocus={() => input} focus="select"
       title={<>▞ {q.title}</>}
       actions={<><Button onClick={() => q.onClose()}>CANCEL</Button><Button variant="primary" onClick={submit}>{q.okLabel ?? "OK"}</Button></>}>
-      <input ref={input} class="arc-q wide" value={q.value} placeholder={q.placeholder ?? ""} />
+      <input ref={input} class="ui-field arc-q wide" value={q.value} placeholder={q.placeholder ?? ""} />
     </Dialog>
   );
 }

@@ -18,6 +18,11 @@ interface RegionHeadProps {
   class?: string;
 }
 
+/** The ledge with the words on it: a region's title, or a whole screen's, outside a region's head. */
+export function RegionTitle(p: { children: JSX.Element }) {
+  return <span class="ui-region-t"><span>{p.children}</span></span>;
+}
+
 /** The head of a region by itself, where the region's frame is the screen's own element. */
 export function RegionHead(p: RegionHeadProps) {
   const meta = children(() => p.meta), actions = children(() => p.actions);
@@ -25,7 +30,7 @@ export function RegionHead(p: RegionHeadProps) {
   // The whole head answers the pointer; the title is the button the keyboard and a screen reader meet.
   return (
     <div class={["ui-region-hd", fold() && "is-click", p.class].filter(Boolean).join(" ")} title={p.hint} onClick={() => p.onFold?.()}>
-      <Show when={fold()} fallback={<span class="ui-region-t"><span>{p.title}</span></span>}>
+      <Show when={fold()} fallback={<RegionTitle>{p.title}</RegionTitle>}>
         <button type="button" class="ui-region-t" aria-expanded={p.open !== false}><span>{p.title}</span></button>
       </Show>
       <i class={`ui-region-rule${p.seal ? ` seal-${p.seal}` : ""}`} aria-hidden="true" />

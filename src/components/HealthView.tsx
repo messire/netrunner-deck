@@ -3,7 +3,7 @@ import { inTauri, invoke } from "../tauri";
 import { labelOf, type ServerView } from "../servers";
 import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
-import { Badge, Button, ChoiceGroup, Notice, Region, Tag } from "../ui";
+import { Badge, Button, ChoiceGroup, Notice, Region, Tag, RegionTitle } from "../ui";
 import {
   CALL_PARTS, DASH, LATE_MS, RANGES, RANGE_IDS, alternatives, callRows, clock, colAbout, colName, coverOf, coverText, eventText, failedText, factText, figure, freshFinding, groupName, ioOf, markOf, placeName, procName, seenUntil, sentence, span, stateOf, topRows, verdictOf, whyNone,
   type By, type CallRow, type NameOf, type Range,
@@ -198,10 +198,10 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
   return (
     <section class="telemetry health">
       <div class="tm-head">
-        <span class="ui-region-t">{lexicon.sections.telemetry}</span>
+        <RegionTitle>{lexicon.sections.telemetry}</RegionTitle>
         {p.tabs}
         <Show when={nodes().length}>
-          <select class="asel hl-node" aria-label={w().pickNode} title={nodeName()} onChange={(e) => p.onNode(e.currentTarget.value)}><For each={nodes()}>{(n) => <option value={n.id} selected={n.id === server()}>{n.name}</option>}</For></select>
+          <select class="ui-field asel hl-node" aria-label={w().pickNode} title={nodeName()} onChange={(e) => p.onNode(e.currentTarget.value)}><For each={nodes()}>{(n) => <option value={n.id} selected={n.id === server()}>{n.name}</option>}</For></select>
         </Show>
         <span class="sp" />
         <ChoiceGroup label={w().range} value={p.range} onChange={p.onRange} items={RANGE_IDS.map((id) => ({ id, label: w().ranges[id] }))} />

@@ -105,7 +105,7 @@ export default function TransferDialog(p: {
         <div class="clone-line xfer-target">
           <span>Into</span>
           <span class="mono">~/</span>
-          <input class="arc-q clone-target" value={name()} disabled={running()} spellcheck={false} onInput={(e) => setName(e.currentTarget.value)} />
+          <input class="ui-field arc-q clone-target" value={name()} disabled={running()} spellcheck={false} onInput={(e) => setName(e.currentTarget.value)} />
           <span>on <b>{p.to.name}</b></span>
         </div>
         <div class="micro xfer-sum">

@@ -131,13 +131,13 @@ export default function NewRepoBox(p: {
           <Show when={cloning()?.state === "running"}><Button onClick={cancelClone}>{wording.openRepo.abortClone}</Button></Show>
           <Button variant="primary" disabled={!!cloning()} onClick={() => void clone()}>{cloning() ? "CLONING…" : "CLONE · OPEN"}</Button>
         </Show></>}>
-      <input ref={input} class="arc-q wide" placeholder={p.remote ? "search its folders… a folder in your home there… or paste a git URL" : "search known repos… a path (C:\\Workspace\\…) or a git URL"} value={q()} onInput={(e) => { setQ(e.currentTarget.value); setAt(0); setMissing(null); setError(null); setTarget(null); setNeedGitHub(false); }} />
+      <input ref={input} class="ui-field arc-q wide" placeholder={p.remote ? "search its folders… a folder in your home there… or paste a git URL" : "search known repos… a path (C:\\Workspace\\…) or a git URL"} value={q()} onInput={(e) => { setQ(e.currentTarget.value); setAt(0); setMissing(null); setError(null); setTarget(null); setNeedGitHub(false); }} />
       <div class="wiz-list">
         <Show when={!url()} fallback={
           <div class="clone-box">
             <div class="clone-line">
               <span>Clone into</span>
-              <input class="arc-q clone-target" value={cloneTarget()} disabled={!!cloning()} spellcheck={false}
+              <input class="ui-field arc-q clone-target" value={cloneTarget()} disabled={!!cloning()} spellcheck={false}
                 onInput={(e) => setTarget(e.currentTarget.value)} title="the folder on that machine (a new or empty one)" />
               <span>on <b>{p.where || wording.common.thisNode}</b></span>
             </div>

@@ -83,20 +83,20 @@ function LearnedForm(p: { node: string; of: LearnedShow; onDone: (d: LearnedShow
   const step = (i: number, c: { text?: string; command?: string }) => set("steps", i, stepWith({ ...unwrap(x.steps[i]) }, c, wasStep()[i]));
   const drop = (i: number) => { set("steps", x.steps.filter((_, j) => j !== i)); setWasStep(wasStep().filter((_, j) => j !== i)); };
   let first!: HTMLInputElement;
-  const Lines = (q: { k: "signs" | "versions" | "hypotheses"; rows: number }) => <textarea class="arc-q wide" rows={q.rows} value={x[q.k].join("\n")} disabled={busy()} onInput={(e) => set(q.k, e.currentTarget.value.split("\n"))} />;
+  const Lines = (q: { k: "signs" | "versions" | "hypotheses"; rows: number }) => <textarea class="ui-field arc-q wide" rows={q.rows} value={x[q.k].join("\n")} disabled={busy()} onInput={(e) => set(q.k, e.currentTarget.value.split("\n"))} />;
   return (
     <Dialog size="wide" class="ct-box cv-form" label={w().editTitle(p.of.item.title)} title={`▞ ${w().editTitle(p.of.item.title)}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => first}
       actions={<><span class="micro">{wrong()}</span><span class="sp" /><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" disabled={busy() || wrong() !== null} onClick={() => void send()}>{w().saveVersion(p.of.item.last + 1)}</Button></>}>
       <div class="ct-body">
         <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
-        <Field label={w().note} hint={w().noteHint}><input class="arc-q wide" ref={(el) => (first = el)} value={note()} disabled={busy()} onInput={(e) => setNote(e.currentTarget.value)} /></Field>
+        <Field label={w().note} hint={w().noteHint}><input class="ui-field arc-q wide" ref={(el) => (first = el)} value={note()} disabled={busy()} onInput={(e) => setNote(e.currentTarget.value)} /></Field>
         <Field label={w().signs} hint={w().onePerLine}><Lines k="signs" rows={3} /></Field>
         <Sect title={w().steps}>
           <p class="micro">{w().stepsHint}</p>
           <For each={x.steps}>{(s, i) => (
             <div class="cv-step"><div>
-              <input class="arc-q wide" aria-label={w().stepText} placeholder={w().stepText} value={s.text} disabled={busy()} onInput={(e) => step(i(), { text: e.currentTarget.value })} />
-              <input class="arc-q wide cv-code" aria-label={w().stepCommand} placeholder={w().stepCommand} value={s.command ?? ""} disabled={busy()} onInput={(e) => step(i(), { command: e.currentTarget.value })} />
+              <input class="ui-field arc-q wide" aria-label={w().stepText} placeholder={w().stepText} value={s.text} disabled={busy()} onInput={(e) => step(i(), { text: e.currentTarget.value })} />
+              <input class="ui-field arc-q wide cv-code" aria-label={w().stepCommand} placeholder={w().stepCommand} value={s.command ?? ""} disabled={busy()} onInput={(e) => step(i(), { command: e.currentTarget.value })} />
               <span class="micro">{s.call ? w().seenDone : w().notSeen}</span></div>
               <IconButton size="compact" variant="quiet" label={w().removeStep(i() + 1)} disabled={busy()} onClick={() => drop(i())}>✕</IconButton></div>
           )}</For>
@@ -107,8 +107,8 @@ function LearnedForm(p: { node: string; of: LearnedShow; onDone: (d: LearnedShow
         )}</For></Sect></Show>
         <Field label={w().guesses} hint={w().onePerLine}><Lines k="hypotheses" rows={2} /></Field>
         <Field label={w().forVersions} hint={w().onePerLine}><Lines k="versions" rows={2} /></Field>
-        <Field label={w().scope} hint={w().scopeHint}><input class="arc-q wide" value={x.scope ?? ""} disabled={busy()} onInput={(e) => set("scope", e.currentTarget.value)} /></Field>
-        <Show when={was.script}><Field label={w().script}><textarea class="arc-q wide cv-code" rows={6} value={x.script ?? ""} disabled={busy()} onInput={(e) => set("script", e.currentTarget.value)} /></Field></Show>
+        <Field label={w().scope} hint={w().scopeHint}><input class="ui-field arc-q wide" value={x.scope ?? ""} disabled={busy()} onInput={(e) => set("scope", e.currentTarget.value)} /></Field>
+        <Show when={was.script}><Field label={w().script}><textarea class="ui-field arc-q wide cv-code" rows={6} value={x.script ?? ""} disabled={busy()} onInput={(e) => set("script", e.currentTarget.value)} /></Field></Show>
       </div>
     </Dialog>
   );

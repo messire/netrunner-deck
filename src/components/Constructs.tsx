@@ -138,12 +138,12 @@ export default function Constructs(p: Props) {
   const restore = (aim: Aim) => run(aim.id, () => { const x = same(aim); return p.store.act(aim.node, "archive.restore", { id: aim.bot, revision: x.bot.revision }); });
 
   const Bot = (q: { x: Placed }) => {
-    const b = () => q.x.bot;
+    const b = () => q.x.bot, state = () => q.x.node.error !== null ? "unknown" : b().state;
     const button = () => mainAct(q.x);
     /** Its life under its state: until when, who is busy, what comes next. An older server says none of it. */
     const more = () => { const x = b(), look = x.life?.last_look; return x.life?.ended ? [] : [lifeOf(x.life?.spec), look && x.life!.spec.kind !== "persistent" ? w().looked(w().looks[look.evidence.state] ?? look.evidence.state, span(now() + q.x.node.skew - look.at_ms)) : null, x.queue ? slotsOf(x.queue) : null, x.next ? w().upNext(x.next) : null].filter((t) => t !== null); };
     return (
-      <article class={`ct ui-row is-${q.x.node.error !== null ? "unknown" : b().state}`} data-bot={q.x.id} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
+      <article class={`ct ui-row is-${state()}`} classList={{ "is-success": state() === "active", "is-error": state() === "failed" }} data-bot={q.x.id} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
         <span class="ct-seal" aria-hidden="true"><DockGlyph tab="constructs" /></span>
         <button type="button" class="ct-main" onClick={() => press(q.x, "details")} title={[b().name, b().about].filter(Boolean).join("\n")}>
           <b class="ct-n">{b().name}</b>
@@ -278,7 +278,7 @@ function NewBox(p: { mains: MainChat[]; onSend: (pane: string, text: string) => 
         <Show when={p.mains.length} fallback={<Button variant="primary" onClick={() => { p.onClose(); p.onNewMain(); }}>{w().startMain}</Button>}>
           <Show when={!doubt()}><Button variant="primary" disabled={busy() || !text().trim() || !main()} onClick={() => void send()}>{w().send}</Button></Show>
         </Show></>}>
-      <textarea ref={box} class="arc-q wide ct-wish" rows={5} aria-label={w().wish} placeholder={`${w().wish}.\n\n${w().wishExample}`} value={text()} onInput={(e) => { setText(e.currentTarget.value); write(DRAFT, e.currentTarget.value || null); }} />
+      <textarea ref={box} class="ui-field arc-q wide ct-wish" rows={5} aria-label={w().wish} placeholder={`${w().wish}.\n\n${w().wishExample}`} value={text()} onInput={(e) => { setText(e.currentTarget.value); write(DRAFT, e.currentTarget.value || null); }} />
       <Show when={p.mains.length > 1}>
         <div class="lbl">{w().whichMain}</div>
         <For each={p.mains}>{(m) => <Option mark={main()?.pane === m.pane ? "●" : "○"} label={m.name} hint={m.node} state={main()?.pane === m.pane ? "selected" : undefined} onPick={() => setPick(m.pane)} />}</For>

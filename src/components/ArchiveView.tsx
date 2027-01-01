@@ -8,7 +8,7 @@ import { describe, resumable, sessionNames, shortId, when } from "../archive";
 import { buildArchiveTree, deletePlan, groupRepos, groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup, type RepoNode, type WorktreeNode } from "../archive-tree";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, IconButton, RegionHead, createArmed } from "../ui";
+import { Badge, Button, IconButton, RegionHead, createArmed, RegionTitle } from "../ui";
 
 /**
  * ARCHIVE — cold storage as a tree, like the Sessions tree: repository ›
@@ -139,10 +139,10 @@ export default function ArchiveView(p: {
     <section class="archive">
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="group name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
       <div class="arc-head">
-        <span class="ui-region-t">{lexicon.sections.archives}</span>
+        <RegionTitle>{lexicon.sections.archives}</RegionTitle>
         <SourceTag sources={p.sources} />
         <span class="micro">{wording.archives.summary(shown(), query() ? total() : null, repoCount())}</span>
-        <input class="arc-q" placeholder="filter: repo, branch, words from the prompt…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+        <input class="ui-field arc-q" placeholder="filter: repo, branch, words from the prompt…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={p.error}>{(m) => <span class="micro toast">✕ {m()}</span>}</Show>
         <Button onClick={newGroup} title="a group of repositories; drag repos onto its header" icon="+">GROUP</Button>
@@ -193,7 +193,7 @@ export default function ArchiveView(p: {
                           <span class="ac-when">{when(r.lastActive)}</span>
                           <span class="ac-stat" />
                           <span class="ac-acts" onClick={(e) => e.stopPropagation()}>
-                            <select class="asel" title="move to a group" value={sec.group?.id ?? ""} onChange={(e) => p.onGroups(moveRepo(p.groups, r.id, e.currentTarget.value || null))}>
+                            <select class="ui-field asel" title="move to a group" value={sec.group?.id ?? ""} onChange={(e) => p.onGroups(moveRepo(p.groups, r.id, e.currentTarget.value || null))}>
                               <option value="">MAIN</option>
                               <For each={p.groups}>{(g) => <option value={g.id}>{g.name.toUpperCase()}</option>}</For>
                             </select>

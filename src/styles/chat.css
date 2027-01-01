@@ -8,7 +8,7 @@
 .chat .th>.ui-btn{margin-left:-2px}
 /* The model picker opens a menu, like the permission mode beside it. */
 /* permission mode chip: default (muted) · accept edits (green) · plan (cyan) · bypass (red) */
-.chat .stat-blocked{color:var(--status-run-blocked)}.chat .stat-working{color:var(--status-run-working-soft)}.chat .stat-idle{color:var(--status-run-idle-soft)}
+.chat .stat-blocked{color:var(--text-warning)}.chat .stat-working{color:var(--status-run-working-soft)}.chat .stat-idle{color:var(--status-run-idle-soft)}
 /* Messages sit at the bottom, by the input, until the log fills the pane; new ones push the rest up. */
 /* `contain:size`: the grid gives it its place. Without, the grid also measures it, all messages at the width without a scrollbar and
    again with it, at every key and every frame of a long chat (scripts/visual/chat-send.mjs). */
@@ -145,9 +145,6 @@
 @keyframes spin{to{transform:rotate(360deg)}}
 .chat-menu{margin:2px 0;border:var(--border-hairline) solid var(--chat-question-line);border-left:3px solid var(--chat-question);background:var(--chat-question-bg);padding:var(--space-2) var(--space-3);max-width:80%;display:flex;flex-direction:column;gap:6px}
 .cm-title{color:var(--chat-question);font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);margin-bottom:4px;white-space:pre-wrap}
-.chat-menu .cm-opt{--ui-line:var(--line-divider)}
-.chat-menu .cm-opt:hover:not(:disabled){--ui-line:var(--chat-question);--ui-fill:var(--chat-question-bg-hover)}
-.chat-menu .cm-opt.cur{--ui-line:var(--row-line-selected);--ui-edge:var(--row-edge)}
 .cm-foot{display:flex;align-items:center;gap:10px;font:var(--size-meta) var(--font-mono);color:var(--text-muted);margin-top:4px}
 .dlgbox.newtab{display:flex;flex-direction:column;gap:6px;min-width:440px}
 .dlgbox.newtab .arc-q{margin-top:6px}
@@ -173,7 +170,7 @@
 .model-pop{position:absolute;right:12px;top:38px;min-width:320px;max-height:50vh;z-index:30}
 .model-pop .slash-it{grid-template-columns:auto 1fr}
 .model-pop .micro{padding:var(--space-2)}
-.chat-blocked{margin:4px 0;padding:6px 10px;border:var(--border-hairline) solid var(--status-run-blocked);color:var(--status-run-blocked);font-size:var(--size-text);letter-spacing:var(--tracking-label);cursor:pointer;background:var(--chat-blocked-bg)}
+.chat-blocked{margin:4px 0;padding:6px 10px;border:var(--border-hairline) solid var(--status-run-blocked);color:var(--text-warning);font-size:var(--size-text);letter-spacing:var(--tracking-label);cursor:pointer;background:var(--chat-blocked-bg)}
 .chat-input{display:flex;gap:8px;align-items:flex-start;padding:6px 12px 8px 14px;border-top:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 100% 0 0 0/var(--rule-bar-width) 0 0 0/calc(var(--rule-bar-width) / 2) 0 0 0 stretch}
 .chat-prompt{color:var(--chat-prompt);font-weight:var(--weight-heavy);padding-top:4px}
 /* Image thumbnails (sent and pending): same-size rounded tiles, cropped to fill, like the Claude client. */

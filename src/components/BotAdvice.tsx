@@ -80,7 +80,7 @@ export default function BotAdvice(p: { x: Placed; stamp: string | null; off: boo
       <Show when={q.v.unjudged}><p class="ct-text">{w().unjudged(q.v.unjudged)}</p></Show>
       <details class="ct-over ba-examples"><summary>{w().examples(q.v.examples.length)}</summary>
         <p class="micro ct-note">{w().examplesHint}{q.v.servers.length ? ` ${w().answersFor(q.v.servers.join(", "))}` : ""}</p>
-        <textarea class="arc-q wide ct-wish" rows={8} spellcheck={false} aria-label={w().examplesLabel} value={typed() ?? JSON.stringify(q.v.examples, null, 2)} onInput={(e) => setTyped(e.currentTarget.value)} />
+        <textarea class="ui-field arc-q wide ct-wish" rows={8} spellcheck={false} aria-label={w().examplesLabel} value={typed() ?? JSON.stringify(q.v.examples, null, 2)} onInput={(e) => setTyped(e.currentTarget.value)} />
         <div class="ct-row"><Button size="compact" disabled={off() || typed() === null} onClick={() => void look()}>{w().readExamples}</Button></div>
       </details>
       <div class="ct-row"><Button size="compact" variant="success" disabled={off() || !q.v.can || typed() !== null} onClick={(e) => { if (e.detail < 2) void start(); }}>{w().start}</Button><Button size="compact" variant="quiet" onClick={() => { setPlan(null); setTyped(null); }}>{lexicon.verbs.cancel}</Button></div>

@@ -4,7 +4,7 @@ import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, RegionTitle } from "../ui";
 
 /**
  * UPLINK: what each `git pull` brought into which checkout — PR numbers
@@ -31,10 +31,10 @@ export default function UplinkView(p: Props) {
   return (
     <section class="archive uplink">
       <div class="arc-head">
-        <span class="ui-region-t">{lexicon.sections.uplink}</span>
+        <RegionTitle>{lexicon.sections.uplink}</RegionTitle>
         <SourceTag sources={p.sources} />
         <span class="micro">{wording.uplink.summary(total())}</span>
-        <input class="arc-q" placeholder="filter: repo, branch, #PR, words from a title…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+        <input class="ui-field arc-q" placeholder="filter: repo, branch, #PR, words from a title…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={p.error}>{(m) => <span class="micro toast">✕ {m()}</span>}</Show>
         <Button onClick={p.onRefresh} icon="↻">REFRESH</Button>

@@ -31,12 +31,12 @@ function Buttons() {
           <States draw={() => <Button variant={v} size="compact" icon="↻">SCAN</Button>} own={<Button variant={v} size="compact" disabled>SCAN</Button>} />
         </Line>
       )}</For>
-      <Line name="armed"><Button variant="danger" confirm="CONFIRM?">DELETE</Button><Button variant="danger" confirm="CONFIRM?" armed>DELETE</Button><Button aria-pressed="true">KEPT</Button><Button size="compact" aria-pressed="true">KEPT</Button></Line>
+      <Line name="armed"><Button variant="danger" confirm="CONFIRM?">DELETE</Button><Button variant="danger" confirm="CONFIRM?" armed>DELETE</Button><Button aria-pressed="true">KEPT</Button><Button size="compact" aria-pressed="true">KEPT</Button><For each={["hover", "active"] as const}>{(f) => <Button aria-pressed="true" data-force={f}>KEPT</Button>}</For></Line>
       <Line name="icon">
         <For each={["secondary", "quiet", "danger"] as const}>{(v) => <><States draw={() => <IconButton variant={v} label="close">✕</IconButton>} own={<IconButton variant={v} label="close" disabled>✕</IconButton>} /><IconButton variant={v} size="compact" label="close">✕</IconButton></>}</For>
       </Line>
       <Line name="key"><States draw={() => <KeyButton keyName="ENTER" label="SEND" />} own={<KeyButton keyName="ENTER" label="SEND" disabled />} /></Line>
-      <Line name="long"><Button class="kit-narrow">{LONG_RU}</Button><Button class="kit-narrow" variant="primary">{LONG_EN}</Button></Line>
+      <Line name="long"><Button class="kit-narrow">{LONG_RU}</Button><Button class="kit-narrow" size="compact" icon="↻">{LONG_RU}</Button><Button class="kit-narrow" variant="primary">{LONG_EN}</Button></Line>
     </Region>
   );
 }
@@ -50,7 +50,7 @@ function Choices() {
       <Line name="group"><ChoiceGroup label="metric" items={items} value={value()} onChange={set} /><ChoiceGroup size="compact" label="metric" items={items} value={value()} onChange={set} /></Line>
       <Line name="states"><div class="ui-seg"><For each={[...FORCED]}>{(f) => <><button data-force={f}>{f.toUpperCase()}</button><button class="on" data-force={f}>ON</button></>}</For></div></Line>
       <Line name="switch"><Switch checked={on()} onChange={setOn} label="on" /><Switch checked={false} onChange={() => {}} label="off" /><Forced as="hover"><Switch checked={false} onChange={() => {}} label="off" /></Forced><Forced as="focus"><Switch checked onChange={() => {}} label="on" /></Forced><Switch checked disabled onChange={() => {}} label="on" /></Line>
-      <Line name="tag"><States draw={() => <Tag count={6} onClick={() => {}}>#release</Tag>} own={<><Tag count={6} selected onClick={() => {}}>#release</Tag><Tag disabled onClick={() => {}}>#release</Tag><Tag>HERDR</Tag></>} /></Line>
+      <Line name="tag"><States draw={() => <Tag count={6} onClick={() => {}}>#release</Tag>} own={<><Tag count={6} selected onClick={() => {}}>#release</Tag><Forced as="hover"><Tag count={6} selected onClick={() => {}}>#release</Tag></Forced><Tag disabled onClick={() => {}}>#release</Tag><Tag>HERDR</Tag></>} /></Line>
       <Line name="badge"><For each={["neutral", "info", "success", "warning", "danger"] as const}>{(t) => <><Badge tone={t}>{t.toUpperCase()}</Badge><Badge tone={t} size="compact">{t.toUpperCase()}</Badge></>}</For></Line>
     </Region>
   );
@@ -81,6 +81,9 @@ function Rows() {
         <Row mark={<RunMark state="run" />} name="the run on screen, focus" meta="CC" selected run data-force="focus" />
         <Row mark={<RunMark state="input" />} name="waits for an answer" meta="11:30" tone="attention" />
         <Row mark={<RunMark state="input" />} name="waits, selected" meta="11:30" tone="attention" selected />
+        <Row mark={<RunMark state="run" />} name="goes on" meta="2 MIN" tone="success" />
+        <Row mark={<RunMark state="input" />} name="the run on screen, waits" meta="11:30" selected run />
+        <Row mark={<RunMark state="failed" />} name="the run on screen, failed" meta="EXIT 1" selected run />
         <Row mark={<RunMark state="failed" />} name="failed" meta="EXIT 1" tone="error" />
         <Row mark={<RunMark state="unknown" />} name="disabled" meta="AWAY" disabled />
         <Row mark={<RunMark state="run" />} name={LONG_RU} meta="сегодня 11:30" />
@@ -127,6 +130,8 @@ function Notices(p: { onDialog: () => void }) {
         <div class="kit-stack">
           <button ref={at} class="ui-row" {...tip.handlers(LONG_RU)}>tooltip</button>
           <Region title="Folded" meta="6" open={false} onFold={() => {}} />
+          <Region title="With a seal" seal="runs" open={false} onFold={() => {}} />
+          <Region title={LONG_RU} open={false} onFold={() => {}} actions={<Button size="compact">ALL</Button>} />
           <Region title={LONG_EN} meta="a long title" actions={<Button size="compact">ALL</Button>}>body</Region>
         </div>
       </div>

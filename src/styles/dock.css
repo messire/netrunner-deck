@@ -3,6 +3,8 @@
 /* Over the terminal rows (7): the panels' own dialogs live in here. */
 .dock{position:relative;z-index:8;display:flex;justify-content:flex-end;min-height:0;min-width:0}
 .dock-panel{flex:none}
+.dock-region{flex:1;display:flex;flex-direction:column;min-height:0;margin:var(--panel-inset);padding-inline:0}
+.dock-region>.ui-region-hd{margin-inline:0;padding-right:var(--space-1)}
 .dock.over>.dock-panel{position:absolute;right:30px;top:0;bottom:0;z-index:4;background-color:var(--surface-app);box-shadow:var(--shadow-popover)}
 .dock-strip{flex:none;width:30px;display:flex;flex-direction:column;gap:2px;padding-top:var(--panel-inset);border-left:var(--border-hairline) solid var(--line-default);background:var(--surface-side-panel);overflow:hidden}
 .dock-tab{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 0;border:0;background:none;color:var(--text-default);cursor:pointer;font:var(--weight-strong) var(--size-label) var(--font-display)}
@@ -15,7 +17,7 @@
 .dock-tab.on:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent-brand)}
 /* CONSTRUCTS: a row per bot, in groups that fold (#76) */
 .ct-list{gap:10px}
-.ct-group{background:var(--panel-fill);display:flex;flex-direction:column;gap:var(--row-tree-gap)}
+.ct-group{display:flex;flex-direction:column;gap:var(--row-tree-gap)}
 .ct-gh{display:flex;align-items:center;gap:6px;border:0;background:none;min-height:24px;padding:0 4px;color:var(--text-label);cursor:pointer;font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-align:left}
 .ct-gh:hover{color:var(--text-highlight)}
 .ct-gh b{margin-left:auto;font:var(--weight-strong) var(--size-label-small) var(--font-mono)}
@@ -23,8 +25,6 @@
 .ct-group.is-failed .ct-gh{color:var(--text-danger)}
 /* A bot: a row of a few lines; its state is the edge at its left and its seal */
 .ct{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:4px var(--space-2) 4px 10px;cursor:default}
-.ct.is-active{--ui-edge:var(--success)}
-.ct.is-failed{--ui-edge:var(--danger)}
 .ct.is-unknown,.ct.is-stopped{color:var(--text-muted)}
 .ct-seal{display:grid;place-items:center;width:22px;height:24px;color:var(--text-accent)}
 .ct.is-failed .ct-seal{color:var(--text-danger)}
@@ -64,16 +64,14 @@
 .ct-runs pre{margin:4px 0;padding:6px 8px;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--size-caption) var(--font-mono);background:var(--surface-app)}
 .ct-wish{resize:vertical;min-height:110px;font:inherit;line-height:var(--leading-loose)}
 /* Its life (#121): the panel's views, one row a decision, one opened, a queue, an archive, a report */
-.ct-views{flex:none;padding:8px 10px 2px}
+.ct-views{flex:none;padding:0 var(--space-2) var(--space-1)}
 .ct-views .ui-seg{display:flex}
 .ct-views .ui-seg>button{flex:1 1 auto}
-.ct-notice,.ct-report{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.ct-notice,.ct-report{padding-inline:var(--space-2);display:flex;align-items:center;gap:8px;justify-content:space-between}
 .ct-report .micro{color:var(--text-default);overflow-wrap:anywhere;min-width:0}
 .ct-notice>:first-child{flex:1;min-width:0}
 /* A decision, a task, a role: a row of two or three lines; its edge says what it asks for */
 .dc{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:1px;width:100%;padding:5px var(--space-2) 6px 12px;border:0;cursor:pointer}
-.dc.is-now{--ui-edge:var(--warning)}
-.dc.urgent{--ui-edge:var(--danger)}
 .dc.is-lost,.dc.over{color:var(--text-muted)}
 .dc-h{display:flex;align-items:center;gap:6px;min-width:0}
 .dc-h b{font-weight:var(--weight-strong);font-size:var(--size-label);letter-spacing:var(--tracking-label);color:var(--text-highlight);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -140,6 +138,6 @@
 .ct-log li{padding-left:10px;border-left:2px solid var(--line-default);overflow-wrap:anywhere}
 .ct-log li.is-hold{border-left-color:var(--warning)}
 .ct-log p{margin:2px 0 0}
-.dock-foot{flex:none;display:flex;padding:8px 10px 10px}
+.dock-foot{flex:none;display:flex;padding:6px var(--space-2) 2px}
 .dock-foot>.ui-btn{flex:1}
 .dock-glyph{flex:none;vertical-align:-3px}

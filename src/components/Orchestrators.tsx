@@ -139,7 +139,7 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
           <Show when={!mains().length}>
             <div class="micro oc-none" title={wording.sidebar.orchestra.noMainsHint}>{wording.sidebar.orchestra.noMains} · {wording.sidebar.orchestra.noMainsHint}</div>
           </Show>
-          <button class="tr-btn ss-new ui-row" title={wording.sidebar.orchestra.newMainHint} onClick={() => p.onNewMain(q.sec.id)}>{wording.sidebar.orchestra.newMain}</button>
+          <button class="tr-btn ss-new ui-row is-bare" title={wording.sidebar.orchestra.newMainHint} onClick={() => p.onNewMain(q.sec.id)}>{wording.sidebar.orchestra.newMain}</button>
         </div>
       </Reveal>
       <div class="oc-sa ui-row" title={wording.sidebar.orchestra.standaloneHint} onClick={toggleSolo}>
@@ -158,7 +158,7 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
           )}</Rows>
         </div>
       </Reveal>
-      <button class="tr-btn ss-new ui-row" title={wording.sidebar.orchestra.newRunHint} onClick={() => p.onNewRun(q.sec.id)}>{wording.sidebar.newRun}</button>
+      <button class="tr-btn ss-new ui-row is-bare" title={wording.sidebar.orchestra.newRunHint} onClick={() => p.onNewRun(q.sec.id)}>{wording.sidebar.newRun}</button>
     </div>
   );
 }

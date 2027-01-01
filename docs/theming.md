@@ -129,7 +129,7 @@ inverting the other one: give it its own palette and tokens.
 
 ## Token catalogue
 
-`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 482 tokens in 28
+`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 484 tokens in 28
 groups. The kind is `color` unless shown.
 
 | Group | Tokens | Names |
@@ -155,9 +155,9 @@ groups. The kind is `color` unless shown.
 | type | 49 | `size-*` (length, 41 roles: text, message, document, heading, title, name, label, control, badge, field, meta, caption, micro, code, figure, glyph, markdown heading and code), `leading-*` (number, 9: body, field, message, message-dense, code, code-dense, diff, dense, loose) |
 | control | 12 | `control-height`, `control-height-compact`, `control-pad`, `control-pad-compact`, `control-gap`, `control-gap-compact`, `mark-height`, `mark-height-compact`, `mark-pad`, `mark-pad-compact`, `mark-gap`, `mark-gap-compact` (all length) |
 | brush | 29 | `mask-message` (any), `mask-message-rim` (any), `mask-step` (any), `mask-step-rim` (any), `mask-mark` (image), `mask-mark-frame` (image), `mask-segment` (image), `mask-segment-2` (image), `mask-segment-3` (image), `rule-side` (image), `rule-side-width` (length), `rule-bar` (image), `rule-bar-width` (length), `stroke-heading` (image), `stroke-heading-height` (length), `stroke-active` (image), `stroke-active-height` (length), `stroke-active-width` (length), `tab-current-fill` (paint), `tab-current-ink`, `view-current-fill` (paint), `view-current-ink`, `chat-question-line`, `backdrop-side-place` (any), `backdrop-main-place` (any), `backdrop-aside-place` (any), `backdrop-aside-mist` (image), `backdrop-aside-mist-height` (length), `motion-blink` (any) |
-| mark | 45 | `view-glyph` (any), `seal-deck` (image), `seal-loadout` (image), `seal-uplink` (image), `seal-archive` (image), `seal-telemetry` (image), `seal-size` (length), `seal-lift` (length), `seal-ink`, `arrow-clip` (any), `arrow-clip-filter` (any), `mask-arrow` (image), `mask-arrow-filter` (image), `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint`, `mask-state-working` (image), `mask-state-blocked` (image), `mask-state-recent` (image), `mask-state-idle` (image), `mask-state-shell` (image), `state-mark-border` (length), `state-ink` (number), `cell-frame-weight` (number), `cell-frame-weight-hover` (number), `status-run-idle-label`, `tree-mark-working` (image), `tree-mark-blocked` (image), `tree-mark-idle` (image), `tree-mark-shell` (image), `tree-mark-border` (length), `tree-mark-ink` (number), `tab-overlap` (length), `tab-fill`, `tab-fill-hover`, `rule-tab` (image), `rule-tab-width` (length), `dialog-frame`, `dialog-band` (length), `dialog-paper` (paint), `mask-dialog` (any), `dialog-seal` (image), `dialog-seal-size` (length), `scroll-edge` (shadow) |
+| mark | 46 | `view-glyph` (any), `seal-deck` (image), `seal-loadout` (image), `seal-uplink` (image), `seal-archive` (image), `seal-telemetry` (image), `seal-size` (length), `seal-lift` (length), `seal-ink`, `arrow-clip` (any), `arrow-clip-filter` (any), `mask-arrow` (image), `mask-arrow-filter` (image), `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint`, `mask-state-working` (image), `mask-state-blocked` (image), `mask-state-recent` (image), `mask-state-idle` (image), `mask-state-shell` (image), `state-mark-border` (length), `state-ink` (number), `cell-frame-weight` (number), `cell-frame-weight-hover` (number), `status-run-idle-label`, `status-run-blocked-label`, `tree-mark-working` (image), `tree-mark-blocked` (image), `tree-mark-idle` (image), `tree-mark-shell` (image), `tree-mark-border` (length), `tree-mark-ink` (number), `tab-overlap` (length), `tab-fill`, `tab-fill-hover`, `rule-tab` (image), `rule-tab-width` (length), `dialog-frame`, `dialog-band` (length), `dialog-paper` (paint), `mask-dialog` (any), `dialog-seal` (image), `dialog-seal-size` (length), `scroll-edge` (shadow) |
 | page | 11 | `bar-title` (length), `bar-tabs` (length), `bar-keys` (length), `row-tree` (length), `row-tree-gap` (length), `row-table` (length), `row-menu` (length), `space-1` (length), `space-2` (length), `space-3` (length), `space-4` (length) |
-| region | 26 | `panel-inset` (length), `panel-gap` (length), `panel-pad-x` (length), `panel-pad-bottom` (length), `panel-fill` (paint), `panel-mask` (any), `panel-line`, `panel-frame` (any), `panel-head-height` (length), `panel-head-line`, `panel-head-fill` (paint), `panel-title-fill`, `panel-title-ink`, `panel-title-slant` (length), `panel-title-pad` (length), `panel-hatch` (any), `panel-title-mask` (any), `panel-title-grow` (number), `panel-title-tail` (length), `panel-title-font` (font), `panel-title-size` (length), `panel-title-weight` (number), `panel-seal-runs` (image), `panel-seal-identities` (image), `panel-seal-map` (image), `panel-seal-size` (length) |
+| region | 27 | `panel-inset` (length), `panel-gap` (length), `panel-pad-x` (length), `panel-pad-bottom` (length), `panel-fill` (paint), `panel-mask` (any), `panel-line`, `panel-frame` (any), `panel-head-height` (length), `panel-head-line`, `panel-head-fill` (paint), `panel-title-fill`, `panel-title-ink`, `panel-title-slant` (length), `panel-title-pad` (length), `panel-hatch` (any), `panel-title-mask` (any), `panel-title-tail-mask` (any), `panel-title-grow` (number), `panel-title-tail` (length), `panel-title-font` (font), `panel-title-size` (length), `panel-title-weight` (number), `panel-seal-runs` (image), `panel-seal-identities` (image), `panel-seal-map` (image), `panel-seal-size` (length) |
 | row | 13 | `row-fill` (paint), `row-fill-hover` (paint), `row-fill-selected` (paint), `row-line`, `row-line-selected`, `row-edge`, `row-edge-width` (length), `row-edge-height` (length), `row-ink-selected`, `line-divider`, `choice-fill`, `choice-line`, `choice-ink` |
 | key | 13 | `key-height` (length), `key-cut` (length), `key-line`, `key-fill`, `key-fill-hover`, `key-fill-pressed`, `key-label`, `key-cap-fill`, `key-cap-ink`, `key-cap-cut` (length), `key-cap-mask` (image), `key-cap-tilt` (any), `key-mask` (any) |
 | chart | 3 | `chart-fill`, `chart-empty`, `chart-mark` |
@@ -330,9 +330,12 @@ are `shape` tokens named by what they shape, a small scale:
 One cut per element, at its lower right, and one rule draws it: the contour in
 `ui.css` (`--ui-line`, `--ui-fill`, `--ui-cut`; [ui.md](ui.md#the-contour)). Its
 straight edges are a real border, so they stay whole at 125 %, and only the
-diagonal is a gradient. A cut of 0 draws no diagonal. Nothing else of a screen
-cuts a corner by hand, but the chat's messages and steps (`--edge`), which carry
-masks of their own.
+diagonal is a gradient. A cut of 0 draws no diagonal. Cut by rules of their own,
+with the same tokens: the chat's messages and steps (`--cut`, they carry masks), the
+state marks (`.ss-st`, `.cells b`), the agents' frames in
+the terminal (`.dlg-*`), the slanted tabs and segments; and the chip round a slot's
+icon (`.hk-ico.framed`), whose cut is its own size. Everything else with an edge is a
+part of `ui.css`.
 
 ### Decoration and pictures
 
@@ -398,7 +401,7 @@ it drew before; no screen knows which family is on.
 | `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint` | the label of a shared button or tag while its fill is tinted with its own hue (hover, pressed, checked, active) | the rest label |
 | `mask-state-working`, `-blocked`, `-recent`, `-idle`, `-shell`; `state-mark-border`, `state-ink` | the session map's state mark (`.smk`, one renderer for the cells and the legend): a shape per state, the square's contour, how much of the state colour fills the shape | `none`, `1.5px`, `0` |
 | `tree-mark-working`, `-blocked`, `-idle`, `-shell`; `tree-mark-border`, `tree-mark-ink` | the state mark beside a session row in the tree (`.ss-st:after`): its mask per state, its contour, how much of the state colour fills the mask (#40). A family with shapes per state gives the `mask-state-*` here, so the tree, the map and its legend agree | `mask-mark`, `1.5px`, `0` |
-| `cell-frame-weight`, `cell-frame-weight-hover`, `status-run-idle-label` | a map cell's frame at rest and on hover; the idle label's ink. The current session also gets `stroke-active` under its cell | `1`, `1`, `status-run-idle-faint` |
+| `cell-frame-weight`, `cell-frame-weight-hover`, `status-run-idle-label`, `status-run-blocked-label` | a map cell's frame at rest and on hover; the ink of the words "idle" and "input required" (the mark beside them keeps its own tone). The current session also gets `stroke-active` under its cell | `1`, `1`, `status-run-idle-soft`, `status-run-blocked-emphasis` |
 | `tab-overlap`, `tab-fill`, `tab-fill-hover`, `rule-tab`, `rule-tab-width` | the tab strip: how far tabs lie over each other, their ground, the stroke between two tabs | `-8px`, `transparent`, `none`, `0px` |
 | `dialog-frame`, `dialog-paper`, `mask-dialog`, `dialog-seal`, `dialog-seal-size` | a Dialog's box: frame colour, paper, the paper's mask (whole value), a small seal in its top right corner under the text | `line-brand`, `surface-panel`, `none`, `none`, `0px` |
 | `scroll-edge` | the shadow along the moving edges of the `scroll` effect | `none` |
@@ -459,7 +462,8 @@ Zen's brush comes in three files from `scripts/zen-art/ronin.py`:
 laid at any width) and `mask-brush-tail.svg` (where it lifts, dry bristles). The
 theme lays them as one `mask` value with fixed ends (`brush(head, tail)` in
 zen/index.ts), so the stroke takes any width without stretching its ends. It is used
-by `panel-title-mask` (region titles) and `key-mask` (SEND). `stroke-active-width` is how much of the
+by `key-mask` (SEND). A region's title takes the head and the body alone (`panel-title-mask`); its tail is a
+part after the words (`panel-title-tail-mask`), so none of them stands on the dry bristles. `stroke-active-width` is how much of the
 current tab, view or filter the active underline covers (`NO_BRUSH` 100%, Zen 58%).
 `composer-field` is the chat field's paper and frame (whole `background` value;
 `NO_BRUSH` none). `quota-enso`, `quota-enso-size` and `quota-enso-track` draw the
@@ -868,9 +872,9 @@ Kept as they are, because Netrunner Dark must not change in this step:
 - `.ss-st.d` (run status "done") has no rule; it renders like idle.
 - `.err` has no style of its own.
 - `.wt{color}` is overridden by `.tr-btn.wt` and never shows.
-- The vector thinking glyph (`.thinkv`) is dormant; unreferenced classes
-  (`.zone*`, `.logo`, …) remain and read tokens (`.qrow` and the other dead
-  quota rules were removed in #24; `acceptance.test.ts` keeps them out).
+- The vector thinking glyph (`.thinkv`) is dormant. (The dead quota rules went in
+  #24, `acceptance.test.ts` keeps them out; `.zone*`, `.logo` and the other
+  unreferenced classes went in #233.)
 
 Removed because they never applied: the `.seg` dash background, the old
 `.cells b` border and state backgrounds/shadows that a later block overrode,

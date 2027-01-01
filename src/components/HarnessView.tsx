@@ -15,7 +15,7 @@ import { orch } from "../orchPart";
 import type { RepoRef } from "../harness-sync";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, Tag } from "../ui";
+import { Badge, Button, Tag, RegionTitle } from "../ui";
 
 /**
  * HARNESS: Claude Code's configuration per repository — what the agent is
@@ -145,7 +145,7 @@ export default function HarnessView(p: Props) {
             </Button>
           )}</Show>
           <Show when={!q.r.personal}>
-            <select class="asel" title="move to a group" value={q.group?.id ?? ""} onClick={(e) => e.stopPropagation()} onChange={(e) => p.onGroups(moveRepo(p.groups, q.r.key, e.currentTarget.value || null))}>
+            <select class="ui-field asel" title="move to a group" value={q.group?.id ?? ""} onClick={(e) => e.stopPropagation()} onChange={(e) => p.onGroups(moveRepo(p.groups, q.r.key, e.currentTarget.value || null))}>
               <option value="">MAIN</option>
               <For each={p.groups}>{(g) => <option value={g.id}>{g.name.toUpperCase()}</option>}</For>
             </select>
@@ -224,11 +224,11 @@ export default function HarnessView(p: Props) {
     <section class="archive harness">
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="group name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
       <div class="arc-head">
-        <span class="ui-region-t">{lexicon.sections.loadout}</span>
+        <RegionTitle>{lexicon.sections.loadout}</RegionTitle>
         <ModeToggle />
         <SourceTag sources={p.sources} />
         <span class="micro">{wording.loadout.about}</span>
-        <input class="arc-q" placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+        <input class="ui-field arc-q" placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={p.sources.length === 1 && p.sources[0].error}>{(m) => <span class="micro toast">✕ {m()}</span>}</Show>
         <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--text-danger)" : "color:var(--text-success)"}>{m()}</span>}</Show>

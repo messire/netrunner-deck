@@ -236,7 +236,7 @@ function StepBox(p: { step: Step<unknown>; onClose: () => void }) {
       onEnter={() => { const r = rows()[at()]; if (r) p.step.pick(r.it); }}
       title={<>▞ {p.step.title}</>} crumb={<For each={p.step.crumb}>{(c) => <span>› {c}</span>}</For>}
       footer="split" actions={<Button onClick={() => p.onClose()}>CANCEL</Button>}>
-      <input ref={input} class="arc-q wide" placeholder={p.step.search ? "search…" : "digits · ↑↓ · Enter"} value={q()} onInput={(e) => setQ(e.currentTarget.value)} readOnly={!p.step.search} />
+      <input ref={input} class="ui-field arc-q wide" placeholder={p.step.search ? "search…" : "digits · ↑↓ · Enter"} value={q()} onInput={(e) => setQ(e.currentTarget.value)} readOnly={!p.step.search} />
       <div class="wiz-list">
         <Show when={rows().length} fallback={<div class="hk-empty">{p.step.items.length ? "▞ NOTHING MATCHES" : "▞ …"}</div>}>
           <For each={rows()}>{(r, i) => (
@@ -259,7 +259,7 @@ function ArgsBox(p: { hack: Hack; where: string; onRun: (args: string) => void; 
       actions={<><Button onClick={() => p.onClose()}>CANCEL</Button><Button variant="primary" onClick={() => p.onRun(input.value)} icon="▶">{wording.quickhacks.executeButton}</Button></>}>
       <Show when={p.hack.description}>{(d) => <div class="wiz-desc">{d()}</div>}</Show>
       <div class="wiz-cmd"><span class="sn">/{p.hack.name}</span><Show when={p.hack.argument_hint}>{(a) => <span class="sa">{a()}</span>}</Show></div>
-      <textarea ref={input} class="arc-q wide" rows={3} placeholder={p.hack.argument_hint ?? wording.quickhacks.argsHint} />
+      <textarea ref={input} class="ui-field arc-q wide" rows={3} placeholder={p.hack.argument_hint ?? wording.quickhacks.argsHint} />
     </Dialog>
   );
 }

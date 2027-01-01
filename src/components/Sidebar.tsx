@@ -141,8 +141,10 @@ export default function Sidebar(p: Props) {
   const fitTabs = (row: HTMLDivElement) => onMount(() => {
     const words = [...row.querySelectorAll<HTMLElement>(".rv-tab .long")];
     const look = () => setTight(words.some((w) => {
-      const tab = w.parentElement!, pad = getComputedStyle(tab);
-      return w.offsetWidth > tab.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+      // Fractions count: a word a third of a pixel too wide already ends in an ellipsis.
+      const tab = w.parentElement!, s = getComputedStyle(tab);
+      const room = tab.getBoundingClientRect().width - [s.paddingLeft, s.paddingRight, s.borderLeftWidth].reduce((n, x) => n + parseFloat(x), 0);
+      return w.getBoundingClientRect().width > room;
     }));
     const sizes = new ResizeObserver(look);
     for (const el of [row, ...words]) sizes.observe(el);
@@ -308,7 +310,7 @@ export default function Sidebar(p: Props) {
           <div class="wt-body">
             <Rows each={q.s.tabs}>{(t) => <Reveal when={shows(m(), t())}><TabRow t={t()} m={m()} /></Reveal>}</Rows>
             <Reveal when={m() === "active" && !isActive(q.s)}><div class="micro wt-none">{wording.sidebar.none}</div></Reveal>
-            <button class="tr-btn ss-new ui-row" title={wording.sidebar.newRunHint} onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}>{wording.sidebar.newRun}</button>
+            <button class="tr-btn ss-new ui-row is-bare" title={wording.sidebar.newRunHint} onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}>{wording.sidebar.newRun}</button>
           </div>
         </Reveal>
       </div>
@@ -328,7 +330,7 @@ export default function Sidebar(p: Props) {
         <Reveal when={m() !== "closed"}>
           <div class="rp-body">
             <Rows each={q.r.spaces}>{(s) => <Reveal when={shows(m(), s())}><SpaceRow s={s()} repo={q.r} /></Reveal>}</Rows>
-            <button class="tr-btn wt ui-row" title="new worktree in this repo (worktree.create)" onClick={(e) => stop(e, () => newWorktree(q.r))}>+ New worktree</button>
+            <button class="tr-btn wt ui-row is-bare" title="new worktree in this repo (worktree.create)" onClick={(e) => stop(e, () => newWorktree(q.r))}>+ New worktree</button>
           </div>
         </Reveal>
       </div>
@@ -402,7 +404,7 @@ export default function Sidebar(p: Props) {
         <Reveal when={mode() === "active" && !roots().some(isActive)}><div class="row micro">{wording.sidebar.none}</div></Reveal>
         <Show when={(p.sections?.length ?? 0) > 1} fallback={
           <div class="tree"><Roots roots={roots()} />
-            <button class="tr-btn repo ui-row" title="open a repository (new space)" onClick={() => p.onNewRepo()}>+ Open repository</button>
+            <button class="tr-btn repo ui-row is-bare" title="open a repository (new space)" onClick={() => p.onNewRepo()}>+ Open repository</button>
           </div>}>
           <div class="tree">
             <For each={p.sections?.map((s) => s.id)}>{(id) => {
@@ -420,7 +422,7 @@ export default function Sidebar(p: Props) {
                   </>} count={panes()}>
                   <Roots roots={secRoots()} />
                   <Show when={!secRoots().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
-                  <button class="tr-btn repo ui-row" title={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)}>+ Open repository</button>
+                  <button class="tr-btn repo ui-row is-bare" title={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)}>+ Open repository</button>
                 </ServerSection>
               );
             }}</For>
@@ -497,7 +499,7 @@ export default function Sidebar(p: Props) {
         )}
       </Show>
       <Show when={p.onAddAccount && p.accounts?.managed !== false && p.accounts?.accounts.length}>
-        <button class="tr-btn repo cy ui-row" title={wording.sidebar.addIdentityHint} onClick={() => p.onAddAccount?.()}>{wording.sidebar.addIdentity}</button>
+        <button class="tr-btn repo cy ui-row is-bare" title={wording.sidebar.addIdentityHint} onClick={() => p.onAddAccount?.()}>{wording.sidebar.addIdentity}</button>
       </Show>
       </Reveal>
       </section>

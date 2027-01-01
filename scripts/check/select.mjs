@@ -14,7 +14,7 @@ const isCode = (f) => /^(src|plugins)\/.*\.(tsx?|mjs|json)$/.test(f) || SAMPLES.
 
 /** Tests that read files as text or start them, so no import leads to them. `slow`: not in fast, unless their own script changed. */
 export const READERS = [
-  { files: /^src\/.*\.(tsx?|css)$/, tests: ["src/lexicon/lexicon.test.ts", "src/theme/acceptance.test.ts", "src/theme/hardcoded.test.ts", "src/ui/ui.test.ts"] },
+  { files: /^src\/.*\.(tsx?|css)$/, tests: ["src/lexicon/lexicon.test.ts", "src/theme/acceptance.test.ts", "src/theme/hardcoded.test.ts", "src/theme/theme.test.ts", "src/ui/ui.test.ts"] },
   { files: /^src\/(styles\/motion|ui\/ui)\.css$/, tests: ["src/ui/quota.test.ts"] },
   { files: /^src\/(constructs|constructStore)\.ts$|^src\/components\/(Bot|Construct)[^/]*\.tsx$|^src-tauri\/src\/machine\.rs$|^server\/crates\/deck-constructs\/src\/relay\.rs$/, tests: ["src/constructStore.test.ts"] },
   { files: /^src\/App\.tsx$/, tests: ["src/nav.test.ts", "src/once.test.ts", "src/constructs.test.ts"] },

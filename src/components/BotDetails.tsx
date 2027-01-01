@@ -276,7 +276,7 @@ export function Pages(p: { of: ReturnType<typeof createPages<any>>; hint: string
   const s = () => p.of.state();
   return (
     <>
-      <input class="arc-q wide ct-find" type="search" aria-label={p.hint} placeholder={p.hint} value={p.of.query()} onInput={(e) => p.of.type(e.currentTarget.value)} />
+      <input class="ui-field arc-q wide ct-find" type="search" aria-label={p.hint} placeholder={p.hint} value={p.of.query()} onInput={(e) => p.of.type(e.currentTarget.value)} />
       <Show when={s().error}>{(e) => <Notice tone="danger">{e()}</Notice>}</Show>
       {p.children}
       <Show when={s().asked && !s().error && !p.of.rows().length}><p class="micro ct-note">{p.of.query().trim() ? p.nothing : p.none}</p></Show>

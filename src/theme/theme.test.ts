@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { EFFECTS, TOKEN_KINDS, TOKEN_NAMES, type ThemeFamily, type ThemeVariant, type TokenKind, type TokenName } from "./contract";
 import { ThemeRegistry } from "./registry";
 import { validateVariant } from "./validate";
@@ -223,7 +225,11 @@ describe("contrast", () => {
   ];
   const TEXT: TokenName[] = ["text-default", "text-muted", "text-dim", "text-label", "text-accent", "text-heading", "text-figure", "text-highlight",
     "text-danger", "text-warning", "text-success", "text-link"];
-  const GROUNDS: TokenName[] = ["surface-app", "surface-panel"];
+  /** Every domain colour and tone the stylesheets or the sync table write words in (a mark reads its own). */
+  const WRITTEN = /(?<![\w-])(?:color:|["`])\s*var\(--((?:entity|status)-[\w-]+|warning|success|danger|info|attention)\)/g;
+  const sheets = readdirSync("src", { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".css") || f === "harness-sync.ts");
+  const INKS = [...new Set(sheets.flatMap((f) => [...readFileSync(join("src", f), "utf8").matchAll(WRITTEN)].map((m) => m[1] as TokenName)))];
+  const GROUNDS: TokenName[] = ["surface-app", "surface-panel", "surface-terminal"];
   /** Contours at least 3:1 against their fill (WCAG 1.4.11). */
   const CONTOURS: [TokenName, TokenName][] = [["line-field", "surface-field"], ["line-quiet", "surface-control"]];
 
@@ -234,6 +240,7 @@ describe("contrast", () => {
     const out: { pair: string; ratio: number; min: number }[] = [];
     for (const [f, i] of FILL_INK) out.push({ pair: `${f} → ${i}`, ratio: ratioOf(f, i), min: 4.5 });
     for (const g of GROUNDS) for (const t of TEXT) out.push({ pair: `${g} → ${t}`, ratio: ratioOf(g, t), min: 4.5 });
+    for (const g of GROUNDS) for (const t of INKS) out.push({ pair: `${g} → ${t}`, ratio: ratioOf(g, t), min: 4.5 });
     for (const [l, f] of CONTOURS) out.push({ pair: `${f} → ${l}`, ratio: ratioOf(f, l), min: 3 });
     // The quiet button's text: text-muted mixed 80/20 toward interactive-hover-mix (ui.css), on surface-control.
     const quiet = mix(solid("text-muted")[0], solid("interactive-hover-mix")[0], 0.8);
@@ -346,12 +353,15 @@ describe("contrast", () => {
   });
 
   it("Path of the Ronin is Zen's alone: the other families keep no stroke, seal, ring or field frame (#54-#56)", () => {
-    const off: [TokenName, string][] = [["panel-title-mask", "none"], ["panel-seal-runs", "none"], ["panel-seal-identities", "none"], ["panel-seal-map", "none"],
+    const off: [TokenName, string][] = [["panel-title-mask", "none"], ["panel-title-tail-mask", "none"], ["panel-seal-runs", "none"], ["panel-seal-identities", "none"], ["panel-seal-map", "none"],
       ["panel-seal-size", "0px"], ["quota-enso", "none"], ["quota-enso-size", "0px"], ["composer-field", "none"]];
     for (const v of [netrunner.variants.dark!, classic.variants.dark!, classic.variants.light!])
       for (const [n, want] of off) expect(v.tokens[n], n).toBe(want);
     for (const v of [zen.variants.dark!, zen.variants.light!]) {
-      for (const n of ["panel-title-mask", "key-mask"] as TokenName[]) expect(v.tokens[n]).toMatch(/mask-brush-head.*mask-brush-tail.*mask-brush-body/);
+      expect(v.tokens["key-mask"]).toMatch(/mask-brush-head.*mask-brush-tail.*mask-brush-body/);
+      // A title's stroke lifts in a part of its own, after the words.
+      expect(v.tokens["panel-title-mask"]).toMatch(/mask-brush-head.*mask-brush-body/);
+      expect(v.tokens["panel-title-tail-mask"]).toMatch(/mask-brush-tail/);
       expect(v.tokens["quota-enso"]).toMatch(/mask-enso/);
       expect(v.tokens["panel-title-font"]).toMatch(/Kurale/);
     }

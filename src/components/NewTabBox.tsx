@@ -37,7 +37,7 @@ export default function NewTabBox(p: { initial: string; onPick: (kind: TabKind) 
       <For each={TAB_KINDS}>{(k, i) => (
         <Option mark={i() + 1} label={k.label} hint={k.hint} state={i() === at() ? "cursor" : undefined} onPoint={() => setAt(i())} onPick={() => pick(k)} />
       )}</For>
-      <input ref={input} class="arc-q wide" placeholder="…or a command to run instead, e.g. claude --resume (Enter)" value={custom()} onInput={(e) => setCustom(e.currentTarget.value)} />
+      <input ref={input} class="ui-field arc-q wide" placeholder="…or a command to run instead, e.g. claude --resume (Enter)" value={custom()} onInput={(e) => setCustom(e.currentTarget.value)} />
     </Dialog>
   );
 }

@@ -1,7 +1,7 @@
 import { Show, children, splitProps, type JSX } from "solid-js";
 
-/** What a row asks for: `attention` waits for the user, `error` failed. The edge says it; the words beside it say why. */
-export type RowTone = "attention" | "error";
+/** What a row asks for: `attention` waits for the user, `success` goes on, `error` failed. The edge says it; the words beside it say why. */
+export type RowTone = "attention" | "success" | "error";
 
 interface RowProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "name"> {
   /** A glyph, a mark or a seal before the name. */

@@ -8,7 +8,7 @@ import { follow } from "../nav";
 import { indexTree } from "../tree";
 
 // The tests run without a DOM, so the components are compiled to strings here.
-type Name = "Button" | "IconButton" | "Tag" | "Badge" | "Dialog" | "Notice" | "Switch" | "ServerSection" | "ActionCard" | "CardActions" | "Option" | "NodeSection" | "TaskProgress" | "MenuRow" | "InlineEdit";
+type Name = "RegionHead" | "Row" | "Button" | "IconButton" | "Tag" | "Badge" | "Dialog" | "Notice" | "Switch" | "ServerSection" | "ActionCard" | "CardActions" | "Option" | "NodeSection" | "TaskProgress" | "MenuRow" | "InlineEdit";
 let vite: ViteDevServer;
 let web: typeof Web;
 let ui: Record<Name, (p: never) => never>;
@@ -46,6 +46,29 @@ describe("Button", () => {
     expect(open(s)).toContain('aria-label="Close"');
     expect(s).toContain('aria-hidden="true"');
   });
+});
+
+describe("RegionHead and Row (#233)", () => {
+  it("a head that folds: the title is the button that says so, and the actions stand outside it", () => {
+    const head = (o: Record<string, unknown>) => html("RegionHead", { title: "RUNS", onFold: () => {}, actions: web.ssr('<button class="mine">ALL</button>'), ...o });
+    expect(head({ open: true })).toMatch(/<button type="button" class="ui-region-t" aria-expanded="true"><span>RUNS<\/span><\/button>/);
+    expect(head({ open: false })).toContain('aria-expanded="false"');
+    expect(head({ open: false })).toContain('class="arr"');
+    expect(head({ open: true })).toMatch(/<\/button>.*<span class="ui-region-a"[^>]*><button class="mine">/);
+  });
+  it("a press on the actions does not fold (the handler the text rendering leaves out)", () => {
+    expect(readFileSync("src/ui/Region.tsx", "utf8")).toMatch(/class="ui-region-a" onClick=\{\(e\) => e\.stopPropagation\(\)\}/);
+  });
+  it("without a fold it is a plain title, and only a named seal is asked for", () => {
+    const plain = html("RegionHead", { title: "RUNS" });
+    expect(plain).not.toContain("<button");
+    expect(plain).toContain('class="ui-region-rule"');
+    expect(html("RegionHead", { title: "RUNS", seal: "map" })).toContain("seal-map");
+  });
+  it("a row says its tone as a class", () => {
+    for (const tone of ["attention", "success", "error"]) expect(open(html("Row", { name: "a", tone }))).toContain(`is-${tone}`);
+  });
+  it("a button's label is an element of its own, so it can end in an ellipsis", () => expect(html("Button", { children: "RESTORE" })).toContain('<span class="ui-tx">RESTORE</span>'));
 });
 
 describe("the row under a report (RunActs, #59)", () => {

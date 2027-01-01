@@ -1,6 +1,6 @@
 import { Show, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { wording } from "../lexicon/copy";
-import { MenuRow, cursorAfter, cursorOn, digitPick, focusSoon, holdFocus, listenOutsidePress } from "../ui";
+import { MenuRow, cursorAfter, cursorOn, digitPick, focusSoon, holdFocus, listenOutsidePress, RegionTitle } from "../ui";
 import { Rows } from "../rows";
 
 /** One palette entry; `keys` are extra words the filter matches (ids, agent names). */
@@ -60,7 +60,7 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
   return (
     <div class="palette-backdrop">
       <div ref={box} class="palette ui-pop" onKeyDown={onKey}>
-        <div class="palette-head"><span class="ui-region-t">{p.title}</span><span class="micro">{wording.commands.help(!!p.digits)}</span></div>
+        <div class="palette-head"><RegionTitle>{p.title}</RegionTitle><span class="micro">{wording.commands.help(!!p.digits)}</span></div>
         <input ref={input} class="ui-field palette-input" value={q()} onInput={(e) => type(e.currentTarget.value)} placeholder="type to filter…" spellcheck={false} />
         <div class="palette-list">
           <Show when={!shown().length}><div class="menu-item off">nothing matches</div></Show>

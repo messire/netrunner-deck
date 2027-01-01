@@ -408,7 +408,7 @@ const dark: ThemeVariant = {
 /** Light: on a light ground both mixes go dark (hover darkens a little, pressing more). */
 const light: ThemeVariant = {
   palette: {
-    bg: "#fafafa", panel: "#f0f1f3", raised: "#fbfbfc", field: "#fcfcfc", sunken: "#e9ebee", "code-bg": "#eef0f3",
+    bg: "#fafafa", panel: "#f0f1f3", raised: "#fbfbfc", field: "#fcfcfc", sunken: "#eef0f2", "code-bg": "#eef0f3",
     overlay: "rgb(30 35 45 / .35)", wash: "rgb(250 250 250 / .7)", shadow: "rgb(20 25 35 / .18)",
     line: "#c9ced6", "line-subtle": "#dde1e6", "line-strong": "#77808d", "line-field": "#7c8594",
     text: "#1f2328", "text-strong": "#0b0d10", "text-muted": "#5d6470", "text-dim": "#4f5560", "text-label": "#44617f", figure: "#374151",
@@ -419,9 +419,9 @@ const light: ThemeVariant = {
     highlight: "#8a5f00", attention: "#7a4f00", focus: "#111111", "focus-field": "#0b4fa8", "focus-attention": "#a14f00",
     danger: "#c2333a", "danger-weak": "rgb(194 51 58 / .1)", "text-danger": "#a8262e", invalid: "#b0124a",
     warning: "#8f5800", "warning-weak": "rgb(143 88 0 / .1)", success: "#19733f", "success-weak": "rgb(25 115 63 / .1)", info: "#0e7490",
-    "run-working": "#8b3fb5", "run-blocked": "#b4561a", "run-idle": "#5f6b7a", "run-recent": "#3f6f85", "sync-summary": "#6e4a00",
+    "run-working": "#8b3fb5", "run-blocked": "#9c4612", "run-idle": "#5f6b7a", "run-recent": "#3f6f85", "sync-summary": "#6e4a00",
     "quota-0": "#2b6cb0", "quota-1": "#2f855a", "quota-2": "#b7791f", "quota-3": "#c53030",
-    "entity-repo": "#8a6100", "entity-worktree": "#2f7d32", "entity-session": "#1d5fa8", "entity-agent": "#237a4b", "entity-user": "#7a6300",
+    "entity-repo": "#8a6100", "entity-worktree": "#28702b", "entity-session": "#1d5fa8", "entity-agent": "#237a4b", "entity-user": "#7a6300",
     "mix-hover": "#202020", "mix-press": "#0a0a0a", fx: "#707070",
     ...({
       "t-bg": "#fcfcfb", "t-fg": "#1f2328", "t-cursor": "#1f5fbf", "t-selection": "#cddcf3",

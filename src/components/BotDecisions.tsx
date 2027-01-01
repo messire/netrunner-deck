@@ -37,7 +37,7 @@ export function Decisions(p: { store: Store; now: number; onOpen: (d: Decision) 
     const left = () => (q.d.due === null ? null : q.d.due - p.now);
     const urgent = () => left() !== null && left()! < 24 * 3_600_000;
     return (
-      <button type="button" class={`dc ui-row is-${q.d.state}`} classList={{ urgent: urgent() && !q.over, over: !!q.over }} data-decision={q.d.id} title={q.d.ask} onClick={(e) => { if (e.detail < 2) p.onOpen(q.d); }}>
+      <button type="button" class={`dc ui-row is-${q.d.state}`} classList={{ "is-attention": q.d.state === "now", "is-error": urgent() && !q.over, over: !!q.over }} data-decision={q.d.id} title={q.d.ask} onClick={(e) => { if (e.detail < 2) p.onOpen(q.d); }}>
         <span class="dc-h"><b>{w().kinds[q.d.kind]}</b>
           <Show when={!q.over && left() !== null}><Badge size="compact" tone={urgent() ? "danger" : "neutral"}>{left()! < 0 ? w().overdue : w().due(span(left()!))}</Badge></Show>
           <Show when={q.d.at_ms}>{(at) => <span class="dc-t">{span(p.now - at())}</span>}</Show></span>
@@ -154,7 +154,7 @@ export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<st
           <Show when={link()}>{(url) => <Button size="compact" title={url()} onClick={() => void api.openExternal(url()).catch((e) => setError(() => e))}>{w().openThread}</Button>}</Show>
         </div>
         <label class="dc-words"><span class="ct-k">{w().words}</span>
-          <textarea ref={(el) => { if (p.d.kind !== "call") first = el; }} class="arc-q wide" rows={2} disabled={off()} placeholder={p.d.kind === "call" ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => write(e.currentTarget.value)} />
+          <textarea ref={(el) => { if (p.d.kind !== "call") first = el; }} class="ui-field arc-q wide" rows={2} disabled={off()} placeholder={p.d.kind === "call" ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => write(e.currentTarget.value)} />
         </label>
       </div>
     </Dialog>

@@ -52,7 +52,7 @@ export const NO_BRUSH = {
   // marks (ZEN-FIX): the glyph, clip-path arrows, 1px rules, dashed and solid frames, square marks, overlapping tabs
   "view-glyph": '"▞"', "seal-deck": "none", "seal-loadout": "none", "seal-uplink": "none", "seal-archive": "none", "seal-telemetry": "none",
   "seal-size": "0px", "seal-lift": "0px", "seal-ink": "transparent",
-  "arrow-clip": "polygon(2px 0,12px 6px,2px 12px)", "arrow-clip-filter": "polygon(6px 1px,11px 6px,6px 11px,1px 6px)",
+  "arrow-clip": "polygon(16.7% 0,100% 50%,16.7% 100%)", "arrow-clip-filter": "polygon(50% 8%,92% 50%,50% 92%,8% 50%)",
   "mask-arrow": "none", "mask-arrow-filter": "none",
  
  
@@ -64,14 +64,14 @@ export const NO_BRUSH = {
   "text-warning-on-tint": "var(--text-warning)",
   "mask-state-working": "none", "mask-state-blocked": "none", "mask-state-recent": "none", "mask-state-idle": "none", "mask-state-shell": "none",
   "state-mark-border": "1.5px", "state-ink": "0", "cell-frame-weight": "1", "cell-frame-weight-hover": "1",
-  "status-run-idle-label": "var(--status-run-idle-faint)",
+  "status-run-idle-label": "var(--status-run-idle-soft)", "status-run-blocked-label": "var(--status-run-blocked-emphasis)",
   "tree-mark-working": "var(--mask-mark)", "tree-mark-blocked": "var(--mask-mark)", "tree-mark-idle": "var(--mask-mark)",
   "tree-mark-shell": "var(--mask-mark)", "tree-mark-border": "1.5px", "tree-mark-ink": "0",
   "tab-overlap": "-8px", "tab-fill": "transparent", "tab-fill-hover": "transparent", "rule-tab": "none", "rule-tab-width": "0px",
   "dialog-frame": "var(--line-brand)", "dialog-band": "0px", "dialog-paper": "var(--surface-panel)", "mask-dialog": "none", "dialog-seal": "none",
   "dialog-seal-size": "0px", "scroll-edge": "none",
   // regions (#233): no seals and no brush under a title; the title in the display type at its size
-  "panel-mask": "none", "panel-head-height": "26px", "panel-title-mask": "none", "panel-title-grow": "0", "panel-title-tail": "0px",
+  "panel-mask": "none", "panel-head-height": "26px", "panel-title-mask": "none", "panel-title-tail-mask": "none", "panel-title-grow": "0", "panel-title-tail": "0px",
   "panel-title-font": "var(--font-display)", "panel-title-size": "var(--size-heading)", "panel-title-weight": "var(--weight-display)",
   "panel-seal-runs": "none", "panel-seal-identities": "none", "panel-seal-map": "none", "panel-seal-size": "0px",
   // KeyButton (#38): a thin accent contour with the control's cuts, a solid accent key cap

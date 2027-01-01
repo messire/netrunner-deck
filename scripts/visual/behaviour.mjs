@@ -709,6 +709,8 @@ await run("effects-switch", { storage: CHAT, query: "?hotquota" }, async (t) => 
   });
   const ours = anim.filter((a) => !/xterm/.test(a));
   check("effects: under the fixture no CSS animation is declared (xterm's own cursor aside: #20)", ours.length === 0, ours.slice(0, 8).join(", "));
+  // What the contour of a row draws with a cut of 0: its four corners, 1px outside the box.
+  const SQUARE = "polygon(-1px -1px, calc(100% + 1px) -1px, calc(100% + 1px) calc(100% - 1px), calc(100% - 1px) calc(100% + 1px), -1px calc(100% + 1px))";
   const look = await p.evaluate(() => {
     const g = document.querySelector(".glitch");
     const bg = [document.querySelector(".side"), document.querySelector(".main"), document.body].map((e, i) => getComputedStyle(e, i === 2 ? "::before" : null).backgroundImage);
@@ -717,14 +719,14 @@ await run("effects-switch", { storage: CHAT, query: "?hotquota" }, async (t) => 
       pictures: bg.some((b) => /url\(/.test(b)),
       pattern: getComputedStyle(document.body, "::before").backgroundImage,
       gx: [...document.querySelectorAll(".ui-q-gx")].every((x) => x.style.display === "none"),
-      square: getComputedStyle(document.querySelector(".side .ss")).getPropertyValue("--ui-cut").trim(),
+      square: getComputedStyle(document.querySelector(".side .ss"), "::before").clipPath,
       bars: [...document.querySelectorAll(".ui-q-bar")].map((b) => ({ w: b.getBoundingClientRect().width, n: b.querySelectorAll(":scope > i").length, on: b.querySelectorAll(":scope > i.on").length, pct: b.parentElement.querySelector(".ui-q-pc")?.textContent })),
     };
   });
   check("effects: the title is plain text again (no burst class, no inline offsets)", look.calm);
   check("effects: no pictures and no pattern under the fixture", !look.pictures && look.pattern === "none", JSON.stringify(look.pattern));
   check("effects: the bars' glitch layers are hidden", look.gx);
-  check("effects: chamfers collapse to rectangles", look.square === "0px", look.square);
+  check("effects: chamfers collapse to rectangles", look.square === SQUARE, look.square);
   // The fixture's segments are 10px with 2px gaps: the bars are recounted at the same width.
   const recount = look.bars.every((b) => b.w <= 0 || b.n === Math.max(Math.floor((b.w + 2) / 12), b.w >= 6 ? 1 : 0));
   check("effects: the bars are recounted for the fixture's segment size at the same width", recount, JSON.stringify(look.bars.slice(0, 4)));

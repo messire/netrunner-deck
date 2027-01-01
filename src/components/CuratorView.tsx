@@ -8,7 +8,7 @@ import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { dataOf } from "../orch";
 import { createPart, orch } from "../orchPart";
-import { Badge, Button, Notice, Switch, createArmed, type BadgeTone } from "../ui";
+import { Badge, Button, Notice, Switch, createArmed, type BadgeTone, RegionTitle } from "../ui";
 import { DiffFields, Fact, Lost, Sect } from "./OrchParts";
 import "../orch.css";
 
@@ -22,7 +22,7 @@ export default function CuratorView(p: { cat: Catalog; modeToggle: JSX.Element; 
   const ids = createMemo(() => p.cat.nodes().filter((n) => n.curator.is === "here" || n.curator.is === "lost").map((n) => n.id), undefined, { equals: (a, b) => a.join("\n") === b.join("\n") });
   return (
     <section class="archive harness cv">
-      <div class="arc-head"><span class="ui-region-t">{lexicon.sections.loadout}</span>{p.modeToggle}<span class="micro">{w().about}</span></div>
+      <div class="arc-head"><RegionTitle>{lexicon.sections.loadout}</RegionTitle>{p.modeToggle}<span class="micro">{w().about}</span></div>
       <div class="hview cu"><For each={ids()}>{(id) => <Show when={p.cat.nodes().find((n) => n.id === id)}>{(n) => <NodeCurator n={n()} cat={p.cat} onRole={(r, v) => p.onRole(id, r, v)} />}</Show>}</For></div>
     </section>
   );
@@ -50,8 +50,8 @@ function NodeCurator(p: { n: CatalogNode; cat: Catalog; onRole: (id: string, ver
         <p class="micro">{w().onHint}</p>
         <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
         <form class="ct-row cu-day" onSubmit={(e) => { e.preventDefault(); const v = typed(); if (!v.bad && !v.same) void set(changedDay(x().settings, v.q!, v.t!)); }}>
-          <label class="cv-f"><span class="ct-k">{w().questionsDay}</span><input class="arc-q" inputmode="numeric" value={questions() ?? x().settings.questions_a_day} disabled={busy()} onInput={(e) => setQuestions(e.currentTarget.value)} /></label>
-          <label class="cv-f"><span class="ct-k">{w().tokensDay}</span><input class="arc-q" inputmode="numeric" value={tokens() ?? x().settings.tokens_a_day} disabled={busy()} onInput={(e) => setTokens(e.currentTarget.value)} /></label>
+          <label class="cv-f"><span class="ct-k">{w().questionsDay}</span><input class="ui-field arc-q" inputmode="numeric" value={questions() ?? x().settings.questions_a_day} disabled={busy()} onInput={(e) => setQuestions(e.currentTarget.value)} /></label>
+          <label class="cv-f"><span class="ct-k">{w().tokensDay}</span><input class="ui-field arc-q" inputmode="numeric" value={tokens() ?? x().settings.tokens_a_day} disabled={busy()} onInput={(e) => setTokens(e.currentTarget.value)} /></label>
           <Button type="submit" size="compact" disabled={busy() || typed().bad || typed().same}>{w().save}</Button>
           <Show when={typed().bad}><span class="micro">{w().badNumber}</span></Show>
         </form>

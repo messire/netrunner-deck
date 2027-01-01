@@ -211,7 +211,7 @@ export const TOKEN_GROUPS = {
    * - fold arrows: `arrow-clip*` the shape a plain family cuts, `mask-arrow*` the stroke another paints;
    * - session map: `mask-state-*` a shape per state, `state-mark-border` the square's contour,
    *   `state-ink` how much of the state colour fills the shape, `cell-frame-weight*` the cell's frame
-   *   at rest and on hover, `status-run-idle-label` the idle label's ink;
+   *   at rest and on hover, `status-run-idle-label` and `status-run-blocked-label` the ink of those words;
    * - session tree (#40): `tree-mark-*` the mask of the state mark beside a session row, per state,
    *   `tree-mark-border` its contour, `tree-mark-ink` how much of the state colour fills it (a family
    *   with shapes per state gives the session map's shapes here, so the tree matches the legend);
@@ -231,7 +231,7 @@ export const TOKEN_GROUPS = {
     "text-accent-on-tint": "color", "text-danger-on-tint": "color", "text-success-on-tint": "color", "text-warning-on-tint": "color",
     "mask-state-working": "image", "mask-state-blocked": "image", "mask-state-recent": "image", "mask-state-idle": "image",
     "mask-state-shell": "image", "state-mark-border": "length", "state-ink": "number", "cell-frame-weight": "number",
-    "cell-frame-weight-hover": "number", "status-run-idle-label": "color",
+    "cell-frame-weight-hover": "number", "status-run-idle-label": "color", "status-run-blocked-label": "color",
     "tree-mark-working": "image", "tree-mark-blocked": "image", "tree-mark-idle": "image", "tree-mark-shell": "image",
     "tree-mark-border": "length", "tree-mark-ink": "number",
     "tab-overlap": "length", "tab-fill": "color", "tab-fill-hover": "color", "rule-tab": "image", "rule-tab-width": "length",
@@ -258,7 +258,7 @@ export const TOKEN_GROUPS = {
     "panel-inset": "length", "panel-gap": "length", "panel-pad-x": "length", "panel-pad-bottom": "length", "panel-fill": "paint", "panel-mask": "any",
     "panel-line": "color", "panel-frame": "any", "panel-head-height": "length", "panel-head-line": "color", "panel-head-fill": "paint",
     "panel-title-fill": "color", "panel-title-ink": "color", "panel-title-slant": "length", "panel-title-pad": "length", "panel-hatch": "any",
-    "panel-title-mask": "any", "panel-title-grow": "number", "panel-title-tail": "length", "panel-title-font": "font", "panel-title-size": "length", "panel-title-weight": "number",
+    "panel-title-mask": "any", "panel-title-tail-mask": "any", "panel-title-grow": "number", "panel-title-tail": "length", "panel-title-font": "font", "panel-title-size": "length", "panel-title-weight": "number",
     "panel-seal-runs": "image", "panel-seal-identities": "image", "panel-seal-map": "image", "panel-seal-size": "length"
   },
   /**

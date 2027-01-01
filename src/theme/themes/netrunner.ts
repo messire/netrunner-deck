@@ -351,7 +351,7 @@ const tokens: Tokens = {
   "panel-title-slant": "12px",
   "panel-title-pad": "10px",
   "dialog-band": "3px",
-  "panel-hatch": `repeating-linear-gradient(115deg,${a("red-500", ".55")} 0 1.5px,transparent 1.5px 5px) left center/30px 7px no-repeat`,
+  "panel-hatch": `repeating-linear-gradient(115deg,${a("red-500", ".55")} 0 1.5px,transparent 1.5px 5px) 8px center/30px 7px no-repeat`,
   // level 2: a breath of red at rest, cyan for the pointer and the choice; the run on screen is the one whole plate
   "row-fill": a("red-500", ".05"),
   "row-fill-hover": a("cyan-400", ".09"),
