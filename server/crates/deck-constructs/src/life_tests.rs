@@ -703,11 +703,18 @@ fn a_folder_that_goes_while_it_is_copied_is_left_out() {
 }
 
 fn copy(from: &Path, to: &Path) {
-    let all = match std::fs::read_dir(from) {
-        // Listed a moment ago and gone, as a trial's folder is after it (on
-        // Windows it is refused while it goes).
-        Err(gone) if gone.kind() == ErrorKind::NotFound || !from.is_dir() => return,
-        all => all.unwrap(),
+    let mut tries = 0;
+    let all = loop {
+        match std::fs::read_dir(from) {
+            // Listed a moment ago and gone, as a trial's folder is after it.
+            Err(gone) if gone.kind() == ErrorKind::NotFound || !from.is_dir() => return,
+            // Windows refuses it while it goes, and by now there may be another.
+            Err(e) if e.kind() == ErrorKind::PermissionDenied && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            all => break all.unwrap(),
+        }
     };
     std::fs::create_dir_all(to).unwrap();
     for e in all.flatten() {

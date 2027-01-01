@@ -26,8 +26,10 @@ fn places(root: &Path) -> Places {
     }
 }
 
+/// Without git's maintenance: since 2.47 it runs on behind a commit, and its
+/// lock comes and goes while a test reads the folder.
 fn git(dir: &Path, args: &[&str]) -> String {
-    git_text(dir, args).unwrap()
+    git_text(dir, &[&["-c", "maintenance.auto=false"], args].concat()).unwrap()
 }
 
 fn commit(dir: &Path, msg: &str) {
