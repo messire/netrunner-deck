@@ -99,6 +99,16 @@ least `row-tree` high and grows with a text of several lines.
   the panel and for DECK CONFIG: read when the node is shown or back and with the round that is there anyway. What cannot be read leaves the last confirmed order.
 - A limit without a figure says NO DATA over a broken line, never 0 or a full bar.
 
+## ARCHIVES: the levels
+
+`ArchiveView.tsx`, `archives.css` (#262). Group, repository, worktree, run.
+
+- Each level is an `.arc-node` in the `.arc-kids` of what holds it and stands 16px (`--arc-step`) further in. Only the left end of a row moves: RUNS, LAST ACTIVE, STATUS and ACTIONS have fixed widths
+  counted from the right, so they are common to all levels. ID, NAME and DESCRIPTION start at the runs' level, and so do their heads.
+- Before a name is one place (`--arc-slot`): the arrow of what unfolds, a small mark for a run. The guide starts under it and ends at the last child, with the theme's cut (`cut-row`) in the elbow.
+- A level also has its own outline where the theme has cards (`card-*`): the group's line with hatching, the repository's card, the worktree's slanted tab, the bare row of a run. Classic and Zen tell it by the indent, the guides and the type.
+- Nothing among the actions folds a row. Name and path cut short are in the tip, the arrow's too. The yellow of a repository is its own: the name of a run is plain text.
+
 ## The title bar, the tab strip, the key bar
 
 `TitleBar.tsx`, `TabBar.tsx`, `KeyBar.tsx` (#235, #216). Room in the title bar goes in this order, whatever the lexicon, a node's name or the window:

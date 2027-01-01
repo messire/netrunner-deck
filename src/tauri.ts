@@ -21,6 +21,7 @@ import { healthScene } from "./standin-health";
 import { isOrch, orchScene } from "./standin-orch";
 import { uplinkScene } from "./standin-uplink";
 import { loadoutGroups, loadoutScene } from "./standin-loadout";
+import { archiveGroups, archiveScene } from "./standin-archive";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -296,6 +297,8 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     if (!alike) local.name = "Local";
     servers.push({ ...local, id: "vps", name: "Remote", address: "ssh://vps", remote: true, status: { ...local.status } });
   }
+  // ?archive=tree (#262): ARCHIVES full of groups, worktrees and runs (src/standin-archive.ts).
+  if (q.has("archive")) standGroups = archiveGroups;
   if (q.get("orchestra")) (trial as { orchestra?: boolean }).orchestra = true;
   const nodeKind = (q.get("node") ?? "live") as NodeScene;
   if (nodeKind === "mixed") {
@@ -716,6 +719,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       // Per-server views: the remote box answers like a deck-server older than this Deck.
       case "archive_list": {
         if (String(args.server).includes("build-box")) throw new Error("the server refused deck.archive.scan: not a deck machine method");
+        if (q.has("archive")) return archiveScene(String(args.server));
         const now = Date.now();
         return [{ id: `${args.server}-a1b2c3d4-0000-0000-0000-000000000000`.slice(-36), source: "claude", label: "netrunner-deck", cwd: "C:/Workspace/netrunner-deck", linked_worktree: false,
           sessions: [{ tab_label: "", agent: "claude", session_id: "x", cwd: "C:/Workspace/netrunner-deck", resumable: true, title: "Sidebar section headers" }],
