@@ -68,6 +68,56 @@ export function byKind(items: HarnessItem[]): { kind: string; items: HarnessItem
   return KIND_ORDER.filter((k) => m.has(k)).map((k) => ({ kind: k, items: [...m.get(k)!].sort((a, b) => order(a).localeCompare(order(b))) }));
 }
 
+export type KindGroup = ReturnType<typeof byKind>[number];
+/** What the agent is told and how it is set up stand over the area, what it can do under it; two columns each. */
+const SETUP = [["claude_md", "rule"], ["settings", "mcp"]], ABLE = [["skill"], ["agent", "command", "hook"]];
+
+/**
+ * The files of an area as its equipment (#240): two halves of up to two columns, without the empty ones.
+ * `stacked`: one column is so much longer than the other that the room beside it would stay empty, so the
+ * groups stand one under another and share the whole width.
+ */
+export function equipment(items: HarnessItem[]): Record<"setup" | "skills", { columns: KindGroup[][]; stacked: boolean }> {
+  const groups = byKind(items);
+  const half = (kinds: string[][]) => {
+    const columns = kinds.map((k) => k.flatMap((x) => groups.filter((g) => g.kind === x))).filter((c) => c.length);
+    const rows = columns.map((c) => c.reduce((n, g) => n + g.items.length + 1, 0));
+    return { columns, stacked: rows.length > 1 && Math.max(...rows) > 2 * Math.min(...rows) + 4 };
+  };
+  return { setup: half(SETUP), skills: half(ABLE) };
+}
+
+const HIDDEN = "••••••";
+const SECRET_KEY = /token|secret|passw|api[-_]?key|private[-_]?key|credential|authorization|cookie/i;
+/** Every value in these is a secret until shown otherwise: the environment and the headers of MCP servers and hooks. */
+const SECRET_BOX = /^(env|headers)$/i;
+/** `--api-key=x`, and a URL's password or key. */
+const hideIn = (s: string) => s.replace(/^(--?[\w-]+)=(.+)$/, (m, k) => (SECRET_KEY.test(k) ? `${k}=${HIDDEN}` : m))
+  .replace(/(:\/\/)[^/@\s]+@/g, `$1${HIDDEN}@`).replace(/([?&]([\w-]+)=)[^&\s"]+/g, (m, head, k) => (SECRET_KEY.test(k) || /^key$/i.test(k) ? head + HIDDEN : m));
+
+/**
+ * A JSON configuration as the viewer may show it: the values of `env` and `headers` and of every key that names
+ * a secret are hidden. A file without any is returned as it is written; one that is no JSON is searched line by line.
+ */
+export function hideSecrets(text: string): string {
+  let hid = false;
+  const mark = (v: string, to: string) => { if (v !== to) hid = true; return to; };
+  const walk = (v: unknown, all: boolean): unknown => {
+    if (typeof v === "string") return mark(v, all && v ? HIDDEN : hideIn(v));
+    if (typeof v === "number" && all) { hid = true; return HIDDEN; }
+    if (Array.isArray(v)) return v.map((x, i) => walk(x, all || (typeof v[i - 1] === "string" && /^--?[\w-]+$/.test(v[i - 1]) && SECRET_KEY.test(v[i - 1]))));
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, all || SECRET_BOX.test(k) || SECRET_KEY.test(k))]));
+    return v;
+  };
+  try {
+    const out = walk(JSON.parse(text), false);
+    return hid ? JSON.stringify(out, null, 2) : text;
+  } catch {
+    // Comments, a file cut short: the structure is not known, so every name in capitals (a variable) is hidden too.
+    return text.replace(/("([^"\n]+)"\s*:\s*)"(?:[^"\\\n]|\\.)*"?/g, (m, head, k) => (SECRET_KEY.test(k) || /^[A-Z][A-Z0-9_]+$/.test(k) ? `${head}"${HIDDEN}"` : m));
+  }
+}
+
 /** Tags used across a repo's items with their counts, most used first. */
 export function tagCounts(items: HarnessItem[]): { tag: string; n: number }[] {
   const m = new Map<string, number>();

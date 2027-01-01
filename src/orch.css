@@ -41,7 +41,7 @@
 .cv-row .cv-b{display:flex;gap:4px;margin-left:auto;flex:none}
 .cv .arc-head{flex-wrap:wrap;row-gap:8px}
 .cv .arc-head>*{flex:none}
-.cv .arc-head>.arc-q{flex:0 1 260px;width:auto;min-width:120px}
+.cv .arc-head>.arc-q{flex:99 1 130px;max-width:260px}
 .cv-sw{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .cv-d h4{margin:14px 0 6px;color:var(--text-label);letter-spacing:var(--tracking-label);font-size:var(--size-label)}
 .cv-d .hraw{overflow-wrap:anywhere}

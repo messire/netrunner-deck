@@ -18,6 +18,7 @@ import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
 import { telemetryNodes, telemetryScene } from "./standin-telemetry";
 import { healthScene } from "./standin-health";
 import { isOrch, orchScene } from "./standin-orch";
+import { loadoutGroups, loadoutScene } from "./standin-loadout";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -277,6 +278,8 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     trial.panes.push({ pane_id: `w1:p${n}`, terminal_id: `t${n}`, workspace_id: "w1", tab_id: `w1:t${n}`, focused: false, cwd: "C:\\Temp\\scratch", agent: "deck-claude", agent_status: status });
     trial.agents.push({ terminal_id: `t${n}`, agent: "deck-claude", agent_status: status, workspace_id: "w1", tab_id: `w1:t${n}`, pane_id: `w1:p${n}`, focused: false });
   }, emit);
+  const loadScene = q.has("loadout") ? loadoutScene(q.get("loadout")!.split(",")) : null;
+  if (loadScene) standGroups = loadoutGroups;
   const botScene = q.has("constructs") ? constructsScene(q.get("constructs")!) : null;
   if (botScene) {
     // The two nodes of #76's reference.
@@ -685,7 +688,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       case "transfer_relay_status": { const t = Date.now() - (window as any).__deckRelay; const size = 3_400_000; return { sent: Math.min(size, Math.round(size * t / 2000)), size, done: t >= 2000, error: null }; }
       case "transfer_open": console.info("[stand-in] transfer_open", JSON.stringify(args)); return { resumed: (args.sessions as unknown[]).length };
       case "open_external": console.info("[stand-in] open", args.url); return null;
-      case "harness_scan": return [{ key: "personal", name: "Personal", root: "C:/Users/me/.claude", personal: true, exists: true, items: [
+      case "harness_scan": return loadScene ? loadScene.scan(String(args.server ?? "")) : [{ key: "personal", name: "Personal", root: "C:/Users/me/.claude", personal: true, exists: true, items: [
         { kind: "claude_md", name: "CLAUDE.md", path: "C:/Users/me/.claude/CLAUDE.md", size: 1200, mtime_ms: Date.now(), local: false, tags: [] },
         { kind: "settings", name: "settings.json", path: "C:/Users/me/.claude/settings.json", size: 300, mtime_ms: Date.now(), local: false, tags: [] },
         { kind: "skill", name: "deploy", path: "C:/Users/me/.claude/skills/deploy/SKILL.md", size: 900, mtime_ms: Date.now(), local: false, description: "ship it", tags: ["ops"] },
@@ -697,7 +700,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
         { kind: "rule", name: "tests", path: "C:/Workspace/atlas/.claude/rules/tests.md", size: 410, mtime_ms: Date.now(), local: false, tags: [] },
       ] }];
       // A skill shows its YAML frontmatter; other files plain text.
-      case "harness_read": return /SKILL\.md$/.test(String(args.path)) ? "---\nname: deploy\ndescription: ship it\ntags:\n  - ops\n---\n# Deploy\n\nRun the release pipeline." : "# stand-in\n\nfile text";
+      case "harness_read": return loadScene?.read(String(args.path)) ?? (/SKILL\.md$/.test(String(args.path)) ? "---\nname: deploy\ndescription: ship it\ntags:\n  - ops\n---\n# Deploy\n\nRun the release pipeline." : "# stand-in\n\nfile text");
       // Per-server views: the remote box answers like a deck-server older than this Deck.
       case "archive_list": {
         if (String(args.server).includes("build-box")) throw new Error("the server refused deck.archive.scan: not a deck machine method");

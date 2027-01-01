@@ -8,7 +8,7 @@ import type { Source } from "../sources";
 import ServerSections from "./ServerSections";
 import { DockHead } from "./SideDock";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, ChoiceGroup, createTip, cursorAfter, Dialog, digitPick, Icon, IconButton, Option } from "../ui";
+import { Badge, Button, ChoiceGroup, createTip, cursorAfter, Dialog, digitPick, Icon, IconButton, Option, StateIcon } from "../ui";
 
 /**
  * QUICKHACKS — harness entries (skills, commands) pinned as buttons on the
@@ -156,7 +156,7 @@ export default function QuickHacks(p: Props) {
           {...tip.handlers(about)} onClick={() => { tip.hide(); runStart(h, q.src); }}>
           <Show when={p.view !== "text"}><HackIcon icon={h.icon} size={p.view === "icons" ? "tile" : "line"} /></Show>
           <Show when={p.view !== "icons"}><span class="hk-n">/{h.name}</span></Show>
-          <Show when={facts().missing}><b class="hk-miss" aria-hidden="true">!</b></Show>
+          <Show when={facts().missing}><span class="hk-miss"><StateIcon state="warning" /></span></Show>
         </button>
         <Show when={p.view !== "icons"}>
           <div class="hk-ops"><IconButton size="compact" label="up" title="up" onClick={() => move(h, -1, q.shown())}><Icon name="action.up" /></IconButton><IconButton size="compact" label="down" title="down" onClick={() => move(h, 1, q.shown())}><Icon name="action.down" /></IconButton><IconButton variant="danger" size="compact" label={wording.quickhacks.unslotHint} title={wording.quickhacks.unslotHint} onClick={() => remove(h)}><Icon name="action.remove" /></IconButton></div>
@@ -204,7 +204,7 @@ function HackTip(p: { hack: Hack; facts: HackFacts }) {
   return (
     <div class="hk-tip">
       <div class="ht-head"><HackIcon icon={p.hack.icon} size="line" /><b>{p.facts.name}</b><Show when={p.facts.source}><span>{p.facts.source}</span></Show></div>
-      <Show when={p.facts.missing}><p class="ht-miss">! {wording.quickhacks.missing}</p></Show>
+      <Show when={p.facts.missing}><p class="ht-miss"><StateIcon state="warning" /> {wording.quickhacks.missing}</p></Show>
       <Show when={p.facts.description}><p>{p.facts.description}</p></Show>
       <Show when={p.facts.params}><div class="ht-params"><span>{wording.quickhacks.params}</span><code>{p.facts.params}</code></div></Show>
     </div>

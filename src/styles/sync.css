@@ -1,36 +1,62 @@
 /* LOADOUT SYNC. */
 /* HARNESS › SYNC: two machines' personal harness side by side (status, both hashes, action per row). */
-.hsync .arc-head{flex-wrap:wrap;row-gap:8px}
-.hsync .arc-head>*{white-space:nowrap;flex:none}
-.hsync .arc-head .hs-q{flex:0 1 220px;width:auto;min-width:120px}
-.hs-pair{display:flex;align-items:center;gap:6px}
-.hs-split{grid-template-columns:minmax(520px,58%) 14px minmax(0,1fr)}
+.hsync .arc-head .hs-q{flex:1 1 130px;max-width:240px;width:auto;min-width:120px}
+.hs-pair{display:flex;align-items:center;gap:6px;min-width:0;flex:0 1 auto}
+.hs-pair .asel{min-width:0;max-width:180px}
+.hs-do{display:flex;gap:var(--space-2);margin-left:auto}
+.hs-box{container:hs/inline-size;flex:1;min-height:0}
+.hs-split{height:100%;grid-template-columns:minmax(0,58%) 14px minmax(0,1fr);--hs:112px minmax(0,1fr) 62px 52px 52px 158px}
 .hs-sum{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 var(--space-2) 10px}
 .hs-sum>.micro{margin-right:8px}
-.hsync{--hs:126px minmax(0,1fr) 62px 66px 66px 150px}
-.hs-cols{display:grid;grid-template-columns:var(--hs);gap:8px;padding:0 8px 2px 30px;font-family:var(--font-mono);font-size:var(--size-caption);letter-spacing:var(--tracking-label);color:var(--text-muted);overflow:hidden;white-space:nowrap}
+/* One grid for the head and the rows. What the two machines hold is said by the status; the hashes are for who wants to be sure. */
+.hs-cols{display:grid;grid-template-columns:var(--hs);gap:8px;padding:0 8px 2px 18px;font-family:var(--font-mono);font-size:var(--size-caption);letter-spacing:var(--tracking-label);color:var(--text-muted);overflow:hidden;white-space:nowrap}
 .hs-cols>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.ss.hs-row{display:grid;grid-template-columns:var(--hs);gap:8px}
-.ss.hs-row.dim{opacity:.55}
-.hs-h{font-family:var(--font-mono);font-size:var(--size-meta);color:var(--text-muted);letter-spacing:var(--tracking-fine);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs-row.ui-row{display:grid;grid-template-columns:var(--hs);gap:8px;margin-top:var(--row-tree-gap);white-space:nowrap}
+.hs-row>.ui-badge{justify-self:start;max-width:100%}
+.hs-who{min-width:0;display:flex;flex-direction:column;justify-content:center}
+.hs-open{min-width:0;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;background:none;color:var(--entity-session);font:var(--weight-medium) var(--size-name-small)/var(--leading-dense) var(--font-display);letter-spacing:var(--tracking-label);text-align:left;cursor:pointer;outline:none}
+.hs-open::after{content:"";position:absolute;inset:0}
+.hs-open:focus-visible::after{outline:1px solid var(--focus-ring);outline-offset:-2px}
+.hs-row.sel .hs-open{color:inherit;font-weight:var(--weight-strong)}
+.hs-row.is-skip:not(.sel) .hs-open{color:var(--text-muted)}
+.hs-also{overflow:hidden;text-overflow:ellipsis;font-size:var(--size-caption);line-height:var(--leading-dense);color:var(--status-sync-there)}
+.hs-also.same{color:var(--status-sync-same)}
+.hs-row:has(.hs-also){padding-block:3px}
+.hs-h{font-family:var(--font-mono);font-size:var(--size-meta);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hs-h.on{color:var(--text-default)}
-.hs-act{display:block;padding:2px 6px;font-size:var(--size-meta-compact);letter-spacing:calc(var(--tracking-label) * .6);border:var(--border-hairline) solid var(--line-default);color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;user-select:none;text-align:center;transition:color .15s,border-color .15s,background .15s}
+.hs-act{position:relative;min-width:0;height:var(--control-height-compact);padding:0 6px;font:var(--size-meta-compact) var(--font-mono);background:none;border:var(--border-hairline) solid var(--line-default);color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;user-select:none;text-align:center}
 .hs-act.on{color:var(--c);border-color:var(--c)}
 .hs-act:hover{background:color-mix(in srgb,var(--c) 12%,transparent)}
-.hs-also{margin-left:10px;font-size:var(--size-caption);letter-spacing:calc(var(--tracking-label) * .4);color:var(--status-sync-there);text-transform:none;font-weight:400}
-.hs-also.same{color:var(--status-sync-same)}
-.ss.hs-row>.ui-badge{justify-self:start}
-.hs-same{margin:4px 0 8px 10px;font-family:var(--font-mono);font-size:var(--size-code-small);color:var(--text-muted);cursor:pointer}
+.hs-act:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+/* One scope: PERSONAL or a repository both machines have. */
+.hs-scope+.hs-scope{margin-top:var(--space-2)}
+.hs-hd{white-space:nowrap}
+.hs-hd .nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;background:none;color:var(--entity-repo);font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label);cursor:pointer}
+.hs-hd .nm:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+.hs-hd.personal .nm{color:var(--entity-personal)}
+.hs-hd .eq-path{flex:1 1 0}
+.hs-body{padding-left:8px}
+.hs-kind{margin-top:var(--space-1)}
+.hs-kind .lo-hd{min-height:28px}
+@container hs (max-width:1199px){
+  .hs-split{grid-template-columns:minmax(0,62%) 14px minmax(0,1fr);--hs:104px minmax(0,1fr) 62px 138px}
+  .hs-cols>:nth-child(4),.hs-cols>:nth-child(5),.hs-row>.hs-h{display:none}
+  .hs-row>.hs-h:last-child{display:block}
+}
+.hs-none{margin:var(--space-1) 0 var(--space-2) 10px;color:var(--text-muted);font-size:var(--size-text-small)}
+.hs-same{display:inline-flex;align-items:center;gap:6px;min-height:24px;margin:4px 0 8px 10px;padding:0;border:0;background:none;font-family:var(--font-mono);font-size:var(--size-code-small);color:var(--text-muted);cursor:pointer}
 .hs-same:hover{color:var(--text-accent)}
+.hs-same:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
 .hs-never{margin:14px 0 8px 10px;padding:var(--space-2) 0 0;border-top:var(--border-hairline) dashed var(--line-divider);color:var(--text-muted);font-size:var(--size-text-small)}
 .hs-never .hd{font-weight:var(--weight-strong);font-size:var(--size-label);letter-spacing:var(--tracking-label);color:var(--text-warning);margin-bottom:6px}
 .hs-never .k{display:inline-block;margin:2px 6px 2px 0;padding:0 6px;border:var(--border-hairline) solid var(--line-default);font-family:var(--font-mono);font-size:var(--size-meta);color:var(--text-default)}
 .hs-never .m{margin-top:6px}
-.hs-tri{display:grid;grid-template-columns:1fr 30px 1fr 30px 1fr;align-items:stretch;margin:4px 0 14px}
-.hs-tri .m{border:var(--border-hairline) solid var(--line-default);background:var(--surface-plate-quiet);padding:7px 10px;min-width:0}
+/* The object on both machines and as it was at the last sync: three columns, the changed side under its state's colour. */
+.hs-tri{display:grid;grid-template-columns:1fr 24px 1fr 24px 1fr;align-items:stretch;margin:4px 0 var(--space-3)}
+.hs-tri .m{border-top:2px solid var(--line-default);padding:5px 2px;min-width:0}
 .hs-tri .m .l{font-family:var(--font-mono);font-size:var(--size-caption);letter-spacing:var(--tracking-heading);color:var(--text-muted)}
-.hs-tri .m .n{font-weight:var(--weight-heavy);font-size:var(--size-name-small);letter-spacing:var(--tracking-label);color:var(--text-accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hs-tri .m .h{font-family:var(--font-mono);font-size:var(--size-figure);color:var(--text-default)}
+.hs-tri .m .n{font-weight:var(--weight-strong);font-size:var(--size-name-small);letter-spacing:var(--tracking-label);color:var(--text-accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs-tri .m .h{font-family:var(--font-mono);font-size:var(--size-code-small);color:var(--text-default)}
 .hs-tri .m .w{font-family:var(--font-mono);font-size:var(--size-meta-compact);color:var(--text-muted)}
 .hs-tri .m.base .n{color:var(--text-muted)}
 .hs-tri .m.ch{border-color:var(--c)}.hs-tri .m.ch .h{color:var(--c)}
@@ -50,12 +76,12 @@
 
 /* C X P G: which AI client uses the object */
 .hs-cl{display:flex;gap:3px;font-family:var(--font-mono);font-size:var(--size-caption);font-style:normal}
-.hs-cl i{font-style:normal;width:12px;text-align:center;color:var(--text-muted);opacity:.6}
-.hs-cl i.on{color:var(--text-accent);opacity:1}
-.hs-cl i.off{opacity:.35}
+.hs-cl i{font-style:normal;width:12px;text-align:center;color:var(--text-muted)}
+.hs-cl i.on{color:var(--text-accent)}
 .hs-clients{display:grid;gap:2px;margin:4px 0 10px}
-.hs-clients>div{display:grid;grid-template-columns:16px 96px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:var(--size-label-small);padding:3px 6px;border-left:var(--border-bar) solid var(--accent-primary);background:var(--surface-tint)}
-.hs-clients>div.off{border-left-color:var(--line-muted);opacity:.5}
+.hs-clients>div{display:grid;grid-template-columns:16px 92px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;font-size:var(--size-label-small);padding:3px 6px;border-left:var(--border-bar) solid var(--accent-primary);background:var(--surface-tint)}
+.hs-clients>div.off{border-left-color:var(--line-muted);background:none}
+.hs-clients>div.off>*{color:var(--text-muted)}
 .hs-clients b{font-family:var(--font-mono);color:var(--text-accent)}
 .hs-clients .w{font-family:var(--font-mono);font-size:var(--size-meta-compact);color:var(--text-default);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Needs attention: a server waits for a reboot, an update is there. */
