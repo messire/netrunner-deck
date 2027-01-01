@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MOST, STAY, aged, createNoticeBoard, raised, readError, type RaisedNotice, type NoticeEvent } from "./notices";
+import { MOST, STAY, aged, createNoticeBoard, raised, readError, type RaisedNotice, type NoticeEvent, placeOf } from "./notices";
 
 const ev = (o: Partial<NoticeEvent> = {}): NoticeEvent => ({ tone: "danger", source: "pull", text: "no such remote", ...o });
 const all = (...events: NoticeEvent[]) => events.reduce<RaisedNotice[]>((l, e, i) => raised(l, e, i + 1), []);
@@ -87,9 +87,32 @@ describe("the board's clock", () => {
     expect(b.list()).toEqual(["a"]);
     b.close(1); expect(b.list()).toEqual([]);
   });
+  it("one there is no room for does not age, and has its whole time once it is seen", () => {
+    const b = board();
+    b.raise(ev({ text: "a" })); b.raise(ev({ text: "b" })); b.away([1]); b.go(STAY.danger);
+    expect(b.list()).toEqual(["a"]); expect(b.clock()).toBe(false);
+    b.away([]); b.go(STAY.danger - 1); expect(b.list()).toEqual(["a"]);
+    b.go(1); expect(b.list()).toEqual([]);
+  });
   it("those about a place go when the user is there", () => {
     const b = board();
     b.raise(ev({ text: "a", of: "p1" })); b.raise(ev({ text: "b", of: "p2" })); b.about("p1");
     expect(b.list()).toEqual(["b"]);
+  });
+});
+
+describe("where the cards stand", () => {
+  const page = { left: 0, right: 750, top: 40, bottom: 670 }, free = { left: 310, right: 740, top: 150, bottom: 590 }, side = { left: 0, right: 310, top: 40, bottom: 670 };
+  const col = (right: number, n: number) => right - 12 - 346 * n;
+  const at = (o: Partial<Parameters<typeof placeOf>[0]>) => placeOf({ page, free, asks: [], side, ...o });
+  it("on a page without a pane at the lower right", () => expect(at({ free: null })).toEqual({ ...page, left: col(750, 2), low: true }));
+  it("under the pane's head, down to its state line or to the first question", () => {
+    expect(at({})).toEqual({ ...free, left: col(740, 1), low: false });
+    expect(at({ asks: [500, 330] })).toEqual({ ...free, left: col(740, 1), bottom: 330, low: false });
+  });
+  it("never under a dock that lies over the pane", () => expect(at({ page: { ...page, right: 700 } }).right).toBe(700));
+  it("a question that leaves no room sends them to the list of runs", () => {
+    for (const top of [290, -80]) expect(at({ asks: [top] })).toEqual({ ...side, low: true });
+    expect(at({ asks: [290], side: null }).bottom).toBe(290);
   });
 });

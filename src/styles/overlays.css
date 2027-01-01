@@ -22,10 +22,13 @@
 .arc-q{width:320px}
 .arc-q.wide{width:100%}
 
-/* The notices over the page (Notices.tsx), with room round them for their shadows, from under the chat's head. At most three; what is unfolded scrolls in itself and the
-   stack ends above the composer at its highest (180px and its bars). Under menus; out of sight while a dialog is open. */
-.notices{position:fixed;top:calc(var(--bar-title) + var(--bar-tabs) + 44px);right:var(--right);z-index:45;display:flex;flex-direction:column;gap:6px;box-sizing:border-box;width:min(364px,calc(100vw - var(--right)));padding:0 var(--space-3) var(--space-4);max-height:calc(100vh - var(--bar-title) - var(--bar-tabs) - var(--bar-keys) - 44px - 264px);overflow:hidden auto;scrollbar-width:none;pointer-events:none}
+/* The notices over the page (Notices.tsx gives the box they may stand in). From its right edge in a column; what does not fit goes into the next one at the left,
+   and out of sight where the box ends. Under menus; out of sight while a dialog is open. */
+.notices{container-type:size;position:fixed;z-index:45;display:flex;flex-flow:column wrap-reverse;align-content:flex-start;gap:6px;box-sizing:border-box;padding:6px 12px 6px 6px;overflow:hidden;pointer-events:none}
+.notices.low{justify-content:flex-end}
+/* What is being read keeps its place in sight. */
+.notices>:has(.ui-note-d){order:-1}
 .notices.under{visibility:hidden}
-.notices>*{flex:none;pointer-events:auto;animation:note-in .18s ease-out}
+.notices>*{flex:none;width:min(340px,100%);max-height:100%;pointer-events:auto;animation:note-in .18s ease-out}
 @keyframes note-in{from{opacity:0;transform:translateX(12px)}}
 @media (prefers-reduced-motion:reduce){.notices>*{animation:none}}

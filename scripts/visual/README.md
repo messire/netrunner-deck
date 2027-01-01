@@ -176,7 +176,7 @@ changed `@keyframes` body does not.
   so the panel has nothing to list (only the toggle state is captured).
 - Chat with a transcript read from disk (`window.__deckTranscript` hook), images / thumbnails, the
   image zoom veil, the drag-and-drop "DROP TO ATTACH" veil, compacted context ("MEMORY DEFRAG").
-- REBOOT dialog after a loadout sync and RIG CONTROL's reboot in progress; an update being installed.
+- RIG CONTROL's reboot in progress; an update being installed.
 - Running states of long jobs past their first moments (transfer / harness transfer progress and
   results, clone failing for a private repo, GitHub sign-in done).
 - The action error toast in the title bar, notifications, sounds.

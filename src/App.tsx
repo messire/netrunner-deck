@@ -1432,7 +1432,7 @@ export default function App() {
           warn: [rebootPending() && wording.title.rebootPending, updatePending() && wording.title.updates].filter(Boolean).join("\n"),
           pip: anyDown() ? "bad" : offered().some((s) => s.new) ? "new" : null }} />
 
-      <Notices list={notices.list} right={view() === "deck" ? STRIP + (dock().open ? hacksWidthRaw() : 0) : 0} onClose={board.close} onFold={board.unfold} onHold={board.hold} />
+      <Notices list={notices.list} right={view() === "deck" ? STRIP + (dock().open ? hacksWidthRaw() : 0) : 0} onClose={board.close} onFold={board.unfold} onHold={board.hold} onAway={board.away} />
       <Show when={view() === "harness"}>
         <HarnessView nodes={catalogNodes()} asked={askedItem()} onAsked={() => setAskedItem(null)} onTask={showTask} sources={harnessSources()} groups={groups()} onGroups={saveGroups} onRefresh={() => refetchHarness()} onPersonalMenu={harnessMenu} machines={syncMachines()} onApplied={harnessApplied} reposOf={(id) => (harnessOf(id) ?? []).filter((r) => !r.personal && r.exists).map((r) => ({ key: r.key, name: r.name, root: r.root }))} />
       </Show>

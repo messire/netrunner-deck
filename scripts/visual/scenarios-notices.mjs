@@ -17,13 +17,23 @@ const E = {
   done: { tone: "success", source: "tests @ herdr", text: "finished its turn", act: "OPEN", key: "b" },
   info: { tone: "info", source: "atlas", text: "pulling main…" },
 };
+const view = (n) => ({ click: `.titlebar .vtab:nth-of-type(${n})` });
+/** The harness in its SYNC mode, all of the first kind, APPLY. */
+const SYNC = { "deck.harness.mode": "sync" };
+const sync = [{ ...view(2), settle: 2000 }, { click: ".hsync .hs-body .lo-hd .ui-btn >> nth=0" }, { click: ".hsync .hs-do .v-primary" }];
 const S = (name, query = "", storage = CHAT, steps = [], o = {}) => ({ name, query, storage, steps, ...o });
 export const scenarios = [
   S("notice-three", "", CHAT, [raise(E.failed, E.failed, E.failed, E.done, E.ask)], { expect: ".ui-note" }),
   S("notice-lost", "", TERM, [raise(E.info, E.lost, E.done)], { expect: ".ui-note" }),
   S("notice-long", "", CHAT, [raise(E.long, E.ask, E.failed), { click: ".ui-note .ui-fold" }], { expect: ".ui-note-d" }),
   S("notice-dock", "", dock("quickhacks"), [raise(E.long, E.ask, E.done)], { expect: ".ui-note" }),
-  S("notice-view", "", {}, [{ click: ".titlebar .vtab:nth-of-type(3)" }, raise(E.failed, E.long), { focus: ".ui-note-x" }], { expect: ".ui-note" }),
+  S("notice-view", "", {}, [view(3), raise(E.failed, E.long), { focus: ".ui-note-x" }], { expect: ".ui-note" }),
   S("notice-over-dialog", "", TERM, [{ click: ".tabs .tab.add" }, raise(E.failed)], { expect: ".dlgbox" }),
   S("alert-delete", "?constructs=life", dock("constructs"), [{ rightClick: '[data-bot="vps|bot-atlas"]' }, { click: ".menu .menu-item >> nth=-1", settle: 800 }], { expect: ".dlgbox.t-danger" }),
+  S("notice-telemetry", "", {}, [view(5), raise(E.failed, E.long, E.done)], { expect: ".ui-note" }),
+  // SYNC's question and what follows it; a node that does not answer.
+  S("sync-confirm", "?xfer=1", SYNC, sync, { expect: ".dlgbox.xfer .hs-plan" }),
+  S("sync-reboot", "?xfer=1", SYNC, [...sync, { click: ".dlgbox.xfer .v-primary", settle: 3000 }], { expect: ".rig-dlg" }),
+  S("sync-rebooting", "?xfer=1", SYNC, [...sync, { click: ".dlgbox.xfer .v-primary", settle: 3000 }, { click: ".rig-dlg .v-primary" }], { expect: ".rig-dlg .rebooting" }),
+  S("node-error", "", {}, [{ press: "Control+," }, { click: ".prefs .pnav a >> nth=0" }, { click: ".prefs .ui-btn.v-primary >> nth=-1" }, { fill: ".addhost input >> nth=0", value: "dev" }, { fill: ".addhost input >> nth=1", value: "down.example.com" }, { press: "Enter", settle: 1500 }], { expect: ".addhost .herr" }),
 ];

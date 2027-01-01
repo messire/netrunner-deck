@@ -50,9 +50,9 @@ export function raised(list: readonly RaisedNotice[], e: NoticeEvent, id: number
   return [...rest, card];
 }
 
-/** Pure. The list after `ms` more, without those whose time is over; an unfolded card does not age. */
-export const aged = (list: readonly RaisedNotice[], ms: number): RaisedNotice[] =>
-  list.map((c) => (c.open ? c : { ...c, left: c.left - ms })).filter((c) => c.left > 0);
+/** Pure. The list after `ms` more, without those whose time is over; an unfolded card does not age, nor one there is no room for (`away`). */
+export const aged = (list: readonly RaisedNotice[], ms: number, away: ReadonlySet<number> = new Set()): RaisedNotice[] =>
+  list.map((c) => (c.open || away.has(c.id) ? c : { ...c, left: c.left - ms })).filter((c) => c.left > 0);
 
 /** Longer than this, or of several lines: the card shows the beginning and unfolds the rest. */
 const SHORT = 150;
@@ -78,11 +78,12 @@ const timer = (work: () => void, ms: number) => { const t = setTimeout(work, ms)
 export function createNoticeBoard(io: BoardIO) {
   const later = io.later ?? timer, now = io.now ?? Date.now;
   const held = new Set<string>();
+  let away: ReadonlySet<number> = new Set();
   let list: RaisedNotice[] = [], id = 0, since = now(), stop: (() => void) | undefined;
   /** Takes the time that went by off the cards, changes them, and sets the clock to the next that ends. */
   function change(to: (l: RaisedNotice[]) => RaisedNotice[]) {
     const at = now(), before = list;
-    const was = held.size ? list : aged(list, at - since);
+    const was = held.size ? list : aged(list, at - since, away);
     since = at;
     list = to(was);
     wake();
@@ -90,7 +91,7 @@ export function createNoticeBoard(io: BoardIO) {
   }
   function wake() {
     stop?.(); stop = undefined;
-    const due = list.filter((c) => !c.open).map((c) => c.left);
+    const due = list.filter((c) => !c.open && !away.has(c.id)).map((c) => c.left);
     if (due.length && !held.size) stop = later(() => change((l) => l), Math.max(0, Math.min(...due)));
   }
   return {
@@ -106,6 +107,37 @@ export function createNoticeBoard(io: BoardIO) {
       if (on) held.add(who); else held.delete(who);
       wake();
     },
+    /** Those that do not fit now: their time begins, or goes on, when they are seen. */
+    away: (ids: readonly number[]) => {
+      if (ids.length === away.size && ids.every((x) => away.has(x))) return;
+      change((l) => l);
+      away = new Set(ids);
+      wake();
+    },
     stop: () => stop?.(),
   };
+}
+
+export interface Box { left: number; right: number; top: number; bottom: number }
+/** Where the cards stand, px of the window: `low` ones rest on the lower edge. */
+export interface Place extends Box { low: boolean }
+/** A column of cards with its gap, the edge beside them, and the height of a card with its text and buttons, px (overlays.css). */
+const COLUMN = 346, EDGE = 12, HIGH = 148;
+
+/**
+ * Pure. Where the cards may stand. Over a chat or a terminal: under the pane's head, down to what is to be answered
+ * there or to the composer, where old lines are. Is too little left (a long question), on the lower edge
+ * of the list of runs. On a page without a pane: the lower right, above the key bar.
+ * `page`: between the bars, without the dock. `free`: the pane's body without its head, composer and
+ * state line. `asks`: the tops of the cards that wait for an answer.
+ */
+export function placeOf(x: { page: Box; free: Box | null; asks: readonly number[]; side: Box | null }): Place {
+  const { page, free, side } = x;
+  // Whole columns only: what does not fit is out of sight, not cut.
+  const columns = (b: Box): Box => ({ ...b, left: Math.max(b.left, b.right - EDGE - COLUMN * Math.max(1, Math.floor((b.right - b.left - EDGE) / COLUMN))) });
+  if (!free) return { ...columns(page), low: true };
+  const right = Math.min(free.right, page.right);
+  const bottom = Math.min(free.bottom, ...x.asks.map((top) => Math.max(top, free.top)));
+  if (bottom - free.top >= HIGH || !side) return { ...columns({ left: free.left, right, top: free.top, bottom }), low: false };
+  return { ...columns(side), low: true };
 }
