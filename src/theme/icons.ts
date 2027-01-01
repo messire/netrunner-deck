@@ -5,7 +5,8 @@
  * QUICKHACKS pictures. So a theme switch changes the hand, never the meaning.
  *
  * - `nav.*` outlines: where one goes; `action.*` silhouettes: what a press does;
- *   `state.*` plain shapes: what is known of a run, a bot, a task, a link.
+ *   `state.*` plain shapes: what is known of a run, a bot, a task, a link;
+ *   `bot.*` outlines: what sets a bot to work.
  * - Lines stand on half pixels and silhouettes on whole ones, so 16 px is crisp; 20 and 24 scale it.
  * - Only `M L H V C Z`, absolute: a family's brush reads the outline (src/theme/themes/zen/ink.ts).
  */
@@ -72,6 +73,13 @@ export const OUTLINES = {
   "nav.file": { line: "M3.5 1.5H9.5L12.5 4.5V14.5H3.5ZM6 8.5H10M6 11.5H10" },
   "nav.fold": { line: "M5.5 3.5L10 8L5.5 12.5" },
   "nav.filter": { line: "M1.5 2.5H14.5L9.5 8.5V13.5L6.5 11.5V8.5Z" },
+
+  // What sets a bot to work: a period, a calendar, a line it listens to, an event; a chat that wakes itself.
+  "bot.interval": { line: `${ring(8, 8, 6.5)}M7.5 4V8.5H11` },
+  "bot.cron": { line: "M1.5 3.5H14.5V14.5H1.5ZM1.5 6.5H14.5M4.5 1V3.5M11.5 1V3.5M4 9.5H6M9.5 9.5H11.5M4 12H6" },
+  "bot.live": { line: [[3.5, 45], [6.5, 45]].map(([r, a]) => arc(8, 8, r, -a, a) + arc(8, 8, r, 180 - a, 180 + a)).join(""), fill: ring(8, 8, 1.5) },
+  "bot.event": { line: "M3.5 11.5V7C3.5 4 5.5 2 8 2C10.5 2 12.5 4 12.5 7V11.5M1.5 11.5H14.5M6.5 14.5H9.5" },
+  "bot.chat": { line: "M1.5 2.5H14.5V11.5H8L4.5 14.5V11.5H1.5ZM4.5 5.5H11.5M4.5 8.5H9" },
 
   "action.close": { line: "M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5" },
   "action.remove": { fill: "M6 1H10V2H14V4H2V2H6ZM3 5H13L12 15H4ZM6 7H7V13H6ZM9 7H10V13H9Z" },

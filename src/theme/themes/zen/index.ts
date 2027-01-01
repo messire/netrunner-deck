@@ -16,7 +16,7 @@ import { iconSet } from "../../icons";
 import { quickhackArt } from "../../quickhackIcons";
 import { ink } from "./ink";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
-import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../../shared";
+import { DECK_PAGE, DECK_TYPE, NO_BRUSH, PLAIN_CARD } from "../../shared";
 import { inkEdge, ruleBar, ruleSide, strokeActive, strokeHeading, type StrokeShape } from "./strokes";
 import { ruleConnector, ruleTab } from "./lines";
 
@@ -491,6 +491,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "row-fill-hover": a("ink", dark ? ".08" : ".07"),
     "row-fill-selected": a("vermilion-soft", dark ? ".2" : ".15"),
     "row-line": "transparent",
+    ...PLAIN_CARD,
     "row-line-selected": "transparent",
     "row-edge": dark ? p("vermilion-soft") : p("vermilion"),
     "row-edge-width": "4px",

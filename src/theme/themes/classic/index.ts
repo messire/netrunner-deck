@@ -15,7 +15,7 @@
 import { iconSet } from "../../icons";
 import { quickhackArt } from "../../quickhackIcons";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
-import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../../shared";
+import { DECK_PAGE, DECK_TYPE, NO_BRUSH, PLAIN_CARD } from "../../shared";
 import { workingGlyph } from "./icons";
 
 /** Every colour a variant uses, by name; both palettes have the same names. */
@@ -376,6 +376,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     ...DECK_PAGE,
     // brush, marks, panels, key: the plain family's slots, then Classic's own pictures and frames
     ...NO_BRUSH,
+    ...PLAIN_CARD,
     "tab-current-fill": p("bg-0"),
     "tab-current-ink": p("ink-strong"),
     "view-current-fill": p("bg-0"),

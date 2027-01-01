@@ -253,10 +253,15 @@ export const TOKEN_GROUPS = {
    * rest; the pointer gives a weak fill; selected is a weak fill and an edge at the left (`row-edge*`: a
    * strip as high as the row, or a short seal). The chosen RUN alone is a whole plate (`run-fill-selected`).
    * `line-divider` parts nested data, level 3, which has no box at all.
+   * A row of a thing with a life of its own, a bot, may be a compact card (`card-*`, #252): a contour with
+   * its cut corner and a tile with the picture of its kind (`card-kind`: `none` or `grid`). Without one the
+   * state's sign stands alone at the first line (`card-mark`: 16px, `card-mark-rows`: `auto`).
    */
   row: {
     "row-fill": "paint", "row-fill-hover": "paint", "row-fill-selected": "paint", "row-line": "color", "row-line-selected": "color",
     "row-edge": "color", "row-edge-width": "length", "row-edge-height": "length", "row-ink-selected": "color", "line-divider": "color",
+    "card-fill": "paint", "card-line": "color", "card-cut": "length", "card-pad": "length", "card-gap": "length",
+    "card-mark": "length", "card-mark-rows": "any", "card-kind": "any", "card-kind-fill": "color", "card-kind-line": "color", "card-kind-ink": "color",
     "choice-fill": "color", "choice-line": "color", "choice-ink": "color"
   },
   /** KeyButton (#38): a key cap and its action, [ENTER] SEND (docs/ui.md › KeyButton). */

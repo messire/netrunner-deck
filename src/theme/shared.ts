@@ -4,6 +4,7 @@
  *
  * - `DECK_TYPE`: Deck's type scale and control metrics (Netrunner Dark's; densities of #233).
  *   A family with other type changes roles, not numbers in CSS (docs/theming.md › Type and geometry).
+ * - `PLAIN_CARD`: a bot is a row like any other, not a card (#252).
  * - `NO_BRUSH`: no brushwork. Masks and strokes are `none`, the role fills read the roles they
  *   always were, and the backdrops sit where Netrunner's pictures sit.
  */
@@ -67,4 +68,10 @@ export const NO_BRUSH = {
   "key-cap-cut": "3px", "key-cap-mask": "none", "key-cap-tilt": "0deg", "key-mask": "none",
   // the chat's field (#55) has no frame of its own; no quota ring (#56)
   "composer-field": "none", "quota-enso": "none", "quota-enso-size": "0px", "quota-enso-track": "transparent",
+} as const satisfies Part;
+
+/** A bot where the family has no cards (#252): a plain row, the state's sign alone, no picture of its kind. */
+export const PLAIN_CARD = {
+  "card-fill": "var(--row-fill)", "card-line": "var(--row-line)", "card-cut": "var(--cut-row)", "card-pad": "3px", "card-gap": "var(--row-tree-gap)",
+  "card-mark": "16px", "card-mark-rows": "auto", "card-kind": "none", "card-kind-fill": "transparent", "card-kind-line": "transparent", "card-kind-ink": "var(--text-muted)",
 } as const satisfies Part;

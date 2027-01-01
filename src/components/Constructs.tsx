@@ -6,13 +6,14 @@ import { Archive, KeptBox, MigrationBox, type Kept } from "./BotArchive";
 import { DecisionBox, Decisions } from "./BotDecisions";
 import { Details, type Part } from "./BotDetails";
 import type { Constructs as Store } from "../constructStore";
-import { GROUPS, aimAt, brokenOf, doubtOf, does, groupOf, lastOf, lifeOf, mainAct, needsUser, newConstructText, parseDoubt, parsePeriod, periodOf, placed, plain, slotsOf, span, strayed, type Act, type Aim, type Doubt, type Group, type Placed } from "../constructs";
+import { GROUPS, aimAt, brokenOf, doubtOf, does, groupOf, lastOf, lifeOf, mainAct, needsUser, newConstructText, parseDoubt, parsePeriod, periodOf, placed, plain, slotsOf, span, strayed, type Act, type Aim, type Doubt, type Group, type Placed, type Trigger } from "../constructs";
 import { waiting, type Decision } from "../decisions";
 import { NotConfirmed } from "../node";
 import { kept, snapshot } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { BOT_STATE, Button, CardActions, ChoiceGroup, Dialog, FoldIcon, Icon, IconButton, Notice, Option, StateIcon } from "../ui";
+import type { IconKey } from "../theme/icons";
 import PromptBox from "./PromptBox";
 
 const FOLDED = "deck.constructs.folded";
@@ -43,6 +44,8 @@ interface Props {
 type View = "list" | "decisions" | "archive";
 /** Px on a card: the least of a node's name with its gap, and the fold's button (`.ct-w`, `.ct-s` in dock.css). */
 const NODE_ROOM = 42, FOLD_ROOM = 26;
+/** What sets a bot to work, as a picture; its words stand in the card's second line. */
+const KIND: Record<Trigger["kind"], IconKey> = { interval: "bot.interval", cron: "bot.cron", live: "bot.live", event: "bot.event" };
 /** The card last opened and the unfolded ones (`Placed.id`): they outlive the closed panel, not the window. */
 const [chosen, setChosen] = createSignal<string | null>(null);
 const [unfolded, setUnfolded] = createSignal<Record<string, boolean>>({});
@@ -186,8 +189,8 @@ export default function Constructs(p: Props) {
     /** The node, where the name took its place. */
     const node = () => (room()?.name ? `${q.x.node.name} · ` : "");
     return (
-      <article class={`ct ui-row is-${state()}`} classList={{ sel: chosen() === q.x.id, open: isOpen(), "is-tall": isOpen(), "is-success": state() === "active" && !asks(), "is-attention": asks() && !failed(), "is-error": failed() }} data-bot={q.x.id} aria-label={`${b().name} · ${w().groups[state()]}`} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
-        <span class="ct-seal"><StateIcon state={asks() ? "input" : BOT_STATE[state()]} /></span>
+      <article class={`ct ui-row is-card is-${state()}`} classList={{ sel: chosen() === q.x.id, open: isOpen(), "is-tall": isOpen(), "is-success": state() === "active" && !asks(), "is-attention": asks() && !failed(), "is-error": failed() }} data-bot={q.x.id} aria-label={`${b().name} · ${w().groups[state()]}`} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
+        <span class="ct-seal"><span class="ct-kind"><Icon name={b().chat ? "bot.chat" : KIND[b().trigger.kind] ?? "bot.event"} size={20} /></span><StateIcon state={asks() ? "input" : BOT_STATE[state()]} /></span>
         <button type="button" class="ct-main" aria-describedby={says} onClick={() => press(q.x, "details")} title={[`${b().name} · ${q.x.node.name}`, period(), lastOf(q.x, now()), b().about].filter(Boolean).join("\n")}>
           <b class="ct-n">{b().name}</b><Show when={!room()?.name}><span class="ct-w">{q.x.node.name}</span></Show>
         </button>

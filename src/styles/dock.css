@@ -22,7 +22,7 @@
 /* its ring stands beside the plate's edge, not on it */
 .dock-tab.on:focus-visible{outline-color:var(--dock-current-ink);outline-offset:-6px}
 /* CONSTRUCTS and tasks: groups that fold, a row each (#76, #239) */
-.hk-list.ct-list{gap:var(--row-tree-gap)}
+.hk-list.ct-list{gap:var(--card-gap)}
 .ct-list>:is(.ct-group+.ct-group,.ct+.ct-gh,.dc+.ct-group,.ct-report+.ct-gh){margin-top:var(--space-1)}
 .ct-group{display:flex;flex-direction:column;gap:var(--row-tree-gap)}
 .ct-gh{flex:none;display:flex;align-items:center;gap:6px;border:0;background:var(--stroke-heading) left 2px bottom/45% 3px no-repeat;min-height:24px;padding:0 var(--space-2) 0 var(--space-1);color:var(--text-label);cursor:pointer;font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-align:left}
@@ -31,9 +31,14 @@
 .ct-gh:focus-visible,.ct-fold:focus-visible,.ct-broken:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
 .ct-gh.is-failed{color:var(--text-danger)}
 /* A bot: name and node, its button and menu, one quiet line; the rest unfolds. Its state is the edge and the sign. */
-.ct{flex:none;display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:0 6px;padding:3px var(--space-1) 3px 10px}
+.ct{flex:none;display:grid;grid-template-columns:var(--card-mark) minmax(0,1fr) auto;align-items:center;gap:0 6px;padding:var(--card-pad) var(--space-1) var(--card-pad) 10px}
 .ct.is-unknown,.ct.is-stopped{color:var(--text-muted)}
-.ct-seal{display:grid;place-items:center;height:24px}
+.ct-seal{grid-area:1/1;grid-row:var(--card-mark-rows);align-self:start;display:grid;place-items:center;height:max(24px,var(--card-mark))}
+.ct:not(.open)>.ct-seal{align-self:center}
+.ct-seal>*{grid-area:1/1}
+/* the picture of its kind keeps clear of the state's sign, which goes to the tile's corner by what the tile is wider */
+.ct-kind{display:var(--card-kind);place-items:start;box-sizing:border-box;width:100%;height:100%;padding:3px;background:var(--card-kind-fill);border:var(--border-hairline) solid var(--card-kind-line);color:var(--card-kind-ink)}
+.ct-seal>.ui-state{translate:calc((var(--card-mark) - 16px) / 2) calc((var(--card-mark) - 16px) / 2)}
 .ct-main{display:flex;align-items:baseline;gap:6px;min-width:0;border:0;background:none;padding:0;text-align:left;color:inherit;cursor:pointer;font:inherit;outline:none}
 /* the whole card opens its details; what lies on it keeps its own press */
 .ct-main::after{content:"";position:absolute;inset:0}

@@ -328,6 +328,7 @@ action came to.
 | `nav.settings`, `nav.search`, `nav.quickhacks`, `nav.constructs`, `nav.tasks`, `nav.daemons`, `nav.bookmark` | the other places | `⚙`, `⌕`, `⚡`, dock drawings, `★` |
 | `nav.nodes`, `nav.identities`, `nav.providers`, `nav.models`, `nav.consumers`, `nav.sources` | what TELEMETRY groups by | words alone |
 | `nav.folder`, `nav.branch`, `nav.file` | a main worktree, a worktree of a branch, a file | diamond, `⎇`, `▤` |
+| `bot.interval`, `bot.cron`, `bot.live`, `bot.event`, `bot.chat` | what sets a bot to work: a period, a calendar, a line it listens to, an event, a chat that wakes itself | words alone |
 | `action.close`, `action.remove` | close, take away | `✕`, `×` |
 | `action.add`, `action.less` | add, less | `+`, `−` |
 | `action.refresh`, `action.play`, `action.edit`, `action.reply`, `action.copy`, `action.check` | do that | `↻`, `▶`, `✎`, `↩`, `⧉`, `✓` |
