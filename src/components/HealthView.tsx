@@ -1,15 +1,15 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { inTauri, invoke } from "../tauri";
 import { labelOf, type ServerView } from "../servers";
 import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
-import { Badge, Button, ChoiceGroup, Icon, Notice, Region, RegionTitle, StateIcon, Tag } from "../ui";
+import { Badge, Button, ChoiceGroup, Icon, Notice, Region, RegionTitle, Scale, StateIcon, Tag } from "../ui";
 import {
-  CALL_PARTS, DASH, LATE_MS, RANGES, RANGE_IDS, alternatives, callRows, clock, colAbout, colName, coverOf, coverText, eventText, failedText, factText, figure, freshFinding, groupName, ioOf, markOf, placeName, procName, seenUntil, sentence, span, stateOf, topRows, verdictOf, whyNone,
-  type By, type CallRow, type NameOf, type Range,
+  CALL_PARTS, DASH, LATE_MS, RANGES, RANGE_IDS, alternatives, callRows, clock, colAbout, colName, coverOf, coverText, eventText, failedText, factText, figure, freshFinding, groupName, ioOf, markOf, placeName, procName, readingsOf, seenUntil, sentence, sideAt, span, stateOf, topRows, verdictOf, whyNone,
+  type By, type CallRow, type NameOf, type Range, type Reading,
 } from "../health";
 import { createHealth, type HealthTransport } from "../healthLoad";
-import type { Finding, Proc, Shown, StationState, View } from "../health-rpc";
+import type { Finding, Place, Proc, StationState, View } from "../health-rpc";
 import { HealthCharts, MarkShape } from "./HealthCharts";
 import "../health.css";
 
@@ -70,8 +70,10 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
   const w = () => wording.health;
 
   // ---- parts ---------------------------------------------------------------------------------------------
-  const Fig = (q: { v: View; f: Shown }) => (
-    <span class="hl-fact" title={colAbout(q.f.col)}><small>{colName(q.f.col)}</small><b title={q.f.value == null ? whyNone(coverOf(q.v, q.f.side), q.f.col) : undefined}>{figure(q.f.col, q.f.value)}</b></span>
+  const Fig = (q: { v: View; f: Reading }) => (
+    <div class="hl-fact" classList={{ hot: q.f.hot, old: !q.f.fresh, part: q.f.pct !== undefined }} title={q.f.value === null ? whyNone(coverOf(q.v, q.f.side), q.f.col === "mem_used_pm" ? "mem_avail_mib" : q.f.col) : [factText({ ...q.f, value: q.f.value }), colAbout(q.f.col)].filter(Boolean).join(": ")}>
+      <small>{q.f.pct === undefined ? colName(q.f.col) : q.f.col === "mem_used_pm" ? w().by.rss : w().by.cpu}</small><Show when={q.f.pct !== undefined}><Scale pct={q.f.pct!} /></Show><b>{figure(q.f.col, q.f.value)}</b>
+    </div>
   );
   const Found = (q: { f: Finding; v: View }) => {
     const fresh = () => q.f.ended !== null || freshFinding(q.v, q.f, late());
@@ -93,13 +95,16 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
   };
   const answerState = (): StationState => ({ found: "bad", seen: "unknown", clear: "ok", partly: "unknown", unclear: "slow", unknown: "unknown" } as const)[verdict()!.kind];
 
-  const Answer = (q: { v: View }) => (
-    <div class="hl-answer ui-region" role="status">
-      <div class="tm-total">
+  /** What is the matter, where on the way, and why: one block, the way always at the same place. */
+  const Now = (q: { v: View }) => (
+    <div class="hl-answer ui-region">
+      <div class="hl-verdict" role="status">
         <StateIcon state={MARK[answerState()]} /><b class={answerState()}>{answer()}</b>
         <small>{verdict()!.why.length ? verdict()!.why.join(" · ") : verdict()!.kind === "clear" ? w().clearNote : ""}</small>
+        <Show when={!inTauri}><Tag>{w().demo}</Tag></Show>
       </div>
-      <Show when={verdict()!.now.length}><ul><For each={verdict()!.now}>{(f) => <Found f={f} v={q.v} />}</For></ul></Show>
+      <Chain v={q.v} />
+      <Show when={verdict()!.now.length}><ul role="status"><For each={verdict()!.now}>{(f) => <Found f={f} v={q.v} />}</For></ul></Show>
       <Show when={verdict()!.earlier.length}>
         <div class="hl-earlier"><span class="micro">{w().earlier}</span><Show when={verdict()!.earlier.length > FEW}><Button size="compact" variant="quiet" aria-expanded={all()} onClick={() => setAll(!all())}>{all() ? w().showLess : w().showMore(verdict()!.earlier.length - FEW)}</Button></Show></div>
         <ul><For each={all() ? verdict()!.earlier : verdict()!.earlier.slice(0, FEW)}>{(f) => <Found f={f} v={q.v} />}</For></ul>
@@ -107,17 +112,25 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
     </div>
   );
 
+  /** How fresh a station's figures are. The queues go by the link beside them: its gaps are told there. */
+  const Fresh = (q: { v: View; place: Place }) => (
+    <Show when={coverOf(q.v, sideAt(q.place))}>{(c) => {
+      const x = () => coverText(c(), by()), old = () => c().stale || late();
+      return <p class="hl-fresh" classList={{ bad: x().bad || late() }} title={`${w().cover}: ${x().text}`}><Show when={old()}><Badge size="compact" tone="warning">{w().old}</Badge></Show><span>{x().age}</span><Show when={q.place !== "queues" && x().gaps}>{(gaps) => <span class="hl-gaps">{gaps()}</span>}</Show></p>;
+    }}</Show>
+  );
   const Chain = (q: { v: View }) => (
     <ol class="hl-chain" aria-label={w().chain}>
-      <For each={q.v.chain}>{(s) => {
-        const state = () => stateOf(q.v, s.place, late());
+      <Index each={q.v.chain.map((s) => s.place)}>{(place) => {
+        const state = () => stateOf(q.v, place(), late());
         return (
-          <li class={`hl-station ${state()}`} title={w().placeHint[s.place]}>
-            <div class="hl-st-head"><StateIcon state={MARK[state()]} /><b>{placeName(s.place)}</b><span>{w().state[state()]}</span></div>
-            <div class="hl-facts"><For each={s.facts.slice(0, 2)} fallback={<span class="hl-fact"><small>{w().noneYet}</small><b>{DASH}</b></span>}>{(f) => <Fig v={q.v} f={f} />}</For></div>
+          <li class={`hl-station ${state()}`}>
+            <div class="hl-st-head" title={w().placeHint[place()]}><StateIcon state={MARK[state()]} /><b>{placeName(place())}</b><span>{w().state[state()]}</span><i aria-hidden="true" /></div>
+            <Index each={readingsOf(q.v, place(), late())} fallback={<div class="hl-fact old"><small>{w().noneYet}</small><b>{DASH}</b></div>}>{(f) => <Fig v={q.v} f={f()} />}</Index>
+            <Fresh v={q.v} place={place()} />
           </li>
         );
-      }}</For>
+      }}</Index>
     </ol>
   );
 
@@ -127,18 +140,17 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
       const v = col === "io" ? ioOf(x) : x[col];
       return [figure(col === "io" ? "rd_bs" : col, v), v === null ? whyNone(coverOf(q.v, side()), col === "io" ? "rd_bs" : col) : undefined];
     };
-    const Cell = (z: { x: Proc; col: "cpu_pm" | "rss_kib" | "io"; main: boolean }) => <span role="cell" classList={{ "tm-main": z.main }} title={cell(z.x, z.col)[1]}>{cell(z.x, z.col)[0]}</span>;
+    const Cell = (z: { x: Proc; col: "cpu_pm" | "rss_kib" | "io"; main: boolean }) => <span role="cell" classList={{ "hl-main": z.main }} title={cell(z.x, z.col)[1]}>{cell(z.x, z.col)[0]}</span>;
     return (
-      <Region class="hl-top" title={w().top}>
-        <div class="ui-bar">
+      <Region class="hl-top" title={w().top} actions={<>
           <ChoiceGroup size="compact" label={w().topWhere} value={side()} onChange={setSide} items={[{ id: "node", label: w().place.server, title: nodeName() }, { id: "desk", label: w().place.desk }]} />
           <ChoiceGroup size="compact" label={w().topBy} value={sort()} onChange={setSort} items={(["cpu", "rss", "io"] as const).map((id) => ({ id, label: w().by[id] }))} />
-        </div>
+      </>}>
         <Show when={topRows(top(), sort()).length} fallback={<p class="micro">{w().noTop}</p>}>
           <div class="hl-table" role="table" aria-label={w().top}>
-            <div class="hl-tr hl-th" role="row"><span role="columnheader">{w().topWho}</span><For each={["cpu", "rss", "io"] as const}>{(id) => <span role="columnheader" aria-sort={sort() === id ? "descending" : undefined} title={w().topNote[id]}>{w().by[id]}{sort() === id ? <> <Icon name="action.down" /></> : ""}</span>}</For></div>
+            <div class="hl-tr ui-tr is-head" role="row"><span role="columnheader">{w().topWho}</span><For each={["cpu", "rss", "io"] as const}>{(id) => <span role="columnheader" aria-sort={sort() === id ? "descending" : undefined} title={w().topNote[id]}>{w().by[id]}{sort() === id ? <> <Icon name="action.down" /></> : ""}</span>}</For></div>
             <For each={topRows(top(), sort()).slice(0, 8)}>{(x) => (
-              <div class="hl-tr" role="row">
+              <div class="hl-tr ui-tr" role="row">
                 <span role="cell" class="hl-who" title={`${procName(x, side(), nameOf)} · ${w().procs(x.procs)}`}><Show when={x.kind === "agent"}><small>{w().agent}</small></Show><span>{procName(x, side(), nameOf)}</span></span>
                 <Cell x={x} col="cpu_pm" main={sort() === "cpu"} /><Cell x={x} col="rss_kib" main={sort() === "rss"} /><Cell x={x} col="io" main={sort() === "io"} />
               </div>
@@ -172,15 +184,15 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
       <Region class="hl-calls" title={w().calls} meta={<>{w().callsNote} · {w().outbox}: {q.v.queues.filter((x) => x.n).map((x) => w().outboxOf(w().prio[x.prio] ?? String(x.prio), figure("x_bytes", x.bytes), figure("x_ms", x.oldest_ms))).join(" · ") || w().outboxNone}</>}>
         <Show when={rows().length} fallback={<p class="micro">{w().noCalls}</p>}>
           <div class="hl-table wide" role="table" aria-label={w().calls}>
-            <div class="hl-tr hl-th" role="row">
+            <div class="hl-tr ui-tr is-head" role="row">
               <span role="columnheader">{w().heads.group}</span><span role="columnheader">{w().heads.n}</span><span role="columnheader" title={w().p95Hint} aria-sort="descending">{w().heads.p95} <Icon name="action.down" /></span>
               <For each={CALL_PARTS}>{(part) => <span role="columnheader" title={w().partHint[part]}>{w().part[part]}</span>}</For><span role="columnheader">{w().heads.bad}</span>
             </div>
             <For each={rows()}>{(r) => (
-              <div class="hl-tr" role="row">
+              <div class="hl-tr ui-tr" role="row">
                 <span role="cell" class="hl-who"><span>{groupName(r.group)}</span></span>
                 <span role="cell">{r.n.toLocaleString("en-US")}</span>
-                <span role="cell" classList={{ "tm-main": r.p95 !== null, few: r.p95 === null }}>{r.p95 === null ? w().tooFew : figure("x_us", r.p95)}</span>
+                <span role="cell" classList={{ "hl-main": r.p95 !== null, few: r.p95 === null }}>{r.p95 === null ? w().tooFew : figure("x_us", r.p95)}</span>
                 <For each={CALL_PARTS}>{(part) => <span role="cell" class="hl-share" classList={{ most: r.most === part, zero: !share(r, part) }} style={{ "--part": `${share(r, part) ?? 0}%` }} title={hint(r, part)}>{pc(share(r, part))}</span>}</For>
                 <span role="cell" classList={{ bad: !!failedText(r) }}>{failedText(r) || "0"}</span>
               </div>
@@ -201,7 +213,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
         </Show>
         <span class="sp" />
         <ChoiceGroup label={w().range} value={p.range} onChange={p.onRange} items={RANGE_IDS.map((id) => ({ id, label: w().ranges[id] }))} />
-        <Button class="hl-detail" variant={until() !== null ? "primary" : "secondary"} aria-pressed={until() !== null} disabled={asking() || view()?.support !== "yes" || !view()?.connected} title={until() !== null ? w().detailOff : w().detailHint} onClick={() => void detail()}>
+        <Button class="hl-detail" aria-pressed={until() !== null} disabled={asking() || view()?.support !== "yes" || !view()?.connected} title={until() !== null ? w().detailOff : w().detailHint} onClick={() => void detail()}>
           {until() !== null ? w().detailOn(clock(until()!, RANGES["1h"])) : w().detail}
         </Button>
       </div>
@@ -214,16 +226,10 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
             <Show when={v().support === "yes"} fallback={
               <div class="hl-none"><Notice tone="warning"><Show when={v().support === "old"} fallback={w().away}><b>{w().tooOldTitle}</b><br />{w().tooOld}</Show></Notice></div>
             }>
-              <div class="hl-cover micro" role="group" aria-label={w().cover}>
-                <For each={v().cover}>{(c) => { const x = () => coverText(c, by()); return <span classList={{ bad: x().bad || late() }}><b>{w().side[c.side]}</b> {x().text}<Show when={c.stale || late()}> <Badge size="compact" tone="warning">{w().old}</Badge></Show></span>; }}</For>
-                <span class="sp" />
-                <Show when={!inTauri}><Tag>{w().demo}</Tag></Show>
-              </div>
-              <Show when={!empty()} fallback={<div class="arc-empty" role="status">{w().empty}<p class="micro">{w().emptyHint}</p></div>}>
-                <Answer v={v()} />
-                <Chain v={v()} />
+              <Show when={!empty()} fallback={<><div class="hl-answer ui-region"><Chain v={v()} /></div><div class="arc-empty" role="status">{w().empty}<p class="micro">{w().emptyHint}</p></div></>}>
+                <Now v={v()} />
                 <div class="hl-mid">
-                  <Region title={w().timeline} meta={<span class="hl-legend"><span><i class="hl-key peak" aria-hidden="true" />{w().legend.peak}</span><span><i class="hl-key limit" aria-hidden="true" />{w().legend.limit}</span><span><i class="hl-key gap" aria-hidden="true" />{w().legend.gap}</span></span>}>
+                  <Region class="hl-time" title={w().timeline} meta={<span class="hl-legend"><span><i class="hl-key peak" aria-hidden="true" />{w().legend.peak}</span><span><i class="hl-key limit" aria-hidden="true" />{w().legend.limit}</span><span><i class="hl-key gap" aria-hidden="true" />{w().legend.gap}</span></span>}>
                     <HealthCharts view={v()} late={late()} />
                   </Region>
                   <div><TopList v={v()} /><Events v={v()} /></div>

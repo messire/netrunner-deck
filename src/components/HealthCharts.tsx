@@ -3,6 +3,7 @@ import { onThemeApplied } from "../theme/engine";
 import { wording } from "../lexicon/copy";
 import { bandsOf, chartsOf, clock, colAbout, columnsPath, coverOf, eventText, figure, gapRuns, linePath, marksOf, newest, pointAt, pointsOf, timeTicks, whyNone, type Chart, type MarkKind, type Series } from "../health";
 import type { View } from "../health-rpc";
+import { Scale } from "../ui";
 
 /** Height of one chart; the names at its left and the figures at its right are the grid's (health.css). */
 const H = 40;
@@ -18,7 +19,7 @@ export const MarkShape = (p: { kind: MarkKind }) => <svg class={`hl-shape ${p.ki
  * columns, this computer as a line over them; a time without data is hatched, a
  * known 0 is a line at the bottom. One tab stop: the cursor goes through all of
  * them (arrows, Page keys, Home, End; Esc takes it away), and the figures at the
- * right are those at the cursor, or the latest.
+ * right, a column for the node and one for this computer, are those at the cursor, or the latest.
  */
 export function HealthCharts(p: { view: View; /** No fresh answer from Deck: the latest figures are old ones. */ late: boolean }) {
   let box!: HTMLDivElement;
@@ -70,11 +71,17 @@ export function HealthCharts(p: { view: View; /** No fresh answer from Deck: the
     return [clock(cursor()!, whole()), ...atCursor().map((e) => eventText(e)), ...each].join(", ");
   };
 
-  const Figure = (q: { s: Series; look: "col" | "line" }) => (
-    <span class="hl-fig" title={value(q.s) === null ? why(q.s) : colAbout(q.s.col)}>
-      <i class={`hl-key ${q.look}`} aria-hidden="true" /><b classList={{ none: value(q.s) === null || (point() === null && (p.late || !!coverOf(p.view, q.s.side)?.stale)) }}>{figure(q.s.col, value(q.s))}</b><small>{q.s.col === "rtt_us" ? t().rtt : t().side[q.s.side === "link" ? "desk" : q.s.side]}</small>
-    </span>
-  );
+  /** Of a part of a whole also how much of it: the node and this computer stand side by side in every row. */
+  const Figure = (q: { s: Series; here?: boolean; part: boolean }) => {
+    // The latest figure of a side whose own data have not come (only the short report) is an old one too.
+    const old = () => { const c = coverOf(p.view, q.s.side); return value(q.s) === null || (point() === null && (p.late || !c || c.stale || c.age_ms === null)); };
+    return (
+      <span class="hl-fig" classList={{ here: q.here }} title={value(q.s) === null ? why(q.s) : colAbout(q.s.col)}>
+        <span><b classList={{ none: old() }}>{figure(q.s.col, value(q.s))}</b></span>
+        <Show when={q.part}><Scale size="compact" pct={old() ? null : value(q.s)! / 10} /></Show>
+      </span>
+    );
+  };
   const Plot = (q: { c: Chart }) => {
     const col = () => q.c.there;
     const lead = () => q.c.there ?? q.c.here;
@@ -101,7 +108,10 @@ export function HealthCharts(p: { view: View; /** No fresh answer from Deck: the
             </span>
           )}</For>
         </div>
-        <span class="micro hl-when">{point() === null ? t().latest : clock(cursor()!, whole())}</span>
+        <div class="hl-figs hl-figs-hd">
+          <span class="micro hl-when">{point() === null ? t().latest : clock(cursor()!, whole())}</span>
+          <small><i class="hl-key col" aria-hidden="true" />{t().side.node}</small><small class="here"><i class="hl-key line" aria-hidden="true" />{t().side.desk}</small>
+        </div>
       </div>
       <For each={charts().map((c) => c.id)}>{(id, i) => {
         const c = () => charts()[i()];
@@ -109,7 +119,7 @@ export function HealthCharts(p: { view: View; /** No fresh answer from Deck: the
           <div class="hl-row">
             <span class="hl-name" title={t().chartHint[id]}><b>{t().charts[id]}</b><small>{figure(c().col, c().top)}</small></span>
             <Plot c={c()} />
-            <span class="hl-figs"><Show when={c().there}>{(s) => <Figure s={s()} look="col" />}</Show><Show when={c().here}>{(s) => <Figure s={s()} look="line" />}</Show></span>
+            <div class="hl-figs"><Show when={c().there}>{(s) => <Figure s={s()} part={s().col.endsWith("_pm")} />}</Show><Show when={c().here}>{(s) => <Figure s={s()} here part={s().col.endsWith("_pm")} />}</Show><Show when={c().id === "trip"}><small class="here">{t().rtt}</small></Show></div>
           </div>
         );
       }}</For>

@@ -1920,7 +1920,7 @@ await run("health-detail", { storage: HEALTH, query: "?telemetry=nodes&health=cp
 await run("health-unknown", { storage: HEALTH, query: "?telemetry=nodes&health=stale", expect: ".hl-chain" }, async (t) => {
   const states = await t.page.locator(".hl-station").evaluateAll((els) => els.map((e) => ["ok", "slow", "bad", "unknown"].find((s) => e.classList.contains(s))));
   check("health: what is not measured now is unknown, never well", states.join() === "ok,unknown,unknown,unknown,ok", states.join());
-  check("... and the answer is not green", (await t.live(".hl-answer .tm-total .ok")) === 0);
+  check("... and the answer is not green", (await t.live(".hl-answer .hl-verdict .ok")) === 0);
 });
 await run("health-old", { storage: HEALTH, query: "?telemetry=nodes&health=old", expect: ".health" }, async (t) => {
   await t.settle();
