@@ -110,8 +110,15 @@ class App:
                 if time.time() > end: raise
                 time.sleep(.5)
         R["env"]["webview2"] = v.get("Browser")
-        s.br = pw.chromium.connect_over_cdp("http://127.0.0.1:9222")
-        s.page = s.br.contexts[0].pages[0]
+        end = time.time() + 60
+        while True:
+            l = json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/list", timeout=5))
+            if any(t["type"] == "page" and t["url"].startswith(URL) for t in l):
+                s.br = pw.chromium.connect_over_cdp("http://127.0.0.1:9222"); got = [q for x in s.br.contexts for q in x.pages]
+                if got: s.page = got[0]; break
+                s.br.close()
+            if time.time() > end: raise RuntimeError(f"no page over CDP: {l}")
+            time.sleep(1)
         for h in others(s.proc.pid): u.ShowWindow(h, 6)
         key(0x12); key(0x12, True); u.SetForegroundWindow(s.hwnd); time.sleep(.5)
     def find(s):
@@ -333,4 +340,13 @@ except Exception as e:
     except Exception: pass
 bad = [c for c in R["checks"] if c["ok"] is False]; R["summary"] = {"ok": sum(c["ok"] is True for c in R["checks"]), "failed": len(bad)}; save()
 print(json.dumps(R["env"], ensure_ascii=False)); print(R["summary"]); [print("FAILED", json.dumps(b, ensure_ascii=False)) for b in bad]
+# The artifact's host is not reachable from everywhere: the same files in the log.
+import base64, io
+from PIL import Image
+def dump(name, data):
+    t = base64.b64encode(data).decode(); print(f"@@BEGIN {name}"); [print("@@" + t[i:i + 4000]) for i in range(0, len(t), 4000)]; print("@@END")
+dump("result.json", open(os.path.join(OUT, "result.json"), "rb").read())
+for f in sorted(os.listdir(OUT)):
+    if f.endswith(".png"):
+        b = io.BytesIO(); Image.open(os.path.join(OUT, f)).convert("RGB").quantize(128, dither=Image.Dither.NONE).save(b, "PNG", optimize=True); dump(f, b.getvalue())
 sys.exit(1 if bad or R.get("error") or not R["checks"] else 0)
