@@ -41,13 +41,13 @@ const GRAPHICS = [
 /** Painted, and nothing is lost without them: what they say stands beside them as text or shape. Listed, not judged. */
 const DECORATIVE = [
   [".uc-line", "borderTopColor", "the lines of the axis: its figures are text"], [".uc-col:not(.none) .uc-empty", "backgroundColor", "the empty part of a column: the lit part and the mark say it"],
-  [".sb-segs i:not(.on)", "backgroundColor", "the unlit part of a share: the figure beside it"], [".tm-row", "borderBottomColor", "rules between rows"],
+  [".share-bar .ui-scale i:not(.on)", "backgroundColor", "the unlit part of a share: the figure beside it"], [".tm-row", "borderBottomColor", "rules between rows"],
   [".hl-tick", "stroke", "the lines of the time axis: its times are text"], [".hl-band", "fill", "the ground of a slow time: its line, its mark and the list of events"],
   [".hl-at:not(.trouble)", "stroke", "the lines under the marks: the marks are shapes"],
 ];
-const FOCUS = [".hs-mode button.on", ".hs-mode button:not(.on)", ".tm-pick button.on", ".tm-pick button:not(.on)", ".tm-range", ".tm-gaps button", ".uc-col[tabindex='0']", ".tm-open", ".tm-copy", ".tw-item",
+const FOCUS = [".hs-mode button.on", ".hs-mode button:not(.on)", ".tm-pick button.on", ".tm-by .ui-row.sel", ".tm-by .ui-row:not(.sel)", ".tm-range", ".tm-gaps button", ".uc-col[tabindex='0']", ".tm-open", ".tm-copy", ".tw-item",
   ".hl-node", ".ui-choice [aria-checked=true]", ".ui-choice [aria-checked=false]", ".hl-detail", ".hl-over"];
-const HOVER = [".tw-item", ".tm-row:not(.sub) .tm-open", ".tm-copy", ".tm-pick button:not(.on)", ".tm-pick button.on", ".hs-mode button:not(.on)", ".tm-gaps button", ".ui-choice [aria-checked=false]"];
+const HOVER = [".tw-item", ".tm-row:not(.sub) .tm-open", ".tm-copy", ".tm-by .ui-row:not(.sel)", ".tm-pick button.on", ".hs-mode button:not(.on)", ".tm-gaps button", ".ui-choice [aria-checked=false]"];
 
 /** Page-side helpers, once per page. */
 const helpers = () => {
@@ -79,7 +79,8 @@ const helpers = () => {
         const el = n.parentElement, s = getComputedStyle(el);
         if (!n.data.trim() || el.closest("option,.is-off") || s.visibility !== "visible") continue;
         const range = document.createRange(); range.selectNodeContents(n);
-        const boxes = [...range.getClientRects()].map((r) => seen(el, r)).filter(Boolean), o = opacity(el);
+        // A line box is higher than its letters: a brush stroke as high as them ends within it.
+        const boxes = [...range.getClientRects()].map((r) => seen(el, { left: r.left, right: r.right, top: r.top + r.height * 0.15, bottom: r.bottom - r.height * 0.15 })).filter(Boolean), o = opacity(el);
         if (boxes.length && o > 0.05) out.push({ key: path(el), text: n.data.trim().slice(0, 40), paint: colour(s.color), o, boxes, off: !!el.closest(":disabled,[aria-disabled=true]") });
       }
       for (const el of root.querySelectorAll("select,input")) out.push({ key: path(el), text: el.value.slice(0, 40), paint: colour(getComputedStyle(el).color), o: opacity(el), boxes: [seen(el, inset(el))].filter(Boolean), off: el.disabled });

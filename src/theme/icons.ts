@@ -59,6 +59,13 @@ export const OUTLINES = {
   "nav.tasks": { line: "M1.5 2.5L3 4L5.5 1.5M8 2.5H14.5M1.5 7.5L3 9L5.5 6.5M8 7.5H14.5M1.5 12.5L3 14L5.5 11.5M8 12.5H14.5" },
   "nav.daemons": { line: "M5.5 1.5H9.5V5.5H5.5ZM1.5 10.5H5.5V14.5H1.5ZM9.5 10.5H13.5V14.5H9.5ZM7.5 5.5V8M3.5 10.5V8H11.5V10.5" },
   "nav.bookmark": { line: RIBBON },
+  // What TELEMETRY groups by: a server's units, a person, a plug, a chip, one to many, a way in.
+  "nav.nodes": { line: "M1.5 2.5H14.5V6.5H1.5ZM1.5 9.5H14.5V13.5H1.5ZM4 4.5H5.5M4 11.5H5.5" },
+  "nav.identities": { line: `${ring(8, 5, 3)}M2.5 14.5V13C2.5 11 4 9.5 6 9.5H10C12 9.5 13.5 11 13.5 13V14.5` },
+  "nav.providers": { line: "M5.5 1.5V5.5M10.5 1.5V5.5M3.5 5.5H12.5V8L10 10.5H6L3.5 8ZM8 10.5V14.5" },
+  "nav.models": { line: "M4.5 4.5H11.5V11.5H4.5ZM6.5 4.5V1.5M9.5 4.5V1.5M6.5 11.5V14.5M9.5 11.5V14.5M4.5 6.5H1.5M4.5 9.5H1.5M11.5 6.5H14.5M11.5 9.5H14.5" },
+  "nav.consumers": { line: "M1.5 6.5H4.5V9.5H1.5ZM4.5 8H11.5M7.5 8V3H11.5M7.5 8V13H11.5M11.5 1.5H14.5V4.5H11.5ZM11.5 6.5H14.5V9.5H11.5ZM11.5 11.5H14.5V14.5H11.5Z" },
+  "nav.sources": { line: "M7.5 2.5H14.5V13.5H7.5M1.5 8H10.5M7.5 5L10.5 8L7.5 11" },
   "nav.folder": { line: "M1.5 3.5H6L7.5 5.5H14.5V13.5H1.5Z" },
   "nav.branch": { line: `${ring(4.5, 3.5, 2)}${ring(4.5, 12.5, 2)}${ring(11.5, 5.5, 2)}M4.5 5.5V10.5M11.5 7.5C11.5 9.5 8 9 4.5 10.5` },
   "nav.file": { line: "M3.5 1.5H9.5L12.5 4.5V14.5H3.5ZM6 8.5H10M6 11.5H10" },

@@ -259,7 +259,7 @@ export function lineLabels(lines: readonly Line[], all: readonly NodeReply[]): M
 
 // ---- the view ---------------------------------------------------------------------------------------
 
-export interface Column { from: number; to: number; sum: Sum; value: number | null; gap: boolean; /** The number of calls may be too low. */ callsGap: boolean; /** No node has data of this time. */ noData: boolean }
+export interface Column { from: number; to: number; sum: Sum; value: number | null; gap: boolean; /** What may be too low, by metric. */ gaps: Gaps; /** No node has data of this time. */ noData: boolean }
 export interface Row {
   id: string;
   key: string;
@@ -329,13 +329,14 @@ export function buildView(edges: readonly number[], all: readonly NodeReply[], s
   const nodeGap = new Map(ok.map((r) => [r.id, gapOf(r.report.coverage, metric, edges[0])]));
   /** Such a gap has no place in time; one that begins with the data has. */
   const placeless = (m: Metric) => away || ok.some((r) => gapOf({ ...r.report.coverage, from: 0 }, m, edges[0]));
-  const [everywhere, inCalls] = [placeless(metric), placeless("calls")];
+  const everywhere = METRICS.map((m) => [m, placeless(m)] as const);
 
   const columns = edges.slice(0, -1).map((from, i): Column => {
     const has = ok.filter((r) => begin(r.report.coverage) < edges[i + 1]);
     const sum = has.reduce((s, r) => (r.report.buckets[i] ? addCell(s, r.report.header, r.report.buckets[i]) : s), emptySum());
     const late = ok.some((r) => begin(r.report.coverage) > from);
-    return { from, to: edges[i + 1], sum, value: valueOf(sum, metric), noData: !has.length, gap: everywhere || late || sum.gaps[metric], callsGap: inCalls || late || sum.gaps.calls };
+    const gaps = Object.fromEntries(everywhere.map(([m, all]) => [m, all || late || sum.gaps[m]])) as Gaps;
+    return { from, to: edges[i + 1], sum, value: valueOf(sum, metric), noData: !has.length, gap: gaps[metric], gaps };
   });
 
   const total = ok.reduce((s, r) => addCell(s, r.report.header, r.report.total), emptySum());
