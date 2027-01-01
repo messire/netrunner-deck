@@ -204,15 +204,15 @@ async function measure(page, ctx, look, width, scene) {
     return e?.matches(":focus-visible") ? [{ ...window.__contrast.ring(e), key: sel }] : [];
   }), FOCUS), rest);
   await settle(page, ctx, 0);
-  // The form of the period: its own words and fields.
+  // The calendar of the period: its words and its days, in the colours of a period and of none.
   if (scene !== "telemetry-late") return;
   await runStep(page, ctx, { click: ".tm-range", wait: 200 });
-  const form = page.locator(".tm-ask");
-  // A date field marks the part the keyboard is in, in the browser's own colours.
-  await page.evaluate(() => document.activeElement?.blur());
+  const box = page.locator(".tm-cal");
   const png = await shoot(page, NO_TEXT);
-  put("text", await form.evaluate((e) => window.__contrast.texts(e)), png);
-  put("focus", [{ ...(await form.locator("input").first().evaluate((e) => { e.focus(); return window.__contrast.ring(e); })), key: ".tm-ask input" }], png);
+  put("text", await box.evaluate((e) => window.__contrast.texts(e)), png);
+  // The ring is there for the keyboard alone.
+  await runStep(page, ctx, { press: "ArrowLeft", wait: 100 });
+  put("focus", [{ ...(await box.locator("[data-day]:focus").evaluate((e) => window.__contrast.ring(e))), key: ".tm-cal [data-day]" }], png);
   await runStep(page, ctx, { press: "Escape", wait: 100 });
 }
 

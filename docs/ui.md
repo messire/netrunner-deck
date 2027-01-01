@@ -53,7 +53,7 @@ its tokens; a screen never sets them, whatever the state: it gives the part a to
 States are classes or ARIA on the part: `:hover`, `:active`, `:focus-visible`, `.sel` / `aria-selected`,
 `aria-pressed`, `:disabled` / `aria-disabled`, and a row's tone. None changes a size. What is on
 (`aria-pressed`) stays in `choice-*` under the pointer too, a step deeper: the click shows at once. The keyboard's ring is `focus-ring`, 3:1 on
-what it lies on: round a control, a `<select>` and a date field, inside a row, where the coloured edge steps in to leave it
+what it lies on: round a control and a `<select>`, inside a row, where the coloured edge steps in to leave it
 whole; a field that is typed in has its contour in `focus-field`.
 
 ## Region, RegionHead
@@ -147,7 +147,7 @@ is its small title. `MenuRow` and `Option` are rows in it.
 
 One rule for the contour of what opens over the page: a popup that is used and goes away (menus, lists,
 the palette, the settings, a tip) has the contour of interaction, `line-accent`; a dialog, which asks for an
-answer, has the theme's own, `dialog-frame` with its band. No screen colours either.
+answer, has the theme's own, `dialog-frame` with its band; a popup that waits for one (`is-ask`, the calendar of TELEMETRY) has the theme's frame, `line-frame-hover`. No screen colours either.
 
 ## LOADOUT: an area and its files
 
@@ -552,6 +552,12 @@ The screen (#241): the metric and the period in one line, GROUP BY as rows at th
 left (`nav.nodes` … `nav.sources`), the chart beside it with the total in its head,
 the table below. Under 820px the choice is a line over the chart; the table then
 scrolls in its own frame. Every line of the detail is one line of the table.
+
+The period (#263) is picked in `RangeCalendar` (its days and keys: `src/calendarRange.ts`): two months, one under 600px. The
+first press is one end, the pointer or the focus shows the period it would make, the second press takes it; Esc, a press
+outside or Tab out of it drop it, and no node is asked before. Days are counted on the calendar, never in local milliseconds. Arrows walk days
+and weeks, Page Up and Page Down months, Home and End the week; one day is the tab stop. The ends are filled plates, the days between one
+fill, today has the theme's `stroke-active` or a mark in its cut corner.
 
 ## System Health
 

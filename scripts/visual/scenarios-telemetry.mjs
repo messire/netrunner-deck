@@ -17,6 +17,9 @@ const opened = (end) => ({ click: `${bot(end)} .tm-open` });
 const look = (end) => [{ focus: ".tm-open >> nth=-1" }, { focus: `.tm-row:not(.sub)[data-id$="${end}"] .tm-open` }];
 /** Friday's column, by the keyboard. */
 const friday = [{ focus: ".uc-col[tabindex='0']" }, ...Array.from({ length: 4 }, () => ({ press: "ArrowRight" }))];
+const day = (d) => ({ click: `[data-day="${d}"]` });
+/** 1 January 2027: the last seven days are on both sides of the year. */
+const NEW_YEAR = { fixedTime: Date.UTC(2027, 0, 1, 12, 0, 0) };
 const S = (name, kinds, steps = [], o = {}) => ({ name: `telemetry-${name}`, query: `?telemetry=${kinds}`, storage: { "deck.view": "telemetry" }, steps, ...o });
 export const scenarios = [
   S("callout", "nodes", friday),
@@ -27,9 +30,13 @@ export const scenarios = [
   S("calls", "nodes", [metric(2)]),
   S("time", "nodes", [metric(3)]),
   S("detail", "nodes", [open(0), open(1), open(2), open(3), open(4)]),
+  // The calendar (#263): the period there is, after the first press with the one it would become, and a day too far from the first.
   S("period", "nodes", [{ click: ".tm-range" }]),
+  S("period-year", "nodes", [{ click: ".tm-range" }], NEW_YEAR),
+  S("period-preview", "nodes", [{ click: ".tm-range" }, day("2026-12-15"), { hover: '[data-day="2026-12-24"]' }], NEW_YEAR),
+  S("period-narrow", "nodes", [{ click: ".tm-range" }], { ...NEW_YEAR, size: { width: 540, height: 700 } }),
   // Weeks instead of days; the last column by the keyboard, its callout turned inwards.
-  S("long", "nodes", [{ click: ".tm-range" }, { fill: ".tm-ask input >> nth=0", value: "2026-02-02" }, { press: "Enter", settle: 800 }, { focus: ".uc-col[tabindex='0']" }, { press: "End" }]),
+  S("long", "nodes", [{ click: ".tm-range" }, ...Array.from({ length: 9 }, () => ({ click: ".tm-back" })), day("2026-02-02"), ...Array.from({ length: 9 }, () => ({ click: ".tm-on" })), { ...day("2026-12-27"), settle: 800 }, { focus: ".uc-col[tabindex='0']" }, { press: "End" }]),
   S("many", "nodes,many", [group(3)]),
   S("partial", "nodes,partial"),
   S("offline", "nodes,offline,old"),

@@ -8,8 +8,40 @@
 .tm-head .sp{flex:1}
 .tm-when{position:relative;display:flex;gap:var(--space-1)}
 .tm-range{min-width:158px}
-.tm-ask{position:absolute;top:calc(100% + 6px);right:0;z-index:5;display:flex;align-items:flex-end;gap:12px;padding:10px var(--space-3)}
-.tm-ask label{display:flex;flex-direction:column;gap:5px;font:var(--size-meta) var(--font-mono);color:var(--text-dim);letter-spacing:var(--tracking-meta)}
+/* The calendar of the period (#263): months side by side, a day a cut cell with a thin edge where the theme draws one
+   (`panel-line`). The ends are filled plates, the days between them one fill from cell to cell; what is not taken yet has its edge alone. */
+.tm-cal{position:absolute;top:calc(100% + 6px);z-index:5;width:max-content;padding:0 var(--space-3) var(--space-2);outline:none}
+.tm-cal>.ui-region-hd{margin:0 calc(-1 * var(--space-3)) var(--space-2);padding-right:var(--space-3)}
+.tm-months{position:relative;display:flex;gap:var(--space-4)}
+.tm-month+.tm-month{padding-left:var(--space-4);border-left:var(--border-hairline) solid var(--line-divider)}
+.tm-month-hd{display:grid;place-items:center;height:var(--control-height);font:var(--weight-control) var(--size-name)/1 var(--font-display);letter-spacing:var(--tracking-control);color:var(--text-heading)}
+.tm-back,.tm-on{position:absolute;top:2px}
+.tm-back{left:0}.tm-on{right:0}
+/* As high as six weeks, whatever the month: nothing under it moves with a page */
+.tm-month{flex:1}
+.tm-days{display:block;width:max-content;height:204px;margin:0 auto;border-collapse:separate;border-spacing:0;font:var(--size-code)/1 var(--font-mono);font-variant-numeric:tabular-nums}
+.tm-days th{height:24px;padding:0;font:var(--size-caption)/1 var(--font-mono);letter-spacing:var(--tracking-meta);color:var(--text-dim)}
+.tm-days td{position:relative;width:36px;height:30px;padding:0}
+.tm-days td.in::before{content:"";position:absolute;inset:2px 0;background:var(--choice-fill)}
+.tm-days td.in.from::before{left:50%}.tm-days td.in.to::before{right:50%}
+.tm-days button{--cal-cut:var(--cut-control);--cal-line:var(--panel-line);--cal-fill:transparent;position:relative;isolation:isolate;display:grid;place-items:center;width:100%;height:100%;padding:0;border:0;background:none;color:var(--text-default);font:inherit;cursor:pointer;outline:none}
+.tm-days button::before{content:"";position:absolute;inset:2px 1px;z-index:-1;border:var(--border-hairline) solid var(--cal-line);border-radius:var(--radius-inline);--cal-diag:calc(var(--cal-cut)*.7071 + 1px);
+  background:linear-gradient(315deg,var(--cal-line) var(--cal-diag),transparent calc(var(--cal-diag) + .3px)) border-box,var(--cal-fill);
+  clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cal-cut)),calc(100% - var(--cal-cut)) 100%,0 100%)}
+.tm-days td.in button{--cal-line:transparent;color:var(--choice-ink)}
+.tm-days td:not(.from,.to) button:hover:not([aria-disabled=true]){--cal-line:var(--choice-line);--cal-fill:var(--row-fill-hover)}
+.tm-days td:is(.from,.to) button{--cal-line:var(--choice-line);--cal-fill:var(--choice-line);color:var(--text-on-solid);font-weight:var(--weight-strong)}
+.tm-days td:is(.from,.to) button::before{mask:var(--mask-mark) center/100% 100% no-repeat}
+.tm-days td.next:is(.from,.to) button{--cal-fill:color-mix(in srgb,var(--choice-line) 30%,var(--surface-panel));color:var(--choice-ink)}
+.tm-days button[aria-disabled=true]{color:var(--text-muted);opacity:var(--opacity-disabled);cursor:default}
+/* Today: a mark in the corner of its cell, or the theme's stroke under the figure */
+.tm-days td.now button::after{content:"";position:absolute;inset:2px 1px;background:linear-gradient(45deg,transparent 50%,var(--line-brand) 50%) right top/var(--cal-cut) var(--cal-cut) no-repeat,var(--stroke-active) center bottom 3px/16px var(--stroke-active-height) no-repeat}
+/* On a filled end the stroke would be lost: a line in the figure's ink, where the theme has a stroke at all */
+.tm-days td.now:is(.from,.to):not(.next) button::after{background:linear-gradient(45deg,transparent 50%,var(--line-brand) 50%) right top/var(--cal-cut) var(--cal-cut) no-repeat,linear-gradient(currentColor,currentColor) center bottom 4px/14px min(2px,var(--stroke-active-height)) no-repeat}
+.tm-days button:focus-visible{outline:1px solid var(--focus-ring);outline-offset:0;z-index:1}
+.tm-cal-ft{width:0;min-width:100%;display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 var(--space-4);margin-top:var(--space-1);padding-top:var(--space-2);border-top:var(--border-hairline) solid var(--line-divider);font:var(--size-text-small)/var(--leading-dense) var(--font-text);color:var(--text-dim)}
+.tm-cal-ft [role=status]{color:var(--text-default)}
+.tm-cal-ft .on{color:var(--text-warning)}
 .tm-fail{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-2)}
 /* The figures of the period before, until the new one has its first answer: the bars fade, the figures step back and stay readable */
 .tm-body{margin-top:var(--space-2);container-type:inline-size}

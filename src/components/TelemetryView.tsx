@@ -8,14 +8,15 @@ import { lexicon } from "../lexicon";
 import { type IconKey } from "../theme/icons";
 import { Button, createTip, focusSoon, FoldIcon, Icon, IconButton, listenOutsidePress, Notice, Region, RegionTitle, Row as Choice, ShareBar, Tag } from "../ui";
 import {
-  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, addCell, atLeast, averageMs, botOf, buildView, count, coverOf, dateLabel, dayOf, daysIn, duration, edgesOf, emptySum, figure, lastDays, lineLabels, nodeNames, notesOf, notesText, overheadOf, periodLabel, rowLabels, shareText, shares,
-  shifted, tokens, tokensPerCall, unitFor, usd, validPeriod, valueOf, whereOf, type Label, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
+  LEVELS, METRICS, SLICES, UNKNOWN, addCell, atLeast, averageMs, botOf, buildView, count, coverOf, dateLabel, dayOf, daysIn, duration, edgesOf, emptySum, figure, lastDays, lineLabels, nodeNames, notesOf, notesText, overheadOf, periodLabel, rowLabels, shareText, shares,
+  shifted, tokens, tokensPerCall, unitFor, usd, valueOf, whereOf, type Label, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
 } from "../telemetry";
 import { botFacts, botLineText, botLines, botSum, type BotLine, type BotSum } from "../telemetryBot";
 import { MAX_LINES, createUsage, type Asked, type Transport } from "../telemetryLoad";
 import type { UsageWhere } from "../usage-rpc";
 import { RANGE_IDS, type Range } from "../health";
 import HealthView from "./HealthView";
+import RangeCalendar from "./RangeCalendar";
 import TelemetryWaste from "./TelemetryWaste";
 import { UsageChart } from "./UsageChart";
 import "../telemetry.css";
@@ -254,12 +255,13 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
   };
 
   // ---- the period -------------------------------------------------------------------------------------
-  const [asking, setAsking] = createSignal<Period | null>(null);
+  const [picking, setPicking] = createSignal(false);
   let pick!: HTMLDivElement;
-  createEffect(on(() => asking() !== null, (is) => { if (is) onCleanup(listenOutsidePress(window, (t) => pick.contains(t), () => setAsking(null))); }));
-  /** By the keyboard: the focus goes back to what opened it, not to nowhere. */
-  const leave = () => { setAsking(null); pick.querySelector<HTMLElement>(".tm-range")?.focus(); };
-  const apply = () => { const a = asking(); if (a && validPeriod(a)) { leave(); setPeriod(a); } };
+  const range = () => pick.querySelector<HTMLElement>(".tm-range");
+  // The arrows beside it are outside too: they move the period that is there.
+  createEffect(on(picking, (is) => { if (is) onCleanup(listenOutsidePress(window, (t) => !!t.closest(".tm-cal") || !!range()?.contains(t), () => setPicking(false))); }));
+  /** The focus goes back to what opened it, not to nowhere. */
+  const leave = () => { setPicking(false); range()?.focus(); };
   const atEnd = () => period().to >= dayOf(new Date());
 
   return (
@@ -271,17 +273,11 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
           <For each={METRICS}>{(m) => <button type="button" classList={{ on: metric() === m }} aria-current={metric() === m ? "true" : undefined} onClick={() => setMetric(m)}>{wording.telemetry.metrics[m]}</button>}</For>
         </div>
         <span class="sp" />
-        <div class="tm-when" ref={pick} onKeyDown={(e) => { if (e.key === "Escape" && asking()) { e.preventDefault(); e.stopPropagation(); leave(); } }}>
+        <div class="tm-when" ref={pick} onKeyDown={(e) => { if (e.key === "Escape" && picking()) { e.preventDefault(); e.stopPropagation(); leave(); } }}>
           <IconButton label={wording.telemetry.earlier} onClick={() => setPeriod(shifted(period(), -1))}><Icon name="action.left" /></IconButton>
-          <Button class="tm-range" aria-haspopup="dialog" aria-expanded={!!asking()} title={wording.telemetry.period} onClick={() => setAsking(asking() ? null : period())}>{periodLabel(period())} <FoldIcon open /></Button>
+          <Button class="tm-range" aria-haspopup="dialog" aria-expanded={picking()} title={wording.telemetry.period} onClick={() => setPicking(!picking())}>{periodLabel(period())} <FoldIcon open /></Button>
           <IconButton label={wording.telemetry.later} disabled={atEnd()} onClick={() => setPeriod(shifted(period(), 1))}><Icon name="action.right" /></IconButton>
-          <Show when={asking() !== null}>
-            <form class="tm-ask ui-pop" role="dialog" aria-label={wording.telemetry.period} onSubmit={(e) => { e.preventDefault(); apply(); }}>
-              <label>{wording.telemetry.from}<input ref={(el) => focusSoon(() => el)} class="ui-field" type="date" max={dayOf(new Date())} value={asking()!.from} aria-invalid={!validPeriod(asking()!)} onInput={(e) => setAsking({ ...asking()!, from: e.currentTarget.value })} /></label>
-              <label>{wording.telemetry.to}<input class="ui-field" type="date" max={dayOf(new Date())} value={asking()!.to} aria-invalid={!validPeriod(asking()!)} onInput={(e) => setAsking({ ...asking()!, to: e.currentTarget.value })} /></label>
-              <Button type="submit" variant="primary" disabled={!validPeriod(asking()!)} title={validPeriod(asking()!) ? undefined : wording.telemetry.badPeriod(MAX_DAYS)}>{wording.telemetry.apply}</Button>
-            </form>
-          </Show>
+          <Show when={picking()}><RangeCalendar value={period()} today={dayOf(new Date())} onPick={(at) => { leave(); setPeriod(at); }} onCancel={() => setPicking(false)} /></Show>
         </div>
         <Button icon={<Icon name="action.refresh" />} disabled={!nodes().length} onClick={again}>{wording.telemetry.refresh}</Button>
       </div>

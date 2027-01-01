@@ -423,9 +423,11 @@ export function buildWording(t: Terms) {
       retry: "RETRY",
       more: "MORE",
       extent: (days: number, groups: string) => `${plural(days, "DAY", "DAYS")} · ${groups}`,
-      period: "PERIOD", from: "FROM", to: "TO", apply: "APPLY",
+      period: "PERIOD",
       earlier: "earlier", later: "later",
-      badPeriod: (most: number) => `from the first day to the last, ${most} at most`,
+      /** The calendar of the period (#263): what the next press is, and which days it does not take. */
+      pickFirst: "pick the first day, then the last", pickLast: "pick the last day; the same one again is one day",
+      longest: (most: number) => `${most} days at most`, noFuture: "none after today",
       chart: "spend over time",
       calls: (n: number | null, shown: string) => `${shown} ${n === 1 ? "CALL" : "CALLS"}`,
       overhead: "OVERHEAD",
