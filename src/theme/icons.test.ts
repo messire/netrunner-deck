@@ -48,7 +48,7 @@ describe("icons", () => {
   });
   it("every key is asked for by name somewhere, or waits for its screen", () => {
     // Screens that still write characters (#235, #243); a key leaves the list when its screen takes it.
-    const WAITING: string[] = ["nav.settings", "nav.quickhacks", "nav.constructs", "nav.tasks", "nav.search", "action.left", "action.right", "action.show", "action.conceal", "action.enter", "action.bookmarked"];
+    const WAITING: string[] = ["nav.settings", "nav.quickhacks", "nav.constructs", "nav.tasks", "nav.search", "action.show", "action.conceal", "action.enter", "action.bookmarked"];
     const src = fileURLToPath(new URL("../", import.meta.url));
     const text = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.|theme\/icons|kit\//.test(f.replace(/\\/g, "/"))).map((f) => readFileSync(src + f, "utf8")).join("\n");
     expect(ICON_KEYS.filter((k) => !WAITING.includes(k) && !text.includes(k) && !(k.startsWith("state.") && text.includes(`"${k.slice(6)}"`)))).toEqual([]);

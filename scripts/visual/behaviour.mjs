@@ -1776,7 +1776,7 @@ await run("daemons-while-writing", { storage: CHAT, init: { content: `{
 
 // TELEMETRY (#153, #212) on its demo week: 24.80M on four nodes; two days of it are 6.80M.
 const TELE = { storage: { "deck.view": "telemetry" }, query: "?telemetry=nodes" };
-const TOTAL = ".tm-total b", COL = ".uc-col[tabindex='0']";
+const TOTAL = ".tm-sum b", COL = ".uc-col[tabindex='0']";
 const twoDays = async (t) => {
   await t.page.click(".tm-range"); await t.settle();
   const [from, to] = [t.page.locator(".tm-ask input").nth(0), t.page.locator(".tm-ask input").nth(1)];
@@ -1807,7 +1807,7 @@ await run("telemetry-keyboard", TELE, async (t) => {
 });
 
 await run("telemetry-slow", { ...TELE, query: "?telemetry=nodes,slow" }, async (t) => {
-  const total = async () => (await t.page.textContent(TOTAL)).trim(), days = async () => (await t.page.locator(".tm-total .micro").innerText()).trim();
+  const total = async () => (await t.page.textContent(TOTAL)).trim(), days = async () => (await t.page.locator(".tm-sum .ui-region-m").innerText()).trim();
   check("telemetry, slow: nothing is told before the first answer", (await total()) === "\u2026" && (await t.live(".uc-col")) === 0, await total());
   await t.settle(1000);
   check("telemetry, slow: the first node's figures with \u2265, the others are named as waited for", (await total()) === "\u2265 12.40M" && /node-b, node-c, node-d/.test(await t.page.textContent(".tm-gaps")), await total());
@@ -1835,9 +1835,17 @@ await run("telemetry-narrow", { ...TELE, query: "?telemetry=nodes,many,partial",
   });
   check("telemetry, smallest window: nothing stands past its edge", out.past === 0 && out.wide <= 0, JSON.stringify(out));
   check("telemetry, smallest window: long names are cut before the figures and whole in the title", out.names === 30 - 1 && out.titled === out.names && out.cut, JSON.stringify(out));
-  await t.page.keyboard.press("Tab"); await t.page.locator(".uc-col").last().focus(); await t.settle();
-  const inside = await t.page.evaluate(() => { const a = document.querySelector(".uc-call").getBoundingClientRect(), b = document.querySelector(".uc").getBoundingClientRect(); return a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom; });
-  check("telemetry, smallest window: the callout of the last day is inside the chart", inside);
+  const inside = () => t.page.evaluate(() => { const a = document.querySelector(".uc-call").getBoundingClientRect(), b = document.querySelector(".uc").getBoundingClientRect(); return a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom; });
+  const seen = [];
+  await t.page.keyboard.press("Tab");
+  for (const i of [0, 4, 6]) {
+    const col = t.page.locator(".uc-col").nth(i);
+    await col.focus(); await t.settle(); seen.push(await inside());
+    await t.page.keyboard.press("Escape"); await col.hover(); await t.settle(); seen.push(await inside());
+  }
+  check("telemetry, smallest window: the callout of the first, the highest and the last day is inside the chart, by focus and hover", seen.every(Boolean), seen.join());
+  const over = await t.page.evaluate(() => [...document.querySelectorAll(".tm-who")].filter((w) => w.querySelector(".tm-copy") && w.querySelector(".tm-open").getBoundingClientRect().right > w.querySelector(".tm-copy").getBoundingClientRect().left).length);
+  check("telemetry, smallest window: no name lies under its copy", over === 0, String(over));
   await t.page.locator(".vtab:has([data-view=archive])").click(); await t.settle();
   check("telemetry: ARCHIVES is there beside it and opens", (await t.live(".vtab.on [data-view=archive]")) === 1 && (await t.live(".telemetry")) === 0 && (await t.live(".arc-q")) > 0);
   await t.page.locator(".vtab:has([data-view=telemetry])").click(); await t.settle(1500);
@@ -1926,7 +1934,7 @@ await run("health-old", { storage: HEALTH, query: "?telemetry=nodes&health=old",
   await t.settle();
   check("health: a server without it says so", (await t.live(".hl-none")) === 1 && (await t.live(".hl-chain")) === 0);
   await t.page.click('.hs-mode [data-view="usage"]'); await t.settle(2000);
-  check("... and the usage still works", (await t.live(".usage-chart, .tm-total")) > 0 && (await t.live(".health")) === 0);
+  check("... and the usage still works", (await t.live(".tm-sum")) > 0 && (await t.live(".health")) === 0);
 });
 await run("health-narrow", { storage: HEALTH, query: "?telemetry=nodes&health=many", expect: ".hl-chain" }, async (t) => {
   await t.page.setViewportSize({ width: 900, height: 840 }); await t.settle(1500);

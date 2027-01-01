@@ -176,7 +176,7 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
 .ui-seg>button+button{border-left:var(--border-hairline) solid color-mix(in srgb,var(--line-quiet) 45%,transparent)}
 .ui-seg>button::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(var(--ui-under),var(--ui-under)) left bottom/100% 2px no-repeat,var(--ui-fill)}
 .ui-seg>button:last-child::before{clip-path:polygon(0 0,100% 0,100% calc(100% - var(--ui-cut) + 1px),calc(100% - var(--ui-cut) + 1px) 100%,0 100%)}
-.ui-seg>button:is(:hover,[data-force~=hover]):not(:disabled,[aria-disabled=true]){--ui-fill:var(--interactive-hover-bg)}
+.ui-seg>button:is(:hover,[data-force~=hover]):not(:disabled,[aria-disabled=true],.on,[aria-checked=true],[aria-pressed=true],[aria-selected=true]){--ui-fill:var(--interactive-hover-bg);color:var(--text-default)}
 .ui-seg>button:is(.on,[aria-checked=true],[aria-pressed=true],[aria-selected=true]){--ui-fill:var(--choice-fill);--ui-under:var(--choice-line);color:var(--choice-ink)}
 .ui-seg>button:is(:disabled,[aria-disabled=true]){opacity:var(--opacity-disabled);cursor:default}
 .ui-seg>button:is(:focus-visible,[data-force~=focus]){outline-offset:-3px}

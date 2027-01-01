@@ -297,6 +297,7 @@ action came to.
 | `nav.fold`, `nav.filter` | fold, filter | `▸`, `▾`, `.arr` |
 | `nav.deck`, `nav.loadout`, `nav.uplink`, `nav.archive`, `nav.telemetry` | the screens | `.vseal` |
 | `nav.settings`, `nav.search`, `nav.quickhacks`, `nav.constructs`, `nav.tasks`, `nav.daemons`, `nav.bookmark` | the other places | `⚙`, `⌕`, `⚡`, dock drawings, `★` |
+| `nav.nodes`, `nav.identities`, `nav.providers`, `nav.models`, `nav.consumers`, `nav.sources` | what TELEMETRY groups by | words alone |
 | `nav.folder`, `nav.branch`, `nav.file` | a main worktree, a worktree of a branch, a file | diamond, `⎇`, `▤` |
 | `action.close`, `action.remove` | close, take away | `✕`, `×` |
 | `action.add`, `action.less` | add, less | `+`, `−` |
@@ -433,15 +434,20 @@ Both belong to TELEMETRY (#153); their looks are in `src/telemetry.css`.
 and the figure beside it. It has none of QuotaBar's colours
 and effects: a share warns of nothing.
 
-`UsageChart` (`src/components`) is a column for each day or week. How a column
-is built follows the theme's segment: `slant-segment` above 0 gives slanted
-blocks, a `mask-segment` gives brushed ones, neither gives a plain column. Its
-colours are `chart-fill`, `chart-empty` and `chart-mark`. The mark stands at the
-exact value, the lit blocks are whole. The active column differs by its full
-strength, a wider mark and the callout, not by colour alone. Nothing moves, so
-there is nothing for reduced motion to stop. The chart is one tab stop: arrows,
-Home and End walk the columns, Esc closes the callout, and each column says its
-figures in `aria-label`.
+`UsageChart` (`src/components`) is a column for each day or week, in whole blocks
+of one pitch: slanted by `slant-segment`, brushed where the theme has a
+`mask-segment`, else straight. Its colours are `chart-fill`, `chart-empty` and
+`chart-mark`. The mark stands at the exact value, the lit blocks are whole. The
+active column differs by its full strength, a wider mark, its marked date and the
+callout (the date, the exact figure and the other three), not by colour alone; the
+callout turns inwards at the edges. Nothing moves, so there is nothing for reduced
+motion to stop. The chart is one tab stop: arrows, Home and End walk the columns,
+Esc closes the callout, and each column says its figures in `aria-label`.
+
+The screen (#241): the metric and the period in one line, GROUP BY as rows at the
+left (`nav.nodes` … `nav.sources`), the chart beside it with the total in its head,
+the table below. Under 820px the choice is a line over the chart; the table then
+scrolls in its own frame. Every line of the detail is one line of the table.
 
 ## System Health
 

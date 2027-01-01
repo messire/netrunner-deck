@@ -1,15 +1,14 @@
 import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { onThemeApplied } from "../theme/engine";
 import { wording } from "../lexicon/copy";
-import { atLeast, axisLabel, axisOf, blocksLit, columnLabel, count, exact, restText, tickLabel, type Column, type Metric } from "../telemetry";
+import { METRICS, atLeast, axisLabel, axisOf, blocksLit, columnLabel, exact, figure, restText, tickLabel, valueOf, type Column, type Metric } from "../telemetry";
 
 /** Room for the axis, the callout above the highest column and the days below. */
-const PAD = { left: 62, right: 28, top: 36, bottom: 40 };
+const PAD = { left: 56, right: 16, top: 18, bottom: 24 };
 /** A block and the gap under it, px. */
 const PITCH = 9, GAP = 2;
-const CALLOUT = { width: 240, height: 70, reach: 90 };
-
-type Look = "slant" | "stroke" | "plain";
+/** `line`: what each part that is not always there adds to the height. */
+const CALLOUT = { width: 248, height: 98, line: 18, reach: 54 };
 
 /**
  * The spend over time, one column a day or a week. A column is made of whole
@@ -19,12 +18,12 @@ type Look = "slant" | "stroke" | "plain";
 export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week: boolean; /** Whose calls no column has. */ missing: string | null }) {
   let box!: HTMLDivElement;
   const [size, setSize] = createSignal({ w: 0, h: 0 });
-  /** By the theme: slanted blocks, brushed ones, or a plain column. */
-  const [look, setLook] = createSignal<{ kind: Look; slant: number }>({ kind: "plain", slant: 0 });
+  /** By the theme: brushed blocks, or cut ones with their slant (0: straight). */
+  const [look, setLook] = createSignal({ brush: false, slant: 0 });
   onMount(() => {
     const read = () => {
-      const s = getComputedStyle(box), slant = parseFloat(s.getPropertyValue("--slant-segment")) || 0;
-      setLook({ kind: slant > 0 ? "slant" : s.getPropertyValue("--mask-segment").trim() !== "none" ? "stroke" : "plain", slant: slant * 3 });
+      const s = getComputedStyle(box);
+      setLook({ brush: s.getPropertyValue("--mask-segment").trim() !== "none", slant: 3 * parseFloat(s.getPropertyValue("--slant-segment")) || 0 });
       setSize({ w: box.clientWidth, h: box.clientHeight });
     };
     read();
@@ -57,19 +56,22 @@ export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week
     for (let k = 0; k < n; k++) { const b = n * PITCH - k * PITCH, t = b - PITCH + GAP; out.push(`M${s} ${t}H${w}L${w - s} ${b}H0Z`); }
     return `path("${out.join("") || "M0 0Z"}")`;
   };
-  const shape = (n: number) => (look().kind === "slant" ? { "clip-path": blockPath(n) } : {});
+  const shape = (n: number) => (look().brush ? {} : { "clip-path": blockPath(n) });
   const lit = (c: Column) => blocksLit(c.value, axis().top, blocks());
-  const fillHeight = (c: Column) => (look().kind === "plain" ? Math.max(c.value ? 2 : 0, y(c.value ?? 0)) : lit(c) * PITCH);
 
   const figureOf = (c: Column) => atLeast(exact(p.metric, c.value), c.gap);
   const facts = (c: Column): string => {
     if (c.noData) return wording.telemetry.noData;
-    const calls = wording.telemetry.calls(c.sum.calls, atLeast(count(c.sum.calls), c.callsGap));
-    return p.metric === "calls" ? wording.telemetry.calls(c.value, figureOf(c)) : `${figureOf(c)} · ${calls}`;
+    return p.metric === "calls" ? wording.telemetry.calls(c.value, figureOf(c)) : figureOf(c);
+  };
+  /** The other figures of the same time. */
+  const beside = (c: Column): [name: string, text: string][] => {
+    const names = { ...wording.telemetry.metrics, usd: wording.telemetry.heads.estimate };
+    return c.noData ? [] : METRICS.filter((m) => m !== p.metric).map((m) => [names[m], atLeast(figure(m, valueOf(c.sum, m)), c.gaps[m])]);
   };
   /** The part no call accounts for. */
   const rest = (c: Column) => { const t = restText(c.sum, p.metric); return t && `${t} ${wording.telemetry.unlisted}`; };
-  const say = (c: Column) => [columnLabel(c), facts(c), rest(c), p.missing].filter(Boolean).join(" · ");
+  const say = (c: Column) => [columnLabel(c), facts(c), ...beside(c).map((x) => x.join(" ")), rest(c), p.missing].filter(Boolean).join(" · ");
 
   const els: HTMLElement[] = [];
   const onKey = (e: KeyboardEvent, i: number) => {
@@ -85,16 +87,17 @@ export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week
   const callout = createMemo(() => {
     const i = active(), c = i === null ? undefined : p.columns[i];
     if (i === null || !c || !size().w) return null;
-    const mark = PAD.top + high() - y(c.noData ? 0 : c.value ?? 0);
+    const mark = PAD.top + high() - y(c.value ?? 0);
     const right = left(i) + wide() + CALLOUT.reach + CALLOUT.width <= size().w;
     const x = right ? left(i) + wide() + CALLOUT.reach : Math.max(0, left(i) - CALLOUT.reach - CALLOUT.width);
-    const top = Math.max(0, Math.min(size().h - CALLOUT.height, mark - 38));
-    const from = right ? left(i) + wide() : left(i), to = right ? x : x + CALLOUT.width, d = right ? 1 : -1, bend = top + 18;
-    return { c, x, top, line: `${from},${mark} ${from + d * 30},${mark} ${from + d * 50},${bend} ${to},${bend}` };
+    const tall = CALLOUT.height + CALLOUT.line * ((rest(c) ? 1 : 0) + (p.missing ? 1 : 0));
+    const top = Math.max(2, Math.min(size().h - tall - 2, mark - 18));
+    const from = right ? left(i) + wide() : left(i), to = right ? x : x + CALLOUT.width, d = right ? 1 : -1, bend = top + 16;
+    return { c, x, top, line: `${from},${mark} ${from + d * 14},${mark} ${from + d * 30},${bend} ${to},${bend}` };
   });
 
   return (
-    <div class={`uc ${look().kind}`} ref={box} role="group" aria-label={wording.telemetry.chart} onPointerLeave={() => setActive(null)}>
+    <div class="uc" classList={{ stroke: look().brush }} ref={box} role="group" aria-label={wording.telemetry.chart} onPointerLeave={() => setActive(null)}>
       <For each={axis().ticks}>{(t) => (
         <div class="uc-line" style={{ top: `${PAD.top + high() - y(t)}px` }}><Show when={p.columns.length}><span>{axisLabel(p.metric, t, axis().top)}</span></Show></div>
       )}</For>
@@ -104,17 +107,19 @@ export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week
           onPointerEnter={() => setActive(i)} onFocus={() => { setStop(i); setActive(i); }} onBlur={() => setActive(null)} onKeyDown={(e) => onKey(e, i)}>
           <span class="uc-empty" style={shape(blocks())} />
           <Show when={!col().noData && col().value}>
-            <span class="uc-fill" style={{ height: `${fillHeight(col())}px`, ...shape(lit(col())) }} />
+            <span class="uc-fill" style={{ height: `${lit(col()) * PITCH}px`, ...shape(lit(col())) }} />
             <span class="uc-mark" style={{ bottom: `${y(col().value ?? 0)}px` }} />
           </Show>
-          <Show when={i % every() === 0}><span class="uc-day">{tickLabel(col(), p.week)}</span></Show>
+          <Show when={i % every() === 0}><span class="uc-day"><span>{tickLabel(col(), p.week)}</span></span></Show>
         </div>
       )}</Index>
       <Show when={callout()}>{(o) => (
         <>
           <svg class="uc-lead" aria-hidden="true"><polyline points={o().line} /></svg>
-          <div class="uc-call ui-pop" aria-hidden="true" style={{ left: `${o().x}px`, top: `${o().top}px`, width: `${CALLOUT.width}px`, "min-height": `${CALLOUT.height}px` }}>
-            <span>{columnLabel(o().c)}</span><b>{facts(o().c)}</b><Show when={rest(o().c)}>{(r) => <small>{r()}</small>}</Show><Show when={p.missing}><small>{p.missing}</small></Show>
+          <div class="uc-call ui-pop" aria-hidden="true" style={{ left: `${o().x}px`, top: `${o().top}px`, width: `${CALLOUT.width}px` }}>
+            <span>{columnLabel(o().c)}</span><b>{facts(o().c)}</b>
+            <Show when={!o().c.noData}><span class="uc-more"><For each={beside(o().c)}>{([name, text]) => <span><small>{name}</small>{text}</span>}</For></span></Show>
+            <Show when={rest(o().c)}>{(r) => <small>{r()}</small>}</Show><Show when={p.missing}><small>{p.missing}</small></Show>
           </div>
         </>
       )}</Show>
