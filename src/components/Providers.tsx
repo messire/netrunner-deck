@@ -6,7 +6,7 @@ import { wording } from "../lexicon/copy";
 import { limitText, shortCount, unknownAbilities } from "../orch";
 import { createPart, orch } from "../orchPart";
 import type { Ability, Billing, Provider, ProviderAccount, ProviderAccounts, ProviderList } from "../providers";
-import { Badge, Button, Notice, QuotaBar, Switch, createArmed, type BadgeTone } from "../ui";
+import { Badge, Button, Notice, QuotaBar, Switch, createArmed, type BadgeTone, Icon } from "../ui";
 import ProviderSignIn from "./ProviderSignIn";
 import "../orch.css";
 
@@ -73,7 +73,7 @@ export default function Providers(p: { node: string; name: string }) {
   return (
     <Show when={list.part().is !== "asking" && list.part().is !== "absent"}>
       <section class="pv" aria-label={`${w().title} · ${p.name}`}>
-        <div class="pv-h"><span class="set-sec">{w().title}</span><span class="set-h">{w().about}</span><span class="sp" /><Button size="compact" icon="↻" onClick={() => { void list.again(); void who.again(); }}>{lexicon.verbs.refresh}</Button></div>
+        <div class="pv-h"><span class="set-sec">{w().title}</span><span class="set-h">{w().about}</span><span class="sp" /><Button size="compact" icon={<Icon name="action.refresh" />} onClick={() => { void list.again(); void who.again(); }}>{lexicon.verbs.refresh}</Button></div>
         <Show when={lost()}>{(e) => <Notice tone="warning"><span role="alert">{w().stale(e())}</span></Notice>}</Show>
         <For each={providers()}>{(x) => (
           <article class="pv-one" data-provider={x.id} classList={{ off: !x.enabled || !x.installed }}>
@@ -97,7 +97,7 @@ export default function Providers(p: { node: string; name: string }) {
             </Show>
             <ul class="pv-accs"><For each={accounts().filter((a) => a.provider === x.id)}>{(a) => <Account a={a} />}</For></ul>
             <Show when={error()?.of === x.id && error()}>{(e) => <Notice tone="danger"><span role="alert">{e().text}</span></Notice>}</Show>
-            <Show when={signing()?.provider === x.id && signing()} keyed fallback={<Show when={x.id !== OWN && x.installed && x.support.is !== "no"}><Button size="compact" icon="+" onClick={() => setSigning({ provider: x.id })}>{lexicon.actions.identity.add}</Button></Show>}>
+            <Show when={signing()?.provider === x.id && signing()} keyed fallback={<Show when={x.id !== OWN && x.installed && x.support.is !== "no"}><Button size="compact" icon={<Icon name="action.add" />} onClick={() => setSigning({ provider: x.id })}>{lexicon.actions.identity.add}</Button></Show>}>
               {(s) => <ProviderSignIn node={p.node} where={p.name} provider={x.id} title={x.title} account={s.account} onCancel={() => setSigning(null)} onDone={() => { setSigning(null); void who.again(); void list.again(); }} />}
             </Show>
           </article>

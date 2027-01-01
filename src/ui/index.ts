@@ -10,7 +10,7 @@ export { Dialog, type DialogProps, type DialogSize, type DialogLayer, type Dialo
 export { Notice, type NoticeTone } from "./Notice";
 export { Switch } from "./Switch";
 export { ChoiceGroup, type ChoiceItem } from "./ChoiceGroup";
-export { ServerSection, type ServerLink, type ServerSectionVariant } from "./ServerSection";
+export { ServerSection, type ServerSectionVariant } from "./ServerSection";
 export { ActionCard, CardActions, type CardKind, type CardWidth } from "./Card";
 export { Option, type OptionState } from "./Option";
 export { choiceAfter, cursorAfter, cursorOn, digitPick, gridAfter } from "./list";
@@ -23,7 +23,7 @@ export { holdFocus } from "./modalFocus";
 export { TaskProgress } from "./TaskProgress";
 export { InlineEdit, type InlineEditBlur } from "./InlineEdit";
 export { FoldIcon, Icon, Outcome, StateIcon, type IconSize } from "./Icon";
-export { BOT_STATE, RUN_STATE, TASK_STATE } from "./states";
+export { BOT_STATE, LINK_STATE, RUN_STATE, TASK_STATE, type ServerLink } from "./states";
 export type { IconKey, StateName } from "../theme/icons";
 export { Scale } from "./Scale";
 export { MenuRow, type MenuRowList, type MenuRowState } from "./MenuRow";

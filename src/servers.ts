@@ -138,7 +138,7 @@ export const connectedServers = (v: ServersView | undefined) => (v?.servers ?? [
 export const offeredServers = (v: ServersView | undefined) => (v?.servers ?? []).filter((s) => !s.connected && s.found);
 
 /** A server's dot: online, on the way, or down. */
-export const dotOf = (s: ServerView) =>
+export const dotOf = (s: ServerView): "ok" | "bad" | "wait" | "off" =>
   s.status.state === "online" ? "ok" : s.status.state === "offline" ? "bad" : s.connected ? "wait" : "off";
 
 

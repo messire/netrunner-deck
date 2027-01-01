@@ -1,7 +1,7 @@
 import type { JSX } from "solid-js";
 import Reveal from "../components/Reveal";
-import type { StateName } from "../theme/icons";
 import { FoldIcon, StateIcon } from "./Icon";
+import { LINK_STATE, type ServerLink } from "./states";
 
 /**
  * Where a server section stands.
@@ -11,10 +11,6 @@ import { FoldIcon, StateIcon } from "./Icon";
  *   down shows its error in place of the content, so there is nothing to lock.
  */
 export type ServerSectionVariant = "tree" | "view";
-
-/** The link's state, as the mark at the left of the name shows it. */
-export type ServerLink = "ok" | "wait" | "bad";
-const LINK_STATE: Record<ServerLink, StateName> = { ok: "linked", wait: "queued", bad: "lost" };
 
 /**
  * One server's fold in a list of servers: the header row (fold arrow, link mark, name,

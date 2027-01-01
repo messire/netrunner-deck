@@ -16,7 +16,7 @@ import { iconSet } from "../../icons";
 import { quickhackArt } from "../../quickhackIcons";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
 import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../../shared";
-import { icon, workingGlyph } from "./icons";
+import { workingGlyph } from "./icons";
 
 /** Every colour a variant uses, by name; both palettes have the same names. */
 interface Inks {
@@ -176,7 +176,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "status-run-working": p("green"),
     "status-run-working-soft": p("green-ink"),
     "status-run-blocked": p("amber"),
-    "status-run-blocked-emphasis": p("orange"),
+    "status-run-blocked-emphasis": p("amber-ink"),
     "status-run-idle-soft": p("ink-soft"),
     "status-run-recent": p("violet"),
     "status-run-shell": p("teal-ink"),
@@ -392,18 +392,8 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     // no blinking: a blocked state is told by its colour and its shape
     "motion-blink": "0s",
     // views: outline icons in place of the Netrunner glyph
-    "view-glyph": '""',
-    "seal-deck": icon("deck"),
-    "seal-loadout": icon("loadout"),
-    "seal-uplink": icon("uplink"),
-    "seal-archive": icon("archive"),
-    "seal-telemetry": icon("telemetry"),
-    "seal-size": "15px",
-    "seal-lift": "-3px",
     "seal-ink": "currentColor",
     // a chevron for folding
-    "arrow-clip": "none",
-    "mask-arrow": icon("chevron"),
     // tree and create buttons: solid hairline frames
     // the account's ACTIVE mark: a blue pill with white text
     "text-accent-on-tint": p("on-tint-accent"),

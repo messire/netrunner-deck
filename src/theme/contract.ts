@@ -206,9 +206,7 @@ export const TOKEN_GROUPS = {
    * Marks and outlines (ZEN-FIX #31-#36). Each slot keeps a family without brushwork exactly as
    * it was (a glyph in the text, a clip-path arrow, a 1px rule, overlapping tabs, a framed dialog) and lets another family paint the same element:
    *
-   * - views: `view-glyph` is the text sign before a view's name (CSS `content`, a quoted string);
-   *   `seal-<view>` a picture drawn in `seal-ink` in its place, `seal-size` wide, raised by `seal-lift`;
-   * - fold arrows not yet drawn by `Icon`: `arrow-clip` the shape a plain family cuts, `mask-arrow` the stroke another paints;
+   * - `seal-ink` the ink of a family's seals;
    * - session map: `cell-frame-weight*` the cell's frame
    *   at rest and on hover, `status-run-idle-label` and `status-run-blocked-label` the ink of those words;
    * - tabs: `tab-overlap` (negative: slanted tabs lie over each other), `tab-fill*`, `rule-tab`
@@ -217,9 +215,7 @@ export const TOKEN_GROUPS = {
    *   `scroll-edge` the shadow along a scroll's moving edges (the `scroll` effect).
    */
   mark: {
-    "view-glyph": "any", "seal-deck": "image", "seal-loadout": "image", "seal-uplink": "image", "seal-archive": "image", "seal-telemetry": "image",
-    "seal-size": "length", "seal-lift": "length", "seal-ink": "color",
-    "arrow-clip": "any", "mask-arrow": "image",
+    "seal-ink": "color",
     "text-accent-on-tint": "color", "text-danger-on-tint": "color", "text-success-on-tint": "color", "text-warning-on-tint": "color",
     "cell-frame-weight": "number",
     "cell-frame-weight-hover": "number", "status-run-idle-label": "color", "status-run-blocked-label": "color",

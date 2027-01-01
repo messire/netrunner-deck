@@ -71,7 +71,7 @@ import { lexicon } from "./lexicon";
 import { wording } from "./lexicon/copy";
 import { nativeError } from "./lexicon/native";
 import { LEGACY_SEARCH } from "./lexicon/terms";
-import { Button, Dialog, focusSoon, RegionTitle } from "./ui";
+import { Button, Dialog, focusSoon, RegionTitle, Icon, LINK_STATE, StateIcon } from "./ui";
 import { createOnce } from "./once";
 import { syncAfter, type SyncTable } from "./gitSync";
 import { withOpen } from "./paths";
@@ -1027,7 +1027,7 @@ export default function App() {
     const server = accountsServer();
     // Getters: the words are read where the palette shows them, so a lexicon switch or a chat's status keeps these entries.
     // (Of every chat and its status: only while it is shown.)
-    return (overlay() !== "palette" ? [] : commands(tree(), accounts.list()?.accounts ?? [], currentPane())).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, get keys() { return c.keys; }, danger: c.danger, run: () => perform(c, server) }));
+    return (overlay() !== "palette" ? [] : commands(tree(), accounts.list()?.accounts ?? [], currentPane())).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, get keys() { return c.keys; }, get state() { return c.state; }, danger: c.danger, run: () => perform(c, server) }));
   });
   const accountItems = createMemo((): PaletteItem[] => {
     const server = accountsServer();
@@ -1438,13 +1438,13 @@ export default function App() {
             <RegionTitle>{wording.firstRun.title}</RegionTitle>
             <For each={offered()} fallback={<div class="row micro">{servers()?.scanned ? wording.firstRun.none : wording.firstRun.looking}</div>}>{(s) => (
               <div class="row" title={s.status.error ?? s.address} onClick={() => connectServer(s.id)}>
-                <span class={`dot ${dotOf(s)}`} />
+                <StateIcon state={LINK_STATE[dotOf(s)]} />
                 <span class="nm">{s.name}</span>
                 <span class="kind">{s.kind.toUpperCase()}</span>
                 <Button variant="primary" size="compact" onClick={(e) => { e.stopPropagation(); connectServer(s.id); }}>{lexicon.actions.link.establish}</Button>
               </div>
             )}</For>
-            <Button onClick={openPrefs} icon="⚙">{lexicon.sections.deckConfig}</Button>
+            <Button onClick={openPrefs} icon={<Icon name="nav.settings" />}>{lexicon.sections.deckConfig}</Button>
           </div>
         ) : undefined}
         onNewTab={newTabOrPick}
@@ -1482,7 +1482,7 @@ export default function App() {
             </Show>
           )}
         </Show>
-        <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
+        <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline"><StateIcon state="lost" /> {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
       <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()), tasks: taskNote(work.nodes()) }}>{(tab) => (
       <Show when={tab !== "tasks"} fallback={<Tasks store={work} asked={askedTask()} onAsked={() => setAskedTask(null)} onItem={showItem} pane={currentPane() ?? undefined} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} />}>

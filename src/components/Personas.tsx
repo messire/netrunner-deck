@@ -135,7 +135,7 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
       <p class="set-h">{w().explain}</p>
       {/* Outside the panel, whose cut corners would cut it too. */}
       <Portal><Reveal as="window" when={expanded()}>
-        <Dialog size="wide" layer="over-panel" class="ps-box" label={lexicon.sections.persona} title={`▞ ${lexicon.sections.persona}`} crumb={p.persona.title}
+        <Dialog size="wide" layer="over-panel" class="ps-box" label={lexicon.sections.persona} title={lexicon.sections.persona} crumb={p.persona.title}
           dismiss="press" keys="box" footer="split" onClose={collapse} initialFocus={() => document.querySelector<HTMLElement>(".ps-box .ps-text") ?? undefined}
           actions={<Button onClick={collapse}>{w().close}</Button>}>
           <div class="ps-body">

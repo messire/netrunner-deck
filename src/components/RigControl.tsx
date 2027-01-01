@@ -3,10 +3,10 @@ import { needsReboot, rebootBlock, rebootNote, type RigInfo, type RigPhase } fro
 import { labelOf, type ServerView } from "../servers";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button, Dialog, createArmed } from "../ui";
+import { Button, Dialog, createArmed, StateIcon } from "../ui";
 
-/** The yellow "!" in a triangle: something here waits for the person. */
-export const Warn = (p: { title?: string }) => <i class="warn-tri" role="img" aria-label={p.title ?? wording.rig.attention} title={p.title}>!</i>;
+/** The "!" in a triangle: something here waits for the person. */
+export const Warn = (p: { title?: string }) => <span class="warn" role="img" aria-label={p.title ?? wording.rig.attention} title={p.title}><StateIcon state="warning" pulse /></span>;
 
 export interface Rigs {
   info: (server: string) => RigInfo | undefined;

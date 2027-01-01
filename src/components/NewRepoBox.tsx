@@ -5,7 +5,7 @@ import { cloneLine, isGitHub, isGitUrl, repoNameOf } from "../transfer";
 import { waitJob } from "../jobs";
 import GitHubSignInCard from "./GitHubSignInCard";
 import { wording } from "../lexicon/copy";
-import { Button, Dialog, Notice, Option, TaskProgress, cursorAfter } from "../ui";
+import { Button, Dialog, Notice, Option, TaskProgress, cursorAfter, Icon } from "../ui";
 
 export interface KnownRepo { name: string; root: string; open: boolean }
 
@@ -126,7 +126,7 @@ export default function NewRepoBox(p: {
   };
   return (
     <Dialog onClose={() => p.onClose()} size="wide" keyStop="all" onEnter={onEnter} onKey={onKey} initialFocus={() => input}
-      title="▞ OPEN REPOSITORY" crumb={<span>› {p.where ? `on ${p.where}` : "a known repo, or a folder path"}</span>} hint="↑↓ · Enter · Esc"
+      title="OPEN REPOSITORY" crumb={<span>› {p.where ? `on ${p.where}` : "a known repo, or a folder path"}</span>} hint="↑↓ · Enter · Esc"
       actions={<><Button onClick={() => p.onClose()}>CANCEL</Button><Show when={url()} fallback={<Button variant="primary" disabled={busy()} onClick={() => void go()}>{busy() ? "…" : "OPEN"}</Button>}>
           <Show when={cloning()?.state === "running"}><Button onClick={cancelClone}>{wording.openRepo.abortClone}</Button></Show>
           <Button variant="primary" disabled={!!cloning()} onClick={() => void clone()}>{cloning() ? "CLONING…" : "CLONE · OPEN"}</Button>
@@ -142,7 +142,7 @@ export default function NewRepoBox(p: {
               <span class="on">on <b>{p.where || wording.common.thisNode}</b></span>
             </label>
             <Show when={cloning()}>{(c) => (
-              <TaskProgress percent={c().percent ?? 4} label={cloneLine(c())} />
+              <TaskProgress percent={c().percent ?? null} label={cloneLine(c())} />
             )}</Show>
             <Show when={needGitHub()}>
               <GitHubSignInCard server={p.server ?? null} where={p.where} onDone={() => { setNeedGitHub(false); void clone(); }} onCancel={() => setNeedGitHub(false)} />
@@ -150,13 +150,13 @@ export default function NewRepoBox(p: {
           </div>
         }>
         <Show when={asPath()} fallback={
-          <Show when={rows().length} fallback={<div class="hk-empty">{p.loading ? wording.openRepo.asking : p.known.length ? "▞ EVERYTHING KNOWN IS OPEN — paste a path" : p.remote ? "▞ NO KNOWN FOLDERS ON THAT MACHINE — type a path there" : "▞ NO KNOWN REPOS — paste a path"}</div>}>
+          <Show when={rows().length} fallback={<div class="hk-empty">{p.loading ? wording.openRepo.asking : p.known.length ? "EVERYTHING KNOWN IS OPEN — paste a path" : p.remote ? "NO KNOWN FOLDERS ON THAT MACHINE — type a path there" : "NO KNOWN REPOS — paste a path"}</div>}>
             <For each={rows()}>{(r, i) => (
               <Option mark={i() < 9 ? i() + 1 : ""} label={r.name} hint={r.root} state={i() === at() ? "cursor" : undefined} disabled={busy()} onPoint={() => setAt(i())} onPick={() => void open(r.root)} />
             )}</For>
           </Show>
         }>
-          <Option mark="↵" label="open folder" hint={<>{resolved()?.path ?? q().trim()}{resolved() && !resolved()!.exists ? " · not there yet" : ""}</>} state="cursor" disabled={busy()} onPick={() => void go()} />
+          <Option mark={<Icon name="action.enter" />} label="open folder" hint={<>{resolved()?.path ?? q().trim()}{resolved() && !resolved()!.exists ? " · not there yet" : ""}</>} state="cursor" disabled={busy()} onPick={() => void go()} />
         </Show>
         </Show>
       </div>

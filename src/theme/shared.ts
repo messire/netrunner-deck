@@ -47,10 +47,7 @@ export const NO_BRUSH = {
   "backdrop-aside-place": "right top/33.334vw auto no-repeat fixed",
   "backdrop-aside-mist": "none", "backdrop-aside-mist-height": "0px", "motion-blink": "1.2s steps(2,start) infinite",
   // marks (ZEN-FIX): the glyph, clip-path arrows, 1px rules, dashed and solid frames, square marks, overlapping tabs
-  "view-glyph": '"▞"', "seal-deck": "none", "seal-loadout": "none", "seal-uplink": "none", "seal-archive": "none", "seal-telemetry": "none",
-  "seal-size": "0px", "seal-lift": "0px", "seal-ink": "transparent",
-  "arrow-clip": "polygon(16.7% 0,100% 50%,16.7% 100%)",
-  "mask-arrow": "none",
+  "seal-ink": "transparent",
   "text-accent-on-tint": "var(--text-accent)", "text-danger-on-tint": "var(--text-danger-control)", "text-success-on-tint": "var(--text-success)",
   "text-warning-on-tint": "var(--text-warning)",
   "cell-frame-weight": "1", "cell-frame-weight-hover": "1",

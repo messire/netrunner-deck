@@ -58,11 +58,10 @@
 .hs-clients>div.off{border-left-color:var(--line-muted);opacity:.5}
 .hs-clients b{font-family:var(--font-mono);color:var(--text-accent)}
 .hs-clients .w{font-family:var(--font-mono);font-size:var(--size-meta-compact);color:var(--text-default);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Needs attention: a yellow "!" in a triangle (a server waits for a reboot). */
-.warn-tri{display:inline-grid;place-items:end center;width:15px;height:13px;margin:0 6px;flex:none;vertical-align:-2px;background:var(--attention);color:var(--text-on-attention);clip-path:polygon(50% 0,100% 100%,0 100%);font:var(--weight-black) var(--size-caption-tiny)/11px var(--font-mono);font-style:normal;animation:warn-tri 1.6s ease-in-out infinite}
-@keyframes warn-tri{50%{opacity:.5}}
-.gear .warn-tri{position:absolute;top:3px;left:-2px;margin:0}
-.prefs .pnav a .warn-tri{margin:0 0 0 auto}
+/* Needs attention: a server waits for a reboot, an update is there. */
+.warn{display:inline-flex;flex:none}
+@keyframes rig-blink{50%{opacity:.5}}
+.prefs .pnav a .warn{margin-left:auto}
 .rigs{display:flex;flex-direction:column;margin:8px 0 14px}
 .rig{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:14px;border-bottom:var(--border-hairline) solid var(--line-divider);border-left:3px solid transparent;padding:6px 10px}
 .rig.pending{border-left-color:var(--status-update-pending)}
@@ -70,8 +69,8 @@
 .rig-who .nm{font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-heading);color:var(--text-accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rig-st{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--status-update-default);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rig-st.warn{color:var(--status-update-pending)}.rig-st.restored{color:var(--status-update-restored)}.rig-st.failed{color:var(--status-update-failed)}
-.rig-st.rebooting{animation:warn-tri 1s ease-in-out infinite}
+.rig-st.rebooting{animation:rig-blink 1s ease-in-out infinite}
 .rig-btn{min-width:104px}
 .rig-dlg{width:min(680px,92vw)}.rig-dlg p{margin:0;line-height:var(--leading-body);color:var(--text-default)}
 .rig-dlg .dlga{align-items:center;gap:8px}.rig-dlg .dlga .sp{flex:1}
-@media (prefers-reduced-motion:reduce){.warn-tri,.rig-st.rebooting{animation:none}}
+@media (prefers-reduced-motion:reduce){.rig-st.rebooting{animation:none}}

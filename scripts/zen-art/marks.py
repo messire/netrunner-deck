@@ -141,24 +141,6 @@ seal("seal-telemetry", 233, False, [
     R(46, 7.4, 7.3, 9.6, 8.7), R(47, 10.9, 6.9, 13.1, 8.3), R(48, 14.4, 7.3, 16.6, 8.7),
     R(49, 7.4, 12, 9.6, 13.5), R(50, 10.9, 12, 13.1, 13.5), R(51, 10.9, 14.4, 13.1, 15.9), R(52, 14.4, 15.1, 16.6, 16.6)])
 
-# ---- arrows (#31): two strokes of a brush, a chevron that turns open
-def along(paths, p0, p1, t):
-    """Lays a horizontal stroke drawn in a (length × t) box along the segment p0 → p1."""
-    (x0, y0), (x1, y1) = p0, p1
-    L = math.hypot(x1 - x0, y1 - y0); ux, uy = (x1 - x0) / L, (y1 - y0) / L
-    return mapxy(paths, lambda x, y: (x0 + ux * x - uy * (y - t / 2), y0 + uy * x + ux * (y - t / 2)))
-
-def chevron(seed, t=2.6):
-    """Two strokes of a brush meeting at a point on the right: > (turned 90° when open)."""
-    tip, top, bot = (9.6, 6.0), (3.0, 1.4), (3.0, 10.6)
-    L = math.hypot(tip[0] - top[0], tip[1] - top[1])
-    a = stroke2(seed, L, t, rough=0.08, wobble=0.04, taper_in=0.25, taper_out=0.45, in_len=0.12, out_len=0.3, holes=1, edge_holes=0, hole_from=0.6)
-    b = stroke2(seed + 1, L, t, rough=0.08, wobble=0.04, taper_in=0.2, taper_out=0.75, in_len=0.1, out_len=0.45, holes=1, edge_holes=1, hole_from=0.5)
-    return along(a, top, tip, t) + along(b, tip, bot, t)
-
-arrow = chevron(301)
-mask_file("mask-arrow", arrow, 12, 12)
-
 # ---- soft edges of messages and steps (#34) --------------------------------------------
 # A fill's edge: solid towards the inside (y = h), dry and ragged towards the outside (y = 0).
 def edge_strip(seed, w=1000, h=14):

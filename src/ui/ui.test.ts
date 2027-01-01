@@ -242,8 +242,8 @@ describe("InlineEdit", () => {
 
 describe("NodeSection", () => {
   it("an open fold with the node's name; a service shows its last error under the body", () => {
-    expect(html("NodeSection", { kind: "settings", name: "deck", children: "B" })).toBe('<details class="acc-server" open><summary><i class="arr" aria-hidden="true"></i><span class="lbl">DECK</span></summary>B</details>');
-    expect(bare(html("NodeSection", { kind: "service", name: "deck", error: "down", children: "B" }))).toBe('<details class="acc-server ice-node" open><summary><i class="arr" aria-hidden="true"></i><span class="lbl">DECK</span></summary>B<div role="alert"><div class="ui-notice t-danger"><svg state.failed><div>down</div></div></div></details>');
+    expect(bare(html("NodeSection", { kind: "settings", name: "deck", children: "B" }))).toBe('<details class="acc-server" open><summary><svg nav.fold><span class="lbl">DECK</span></summary>B</details>');
+    expect(bare(html("NodeSection", { kind: "service", name: "deck", error: "down", children: "B" }))).toBe('<details class="acc-server ice-node" open><summary><svg nav.fold><span class="lbl">DECK</span></summary>B<div role="alert"><div class="ui-notice t-danger"><svg state.failed><div>down</div></div></div></details>');
   });
 });
 

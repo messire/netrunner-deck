@@ -1,3 +1,6 @@
+import { RUN_STATE } from "./ui/states";
+import { stateOf } from "./orchestra";
+import type { StateName } from "./theme/icons";
 import type { Agent, Account, Tree } from "./api";
 import { LEXICON_IDS, lexicon, lexiconFor, type Terms } from "./lexicon";
 import { wording, wordingFor, type Wording } from "./lexicon/copy";
@@ -40,6 +43,8 @@ export interface Command {
   hint?: string;
   keys?: string;
   danger?: boolean;
+  /** The sign before it: how the run or the identity is. */
+  state?: StateName;
   /** What the command does, as data: App turns it into an API call. */
   do:
     | { kind: "select"; paneId: string }
@@ -108,14 +113,15 @@ export function commands(tree: Tree | undefined, accounts: Account[], currentPan
     // Getters: how it is, is read where it is shown, so that a chat's status makes no new entries.
     out.push({
       id: `agent:${a.pane_id}`, do: { kind: "select", paneId: a.pane_id },
-      get label() { return `${a.agent_status === "blocked" ? "◈" : a.agent_status === "working" ? "◆" : "◇"} ${name}`; },
+      get label() { return name; },
+      get state() { return RUN_STATE[stateOf(a.agent_status, false)]; },
       get hint() { return `${who} · ${runStateIn(lexicon, a.agent_status)}`; },
       get keys() { return `${fixed} ${wordsOfState(a.agent_status)}`; },
     });
   }
   for (const acc of accounts) {
-    out.push(worded({ id: `account:${acc.number}`, keys: acc.email, do: { kind: "switch", account: acc.number } },
-      (t, w) => ({ label: `${acc.active ? "◆" : "◇"} ${w.commands.identity(acc.alias ?? acc.email)}`, hint: acc.active ? t.states.active : w.commands.switchHint }), LEGACY_SEARCH.identity));
+    out.push(worded({ id: `account:${acc.number}`, keys: acc.email, state: acc.active ? "done" : "idle", do: { kind: "switch", account: acc.number } },
+      (t, w) => ({ label: w.commands.identity(acc.alias ?? acc.email), hint: acc.active ? t.states.active : w.commands.switchHint }), LEGACY_SEARCH.identity));
   }
   return out;
 }

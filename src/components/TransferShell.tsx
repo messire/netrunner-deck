@@ -1,7 +1,7 @@
 import { Show, type JSX } from "solid-js";
 import type { Step } from "../jobs";
 import { wording } from "../lexicon/copy";
-import { Button, Dialog, Notice, TaskProgress } from "../ui";
+import { Button, Dialog, Notice, TaskProgress, StateIcon } from "../ui";
 
 /** What a transfer dialog shows while a transfer runs (owned by App, so it outlives the dialog). */
 export interface TransferState { step: Step; error?: string | null; done?: string | null;
@@ -33,7 +33,7 @@ export default function TransferShell(p: {
   const verb = () => (p.mode === "move" ? "MOVE" : "COPY");
   return (
     <Dialog onClose={() => p.onClose()} size="wide" class="xfer"
-      title={<>▞ {verb()} TO {p.to.name.toUpperCase()}</>} crumb={p.crumb}
+      title={<>{verb()} TO {p.to.name.toUpperCase()}</>} crumb={p.crumb}
       hint={running() ? "closing this leaves the transfer running" : "Esc"}
       actions={<>
         <Button onClick={() => p.onClose()}>{p.state?.done || running() ? "CLOSE" : "CANCEL"}</Button>
@@ -45,7 +45,7 @@ export default function TransferShell(p: {
       </>}>
       {p.children}
       <Show when={p.state}>{(st) => (
-        <TaskProgress percent={st().step.percent ?? 0} label={st().error ? wording.transfer.stopped : st().done ? wording.transfer.finished : st().step.phase} />
+        <TaskProgress percent={st().step.percent ?? null} label={st().error ? <><StateIcon state="failed" /> {wording.transfer.stopped}</> : st().done ? <><StateIcon state="done" /> {wording.transfer.finished}</> : st().step.phase} />
       )}</Show>
       <Show when={p.state?.error}>{(e) => <Notice tone="danger">{e()}</Notice>}</Show>
       <Show when={p.state?.done}>{(d) => <Notice tone={p.state?.left ? "warning" : "success"}>{d()}</Notice>}</Show>

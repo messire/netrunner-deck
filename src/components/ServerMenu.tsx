@@ -4,7 +4,7 @@ import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import type { NodeNote } from "./Orchestrators";
 import { menuKeys } from "./menuKeys";
-import { focusSoon, listenOutsidePress } from "../ui";
+import { focusSoon, listenOutsidePress, Icon, LINK_STATE, StateIcon } from "../ui";
 export { dotOf } from "../servers";
 
 /** What the deck tab shows: every connected server, or one. */
@@ -46,16 +46,16 @@ export default function ServerMenu(p: {
     <div ref={box} class="srv-menu ui-pop" id="srv-menu" role="menu" aria-label={lexicon.sections.nodes} onKeyDown={keys.onKey} data-ready={ready()}>
       <div class="ui-pop-t">{wording.nodeMenu.show}</div>
       <button class="ui-row" role="menuitemradio" aria-checked={p.scope === "all"} onClick={() => pick(() => p.onScope("all"))}>
-        <span class="chk">{p.scope === "all" ? "✓" : ""}</span>
-        <span class={`dot ${online() === p.connected.length ? "ok" : online() ? "warn" : "bad"}`} />
+        <span class="chk">{p.scope === "all" && <Icon name="action.check" />}</span>
+        <StateIcon state={LINK_STATE[online() === p.connected.length ? "ok" : online() ? "warn" : "bad"]} />
         <span class="txt"><span class="nm">{wording.nodeMenu.all}</span><span class="sub">{wording.nodeMenu.summary(online(), p.connected.length, total())}</span></span>
         <span class="cnt">Alt+0</span>
       </button>
       <Show when={p.connected.length}><hr /></Show>
       <For each={p.connected}>{(s, i) => (
         <button class="ui-row" role="menuitemradio" aria-checked={p.scope === s.id} onClick={() => pick(() => p.onScope(s.id))} title={s.status.error ?? p.mark?.(s.id)?.title ?? s.address}>
-          <span class="chk">{p.scope === s.id ? "✓" : ""}</span>
-          <span class={`dot ${dotOf(s)}`} />
+          <span class="chk">{p.scope === s.id && <Icon name="action.check" />}</span>
+          <StateIcon state={LINK_STATE[dotOf(s)]} />
           <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? lexicon.states.offline : versionOf(s)}{p.mark?.(s.id) ? ` · ${p.mark(s.id)!.text}` : ""}</span></span>
           <span class="cnt">{p.panes(s.id)}{i() < 9 ? ` · Alt+${i() + 1}` : ""}</span>
         </button>
@@ -66,14 +66,14 @@ export default function ServerMenu(p: {
         <For each={p.offered}>{(s) => (
           <button role="menuitem" class="offer ui-row" onClick={() => pick(() => p.onConnect(s.id))} title={s.status.error ?? s.address}>
             <span class="chk" />
-            <span class={`dot off ${s.new ? "new" : ""}`} />
+            <StateIcon state={s.new ? "recent" : LINK_STATE.off} />
             <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? wording.nodeMenu.noAccess : versionOf(s)}</span></span>
             <span class="cnt cy">{wording.nodeMenu.establish}</span>
           </button>
         )}</For>
       </Show>
       <hr />
-      <button role="menuitem" class="foot ui-row" onClick={() => pick(p.onManage)}><span>{wording.nodeMenu.manage}</span><span class="cnt">Ctrl+,</span></button>
+      <button role="menuitem" class="foot ui-row" onClick={() => pick(p.onManage)}><span><Icon name="nav.settings" /> {wording.nodeMenu.manage}</span><span class="cnt">Ctrl+,</span></button>
     </div>
   );
 }

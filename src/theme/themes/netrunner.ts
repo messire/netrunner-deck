@@ -135,7 +135,7 @@ const tokens: Tokens = {
   "status-run-working": p("green-400"),
   "status-run-working-soft": p("green-400"),
   "status-run-blocked": p("orange-400"),
-  "status-run-blocked-emphasis": p("yellow-400"),
+  "status-run-blocked-emphasis": p("orange-400"),
   "status-run-idle-soft": p("mauve-350"),
   "status-run-recent": p("teal-500"),
   "status-run-shell": p("mauve-350"),

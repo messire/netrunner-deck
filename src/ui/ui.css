@@ -64,8 +64,6 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
 /* The same ledge as a screen's title, outside a region's head */
 :not(.ui-region-hd)>.ui-region-t{flex:none;display:inline-flex;align-self:center}
 /* A fold arrow outside src/ui, until its screen draws FoldIcon. */
-.arr{display:block;flex:none;width:12px;height:12px;background:currentColor;clip-path:var(--arrow-clip);mask:var(--mask-arrow) 0 0/100% 100% no-repeat;transform:rotate(0deg);transition:transform .15s cubic-bezier(.4,0,.2,1)}
-.arr.on{transform:rotate(90deg);transition-timing-function:cubic-bezier(.2,.7,.2,1)}
 
 /* ---- Row: a session, a file, a bot, a slot, a line of a menu (level 2) ----
    No frame at rest. Selected: a weak fill and the edge at the left. is-attention and is-error colour the
