@@ -33,7 +33,7 @@
 .first-run > .ui-btn{align-self:flex-start}
 .prefs-backdrop{padding-top:8vh}
 .prefs{position:relative;display:grid;grid-template-columns:170px 1fr;width:min(980px,94vw);height:min(640px,80vh);grid-template-rows:minmax(0,1fr);padding:1px}
-.prefs .pnav{border-right:var(--border-hairline) solid var(--line-default);border-image:var(--rule-side) 0 100% 0 0/0 var(--rule-side-width) 0 0/0 calc(var(--rule-side-width) / 2) 0 0 stretch;padding:10px 6px;display:flex;flex-direction:column;gap:var(--row-tree-gap);overflow:auto}
+.prefs .pnav{border-right:var(--border-hairline) solid var(--line-default);border-image:var(--rule-tab) 0 100% 0 0/0 var(--rule-tab-width) 0 0/0 calc(var(--rule-tab-width) / 2) 0 0 stretch;padding:10px 6px;display:flex;flex-direction:column;gap:var(--row-tree-gap);overflow:auto}
 .prefs .pnav .h{padding:0 10px 8px;color:var(--text-dim);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label)}
 .prefs .pnav a{flex:none;font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-label);font-size:var(--size-label)}
 .prefs .pnav a:not(.sel){color:var(--text-label)}
@@ -41,6 +41,8 @@
 .prefs .pbody{--set-label:160px;padding:10px var(--space-4) var(--space-4);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
 .prefs .phead{display:flex;align-items:center;gap:var(--space-2);min-height:var(--control-height)}
 .prefs .phead h3{min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-display);letter-spacing:var(--tracking-heading);font-size:var(--size-heading-large);color:var(--text-accent)}
+/* Zen's small seal after a section's name; no size, no seal in the other families. */
+.prefs .phead h3::after{content:"";display:inline-block;width:var(--dialog-seal-size);height:var(--dialog-seal-size);margin-left:calc(var(--dialog-seal-size) * .6);vertical-align:-3px;background:var(--dialog-seal) center/contain no-repeat}
 .prefs .phead .sp{flex:1}
 .prefs .phead+.set-h{margin:2px 0 10px}
 .set-row{display:grid;grid-template-columns:var(--set-label) minmax(0,1fr);align-items:center;gap:2px var(--space-4);padding:3px 0}
@@ -51,6 +53,9 @@
 /* Prose of the settings: words to read, not a label */
 .set-h{max-width:680px;margin:0;font:var(--size-text-small)/var(--leading-dense) var(--font-text);color:var(--text-muted);overflow-wrap:anywhere}
 .set-row>.set-h{grid-column:2}
+/* A switch alone: what it does stands beside it, not nearer to the next one. */
+.set-row:has(>.set-f>.sw:only-child){grid-template-columns:var(--set-label) auto minmax(0,1fr)}
+.set-row:has(>.set-f>.sw:only-child)>.set-h{grid-column:3}
 .set-note{margin-top:var(--space-3);padding-top:var(--space-2);border-top:var(--border-hairline) solid var(--line-divider);max-width:none}
 .set-sec{margin:var(--space-3) 0 var(--space-1)}
 .set-acts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) 10px;margin-top:var(--space-3)}
@@ -81,14 +86,16 @@
 .node-sub .ui-badge{flex:none}
 .node-sub .addr{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-meta);color:var(--text-muted);user-select:text}
 .node-why{grid-column:2/-1;margin:2px 0}
-.node.bad .nm{color:var(--text-danger)}
-.node.gone .nm{color:var(--text-muted);cursor:default}
+.node-n .ui-badge{flex:none}
+.node-sub .commit{flex:none;margin-left:auto;font-size:var(--size-meta);color:var(--text-dim)}
+.node:is(.bad,.gone) .nm{color:var(--text-muted)}
+.node.gone .nm{cursor:default}
 .node.gone .sw{cursor:default;opacity:.5}
 .node-grp{padding:10px var(--space-2) 4px;border-bottom:var(--border-hairline) solid var(--line-divider);font:var(--weight-strong) var(--size-label-tiny) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-label)}
 .prefs .ren{background:var(--surface-field);border:var(--border-hairline) solid var(--focus-field);color:var(--text-accent);font:var(--size-field) var(--font-mono);height:24px;box-sizing:border-box;padding:0 6px;outline:none;width:260px;max-width:100%}
 /* + ADD machine dialog (over PREFERENCES) */
 .veil.addhost-veil{z-index:60}
-.dlgbox.addhost{width:min(640px,92vw)}
+.dlgbox.addhost{width:min(700px,92vw)}
 .addhost .hrow{display:flex;align-items:flex-end;gap:8px}
 .addhost .hf{display:flex;flex-direction:column;gap:4px;min-width:0}
 .addhost .hf.user{flex:0 0 130px}.addhost .hf.host{flex:1}.addhost .hf.port{flex:0 0 80px}
@@ -151,8 +158,10 @@
 .sec-tabs{align-self:flex-start}
 .sec-machine{display:flex;flex-direction:column;gap:6px}
 .sec-h{display:flex;align-items:center;gap:6px}
-.sec-h .sp{flex:1}
-.sec-h .sec-path{font:var(--size-meta) var(--font-mono);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.sec-h>.ui-btn,.sec-copy{flex:none}
+/* What came of SAVE, and why it waits, beside SAVE */
+.sec-say{flex:1;display:flex;justify-content:flex-end;min-width:0;padding-left:var(--space-2)}
+.sec-h .sec-path{font:var(--size-meta) var(--font-mono);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 2 auto;min-width:80px}
 .sec-table{table-layout:fixed}
 .sec-table th:nth-child(1){width:34%}.sec-table th:nth-child(3){width:34px}
 .sec-table input{width:100%;min-width:0}

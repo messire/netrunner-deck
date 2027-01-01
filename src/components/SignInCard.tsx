@@ -40,12 +40,13 @@ export default function SignInCard(p: {
     setError(null);
     try { await work(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
+  let field: HTMLInputElement | undefined;
   const start = () => run(async () => {
     const r = await api.accountsLoginStart(p.server);
     setLogin({ id: r.login_id, url: r.url });
     setCode("");
     await api.openExternal(r.url).catch(() => { /* the link is shown to copy */ });
-  });
+  }).then(() => { if (login()) field?.focus(); });
   const finish = () => run(async () => {
     const l = login();
     if (!l || !code().trim()) return;
@@ -56,6 +57,9 @@ export default function SignInCard(p: {
   const copy = () => { const l = login(); if (l) api.clipboardWriteText(l.url).catch(() => {}); };
   const title = () => <><Show when={!p.dialog}><StateIcon state="input" /></Show>{p.title ?? "SIGN IN TO CLAUDE"}{p.where && !p.dialog ? ` · ${p.where.toUpperCase()}` : ""}</>;
   const Cancel = () => <Show when={p.onCancel}><Button keyName={p.dialog ? "Esc" : undefined} disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>;
+  let box: HTMLDivElement | undefined;
+  /** Where the keyboard goes as the dialog opens: the code if it waits for one, else SIGN IN. */
+  const first = () => box?.closest(".dlgbox")?.querySelector<HTMLElement>("input,.v-primary") ?? undefined;
   const Go = () => (
     <Show when={login()} fallback={<Button variant="primary" disabled={busy()} onClick={start}>{busy() ? "STARTING…" : "SIGN IN"}</Button>}>
       <Button variant="primary" disabled={busy() || !code().trim()} onClick={finish}>{busy() ? "SIGNING IN…" : "FINISH"}</Button>
@@ -69,7 +73,7 @@ export default function SignInCard(p: {
           <>
             <div class="ask-head">The sign-in page opened in your browser. Sign in there, then paste the code it shows.</div>
             <div class="signin-link"><a href={l().url} title={l().url}>{l().url}</a></div>
-            <input class="ui-field arc-q wide" placeholder="paste the code here (Enter)" aria-label="code" value={code()} disabled={busy()} autofocus
+            <input ref={field} class="ui-field arc-q wide" placeholder="paste the code here (Enter)" aria-label="code" value={code()} disabled={busy()} autofocus
               onInput={(e) => setCode(e.currentTarget.value)}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void finish(); }} />
           </>
@@ -82,7 +86,7 @@ export default function SignInCard(p: {
   return (
     <Show when={p.dialog} fallback={
       <ActionCard kind="signin" heading={title()}><Body /><CardActions><Go /><Links /><Cancel /></CardActions></ActionCard>}>
-      <Dialog onClose={() => p.onCancel?.()} busy={busy()} size="wide" class="signin-box" title={title()} icon="action.add" crumb={p.where} actions={<><Cancel /><Links /><Go /></>}><Body /></Dialog>
+      <Dialog onClose={() => p.onCancel?.()} busy={busy()} initialFocus={first} focus="next-tick" size="wide" class="signin-box" title={title()} icon="action.add" crumb={p.where} actions={<><Cancel /><Links /><Go /></>}><div ref={box}><Body /></div></Dialog>
     </Show>
   );
 }

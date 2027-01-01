@@ -213,7 +213,7 @@ button.ui-tag:is([aria-pressed=true],:hover,[data-force~=hover],:active,[data-fo
 /* ---- Field: an input, a textarea, a select ----
    The look of every plain field: fill, contour, ink, type, focus and invalid. A screen gives it its
    size only (width, margins; a font-size where the text is read, not typed in passing). */
-.ui-field{box-sizing:border-box;min-height:var(--control-height);padding:0 var(--space-2);background-color:var(--ui-field-surface);border:var(--border-hairline) solid var(--ui-field-line);border-radius:var(--radius-inline);color:var(--ui-field-ink);font:var(--size-field) var(--font-mono);outline:none}
+.ui-field{box-sizing:border-box;min-height:var(--control-height);padding:0 var(--space-2);background:var(--field-rule),var(--ui-field-surface);border:var(--border-hairline) solid var(--ui-field-line);border-radius:var(--radius-inline);color:var(--ui-field-ink);font:var(--size-field) var(--font-mono);outline:none}
 textarea.ui-field{padding:5px var(--space-2);line-height:var(--leading-field);resize:vertical}
 select.ui-field{height:var(--control-height);cursor:pointer;color:var(--text-accent)}
 /* .arc-q: words are typed in it, not a path or a code; .wide: the one field of a dialog, a line higher. */

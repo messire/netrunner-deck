@@ -221,6 +221,8 @@ Apart, on purpose (they look different): the answer fields in cards `.ask-own`, 
 rename `.ren` (always shows the focus contour); they read `line-field` and the focus
 roles too.
 
+`field-rule` is the line a field is written on: Zen paints a stroke of ink along its lower edge, the other families none.
+
 ## Button, IconButton
 
 | Variant | For |
@@ -603,7 +605,7 @@ nothing, and what needs the user stays in RUNS, the chat and the dock.
 `SetRow` (`src/components/SetRow.tsx`: `label`, `for`, `hint`, `live`) is every line of a section: the label's
 column, the field's, and what there is to know of it in prose under the field. The columns are the section's
 (`config.css`), so the fields of a section start on one line. `live`: the hint follows the choice and is read
-out. A list of things is a table of `ui-tr` rows, not a `SetRow` each.
+out. The hint of a lone switch stands beside it. A list of things is a table of `ui-tr` rows, not a `SetRow` each.
 
 ## Other frames and controls
 

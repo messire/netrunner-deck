@@ -422,6 +422,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "rule-side-width": "3px",
     "rule-bar": strokeOf(ruleBar, hex["rule-stroke"]),
     "rule-bar-width": "4px",
+    "field-rule": `${strokeOf(ruleBar, hex["rule-stroke"])} left bottom/100% 3px no-repeat`,
     "stroke-heading": strokeOf(strokeHeading, hex["rule-stroke"]),
     "stroke-heading-height": "5px",
     "stroke-active": strokeOf(strokeActive, hex["vermilion-soft"]),
