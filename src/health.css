@@ -2,8 +2,6 @@
 .health .tm-head{gap:10px 14px}
 .hl-node{max-width:260px;text-overflow:ellipsis}
 .hl-error,.hl-none{display:flex;align-items:flex-start;gap:12px;margin-top:16px}
-/* A picture behind a screen ends at a region's edge: nothing of it stands behind figures. */
-:is(.hl-answer,.hl-time,.hl-top,.hl-events,.hl-calls){background:linear-gradient(var(--surface-app),var(--surface-app)) center/calc(100% - 12px) calc(100% - 12px) no-repeat}
 .health .tm-body{margin-top:var(--space-2)}
 .health .tm-body.stale :is(.hl-verdict b,.hl-fact b,.hl-main){font-weight:400;color:var(--text-dim)}
 

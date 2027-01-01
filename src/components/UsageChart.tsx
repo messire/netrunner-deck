@@ -4,7 +4,7 @@ import { wording } from "../lexicon/copy";
 import { METRICS, atLeast, axisLabel, axisOf, blocksLit, columnLabel, exact, figure, restText, tickLabel, valueOf, type Column, type Metric } from "../telemetry";
 
 /** Room for the axis, the callout above the highest column and the days below. */
-const PAD = { left: 56, right: 16, top: 18, bottom: 24 };
+const PAD = { left: 56, right: 16, top: 18, bottom: 29 };
 /** A block and the gap under it, px. */
 const PITCH = 9, GAP = 2;
 /** `line`: what each part that is not always there adds to the height. */
