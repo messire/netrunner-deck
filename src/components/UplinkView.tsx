@@ -69,7 +69,7 @@ export default function UplinkView(p: Props) {
           <div class={`upl ${isNew(u) ? "fresh" : ""}`}>
             {/* A pull, one line: the repository, its branch, where it lies, the range. The arrow and the name are its button; the line answers the pointer as they do. */}
             <div class="rp-hd upd-hd ui-row" onClick={(e) => turn(e, key)}>
-              <button type="button" class="rn upd-tg" aria-expanded={open()} title={u.repo}><FoldIcon open={open()} /><span class="nm">{u.repo}</span></button>
+              <button type="button" class="rn upd-tg" aria-expanded={open()} title={`${u.repo} · ${u.path}`}><FoldIcon open={open()} /><span class="nm">{u.repo}</span></button>
               <span class="wt-tab upd-br" title={u.branch}><span class="nm">{u.branch}</span></span>
               <Show when={isNew(u)}><span class="upd-new" title="not seen yet">NEW</span></Show>
               <span class="awt-path" title={u.path}>{u.path}</span>
