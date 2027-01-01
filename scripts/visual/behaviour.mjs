@@ -402,6 +402,24 @@ await run("notices-clear", { storage: CHAT, size: { width: 1100, height: 700 } }
     check(`notices: on page ${n} they stand at the lower right, above the key bar`, low.gap >= 0 && low.gap < 24 && low.right < 24, JSON.stringify(low));
   }
 });
+await run("notices-popup", { storage: CHAT }, async (t) => {
+  await cleared(t); await raise(t, gone); await t.settle(400);
+  await t.page.locator(".term.chat .th [aria-haspopup=menu]").first().click(); await t.settle(400);
+  const hit = await t.page.locator(".mode-pop .slash-it").evaluateAll((l) => l.every((e) => { const r = e.getBoundingClientRect(); return [r.left + 9, r.right - 9].every((x) => e.contains(document.elementFromPoint(x, r.top + r.height / 2))); }));
+  await t.settle(20_000);
+  check("notices: a list opened in the pane is not under them, and they wait", hit && (await t.live(NOTE)) === 1);
+  await t.page.locator(".term.chat .th [aria-haspopup=menu]").first().click(); await t.settle(1000);
+  check("... are back when it is closed", await t.page.locator(NOTE).first().isVisible());
+  await t.settle(13_000);
+  check("... and then go", (await t.live(NOTE)) === 0);
+});
+// The first card comes into a box without a size: it ages like any other.
+await run("notices-first", { storage: TERM }, async (t) => {
+  await t.settle(3500);
+  const n = await t.live(NOTE);
+  await t.settle(13_000);
+  check("notices: the first one goes by itself", n > 0 && (await t.live(NOTE)) === 0, `${n} → ${await t.live(NOTE)}`);
+});
 const countTold = () => { window.__told = 0; window.__deckAnswer = (cmd) => { if (cmd !== "notify") return undefined; window.__told++; return null; }; };
 await run("notices-events", { storage: TERM, query: "?constructs=life", init: countTold }, async (t) => {
   const told = () => t.page.evaluate(() => window.__told);

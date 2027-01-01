@@ -1,4 +1,4 @@
-import { For, createEffect, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
+import { For, createEffect, createMemo, on, onCleanup, onMount, untrack } from "solid-js";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { type Box, type Place, type RaisedNotice, placeOf } from "../notices";
@@ -17,6 +17,9 @@ function measure(right: number): Place {
   const asks = [...term?.querySelectorAll(".chat-menu") ?? []].map((e) => e.getBoundingClientRect()).filter((r) => !free || (r.bottom > free.top && r.top < free.bottom)).map((r) => r.top);
   return placeOf({ page, free, asks, side: bar(".side") });
 }
+
+/** The open menus and lists of the page. Not what stands above the cards anyway (a menu of the right button), nor what only the pointer shows. */
+const openPops = () => [...document.querySelectorAll(".ui-pop:not(.menu,.palette,.prefs,.ui-tip,[aria-hidden])")].filter((e) => !e.closest("[inert]")).map((e) => e.getBoundingClientRect());
 
 /**
  * The notices over the page (src/notices.ts says which, how long, and where by what is measured here). While there are any, what
@@ -46,29 +49,36 @@ export default function Notices(p: {
     document.addEventListener("visibilitychange", seen);
     onCleanup(() => document.removeEventListener("visibilitychange", seen));
   });
-  const [at, setAt] = createSignal<Place>({ left: 0, right: 0, top: 0, bottom: 0, low: false }, { equals: (a, b) => a.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom && a.low === b.low });
+  const any = createMemo(() => p.list.length > 0);
+  /** Puts the box where there is room now, then says what of it is seen: in one go, so that no card is judged by an old place. */
+  const look = () => untrack(() => {
+    const at = measure(p.right);
+    Object.assign(box.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.right - at.left}px`, height: `${at.bottom - at.top}px` });
+    box.classList.toggle("low", at.low);
+    const ids = p.list.map((c) => c.id).reverse(), edge = box.getBoundingClientRect().left;
+    if (!inside(document.activeElement)) box.scrollLeft = 0;
+    const cards = [...box.children].map((e) => e.getBoundingClientRect());
+    // (By its middle: one that comes is still sliding in.)
+    const seen = (c: DOMRect) => (c.left + c.right) / 2 > edge;
+    p.onAway(ids.filter((_, i) => cards[i] && !seen(cards[i])));
+    // What the user has opened lies under no card: they are out of sight until it is closed.
+    const on = openPops().some((r) => cards.some((c) => seen(c) && c.left < r.right && c.right > r.left && c.top < r.bottom && c.bottom > r.top));
+    box.classList.toggle("covers", on);
+    p.onHold("popup", on);
+  });
   createEffect(() => {
-    if (!p.list.length) return;
-    const right = p.right;
+    if (!any()) { p.onHold("popup", false); return; }
     let due = 0;
-    const look = () => { due = 0; setAt(measure(right)); };
-    const soon = () => { due ||= requestAnimationFrame(look); };
+    const soon = () => { due ||= requestAnimationFrame(() => { due = 0; look(); }); };
     const sizes = new ResizeObserver(soon), parts = new MutationObserver(soon);
     const frame = box.parentElement!;
-    look();
     sizes.observe(frame);
     parts.observe(frame, { childList: true, subtree: true });
     frame.addEventListener("scroll", soon, { capture: true, passive: true });
     frame.addEventListener("input", soon);
     onCleanup(() => { cancelAnimationFrame(due); sizes.disconnect(); parts.disconnect(); frame.removeEventListener("scroll", soon, true); frame.removeEventListener("input", soon); });
   });
-  createEffect(() => {
-    at();
-    const ids = [...p.list].reverse().map((c) => ({ id: c.id, open: c.open })), edge = box.getBoundingClientRect().left;
-    box.scrollLeft = 0;
-    const cards = box.children;
-    untrack(() => p.onAway(ids.filter((_, i) => cards[i]?.getBoundingClientRect().left < edge).map((c) => c.id)));
-  });
+  createEffect(() => { void p.right; for (const c of p.list) void (c.id, c.open, c.count); if (any()) look(); });
   // Under a dialog nobody reads them: they are out of sight and wait for its end.
   createEffect(() => { const on = modalOpen(); untrack(() => p.onHold("modal", on)); });
   // A card that goes takes the pointer and the focus along without a word of it.
@@ -86,7 +96,7 @@ export default function Notices(p: {
   };
   return (
     <>
-      <div ref={box} class="notices" classList={{ under: modalOpen(), low: at().low }} style={{ left: `${at().left}px`, top: `${at().top}px`, width: `${at().right - at().left}px`, height: `${at().bottom - at().top}px` }} onPointerEnter={() => p.onHold("pointer", true)} onPointerLeave={() => p.onHold("pointer", false)}
+      <div ref={box} class="notices" classList={{ under: modalOpen() }} onPointerEnter={() => p.onHold("pointer", true)} onPointerLeave={() => p.onHold("pointer", false)}
         onFocusIn={(e) => { const was = e.relatedTarget; if (moving) moving = false; else if (!inside(was)) from = was instanceof HTMLElement ? was : null; p.onHold("focus", e.target.matches(":focus-visible")); }}
         onFocusOut={(e) => { if (!inside(e.relatedTarget)) { p.onHold("focus", false); box.scrollLeft = 0; } }}>
         <For each={[...p.list].reverse()}>{(c) => (
