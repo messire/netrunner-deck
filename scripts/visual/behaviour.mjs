@@ -147,6 +147,10 @@ await run("new-tab", { storage: TERM }, async (t) => {
   check("new tab: an Enter after closing does nothing more", (await tabs()) === tabs0 + 1);
 
   await t.page.click(".tabs .tab.add"); await t.settle();
+  const before = await tabs();
+  await t.page.locator(`${box} .dlga .ui-btn`).first().focus(); await t.page.keyboard.press("Enter"); await t.settle(1500);
+  check("new tab: Enter on CANCEL cancels", (await t.live(box)) === 0 && (await tabs()) === before);
+  await t.page.click(".tabs .tab.add"); await t.settle();
   await t.page.keyboard.press("Escape"); await t.settle();
   check("new tab: Esc closes", (await t.live(box)) === 0);
   check("new tab: the listener is gone after Esc", (await t.keys()) === keys0);
@@ -332,6 +336,12 @@ await run("notices", { storage: CHAT }, async (t) => {
   await t.page.keyboard.press("Enter"); await t.settle();
   check("notices: after the last one it is back where it was", (await t.live(NOTE)) === 0 && await t.focusedIn(".chat-input"));
 
+  await t.page.focus(".chat-input textarea"); await raise(t, gone, { ...gone, source: "b" }, { ...gone, source: "c" }); await t.settle(400);
+  await t.page.locator(".ui-note-x").first().click(); await t.settle(400);
+  check("notices: closed with the mouse, the focus is back in the composer", (await cards()).join() === "b,pull" && await t.focusedIn(".chat-input"), (await cards()).join());
+  await t.page.mouse.move(5, 5); await t.settle(13_000);
+  check("... and the others go in their time", (await t.live(NOTE)) === 0);
+
   const hide = (on) => t.page.evaluate((h) => { Object.defineProperty(document, "hidden", { value: h, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, on);
   await hide(true); await raise(t, gone); await t.settle(60_000);
   check("notices: none goes while the window is hidden", (await t.live(NOTE)) === 1);
@@ -351,7 +361,7 @@ const seen = (t, ...over) => t.page.evaluate((qs) => {
   const whole = all.filter((r) => r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom + .5);
   const cut = all.length - whole.length - all.filter((r) => r.right <= b.left).length;
   const hit = qs.filter((q) => [...document.querySelectorAll(q)].some((e) => { const x = e.getBoundingClientRect(); return whole.some((r) => r.left < x.right - 1 && r.right > x.left + 1 && r.top < x.bottom - 1 && r.bottom > x.top + 1); }));
-  return { whole: whole.length, cut, hit };
+  return { whole: whole.length, cut, hit, newest: whole.includes(all[0]) };
 }, over);
 const KEEP = [".main .th button", ".chat-menu", ".chat-input", ".titlebar", ".keys", ".dock"];
 await run("notices-place", { storage: CHAT, size: { width: 1100, height: 700 } }, async (t) => {
@@ -372,6 +382,10 @@ await run("notices-clear", { storage: CHAT, size: { width: 1100, height: 700 } }
   await three(); await t.settle(400);
   let at = await seen(t, ...KEEP);
   check("notices: with a question they cover neither it nor the head's buttons, and none is cut", at.whole > 0 && !at.cut && !at.hit.length, JSON.stringify(at));
+  // Three of about 130 characters: the newest is the one in sight.
+  await cleared(t); await raise(t, ...["a", "b", "c"].map((source) => ({ ...gone, source, text: "the remote refused the branch: it is behind its counterpart by several commits, and a merge needs a decision of yours first, please" }))); await t.settle(400);
+  at = await seen(t, ...KEEP);
+  check("notices: of three long ones the newest is in sight", at.newest && !at.cut && !at.hit.length, JSON.stringify(at));
   // Of three high ones not all have room: the others wait, and come when it is there.
   await cleared(t); await raise(t, ...["a", "b", "c"].map((source) => ({ ...gone, source, text: "слово ".repeat(24) }))); await t.settle(400);
   const first = await seen(t);
@@ -398,6 +412,13 @@ await run("notices-events", { storage: TERM, query: "?constructs=life", init: co
   const source = await t.page.locator(".ui-note-s").first().innerText();
   await open.click(); await t.settle();
   check("notices: its action goes there, and takes the card along", !(await t.page.locator(".ui-note-s").allTextContents()).includes(source) && (await told()) === calls, source);
+});
+// Two runs whose closing fails in the same way: a card each, with the run's name.
+await run("notices-named", { storage: TERM, init: () => { window.__deckAnswer = (cmd, a) => (JSON.stringify(a ?? {}).includes("pane.close") ? Promise.reject(new Error("link down")) : undefined); } }, async (t) => {
+  await cleared(t);
+  for (const n of ["Codex", "pwsh", "pwsh"]) { await t.page.locator(`.side .ss:has(.nm:text-is("${n}"))`).first().click({ button: "right" }); await t.settle(); for (let i = 0; i < 2; i++) { await t.page.locator(".menu .menu-item").last().click(); await t.settle(600); } }
+  const l = await t.page.locator(NOTE).evaluateAll((e) => e.map((x) => [x.querySelector(".ui-note-s").textContent, x.querySelector(".ui-note-n")?.textContent ?? "", x.querySelector(".ui-note-t").textContent]));
+  check("notices: the same failure of two runs is two cards, each with its run; the same run's is counted", l.length === 2 && l[0][0] !== l[1][0] && l[0][1] === "×2" && !l[1][1] && l.every((x) => x[0] && !x[0].includes("pane.close") && x[2] === "pane.close: link down"), JSON.stringify(l));
 });
 // A dialog that destroys (#238): the keyboard starts on the way out, and the focus goes back.
 await run("alert", { query: "?constructs=life", storage: { "deck.dock": '{"open":"constructs","pinned":{"constructs":true}}' } }, async (t) => {

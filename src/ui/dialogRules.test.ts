@@ -68,6 +68,18 @@ describe("dialog keys", () => {
     expect(dialogKey(shift, rules({ enter: (e) => (e.shiftKey ? false : undefined) }).r)).toBe(false);
     expect([plain.prevented, shift.prevented]).toEqual([0, 0]);
   });
+  it("Enter on a button or a link presses it, and does not confirm the dialog (#238)", () => {
+    let n = 0;
+    const { r } = rules({ enter: () => { n++; }, stop: "all" });
+    for (const tagName of ["BUTTON", "A", "SUMMARY"]) {
+      const e = key("Enter", { target: { tagName } as unknown as EventTarget });
+      expect(dialogKey(e, r)).toBe(false);
+      expect([e.prevented, e.stopped]).toEqual([0, 1]);
+    }
+    expect(n).toBe(0);
+    dialogKey(key("Enter", { target: { tagName: "INPUT" } as unknown as EventTarget }), r);
+    expect(n).toBe(1);
+  });
   it("without an Enter action, Enter is not acted on", () => {
     const { r } = rules();
     const e = key("Enter");

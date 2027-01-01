@@ -110,7 +110,7 @@ export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<st
         <Button keyName="Esc" variant="quiet" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button><span class="sp" />
         <Button disabled={off()} onClick={() => setPutOff(true)}>{w().later}</Button>
         <Button variant="caution" disabled={off()} onClick={() => void send("decline")}>{w().decline}</Button>
-        <Button variant={p.d.kind === "call" ? "secondary" : "primary"} disabled={off() || !words()} title={words() ? "CTRL+ENTER" : w().needsWords} onClick={() => void send("reply")}>{w().answer}</Button>
+        <Button keyName="Ctrl+Enter" variant={p.d.kind === "call" ? "secondary" : "primary"} disabled={off() || !words()} title={words() ? undefined : w().needsWords} onClick={() => void send("reply")}>{w().answer}</Button>
         <Show when={p.d.kind === "call"}><Button variant="success" disabled={off() || !!words()} title={words() ? w().allowHasWords : undefined} onClick={() => void send("allow_once")}>{w().allowOnce}</Button></Show>
       </Show>}>
       <div class="ct-body">

@@ -126,7 +126,7 @@ export default function NewRepoBox(p: {
   };
   return (
     <Dialog onClose={() => p.onClose()} size="wide" keyStop="all" onEnter={onEnter} onKey={onKey} initialFocus={() => input}
-      title="OPEN REPOSITORY" icon="nav.folder" crumb={<span>› {p.where ? `on ${p.where}` : "a known repo, or a folder path"}</span>} hint="↑↓"
+      title="OPEN REPOSITORY" icon="nav.folder" crumb={<span>› {p.where ? `on ${p.where}` : "a known repo, or a folder path"}</span>} footer="split" hint={url() || asPath() ? undefined : "↑↓ to choose"}
       actions={<><Button keyName="Esc" onClick={() => p.onClose()}>CANCEL</Button><Show when={url()} fallback={<Button keyName="Enter" variant="primary" disabled={busy()} onClick={() => void go()}>{busy() ? "…" : "OPEN"}</Button>}>
           <Show when={cloning()?.state === "running"}><Button onClick={cancelClone}>{wording.openRepo.abortClone}</Button></Show>
           <Button keyName="Enter" variant="primary" disabled={!!cloning()} onClick={() => void clone()}>{cloning() ? "CLONING…" : "CLONE · OPEN"}</Button>

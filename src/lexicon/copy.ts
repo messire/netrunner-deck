@@ -218,7 +218,6 @@ export function buildWording(t: Terms) {
       removeIdentity: (e: unknown) => `remove ${identity}: ${String(e)}`,
       groupHasWorktrees: "space has linked worktrees — right-click again and confirm to close the group",
       archiveHasWorktrees: `space has linked worktrees — use ${verbs.close} · ${verbs.archive} + WORKTREES to close the group`,
-      archive: (m: string) => `archive: ${m}`,
       pulled: (n: number, repo: string, branch: string) => `pulled ${plural(n, "commit")} into ${repo} · ${branch} — see ${sections.uplink}`,
       noConversation: `this ${run} has no conversation yet — nothing to transfer`,
       noInput: `no ${agent} requires input`,

@@ -23,6 +23,9 @@ export const composing = (e: KeyLike) => !!e.isComposing || e.keyCode === 229;
 const heldEnter = (e: KeyLike, r: DialogKeyRules) =>
   e.key === "Enter" && !!e.repeat && !((e.target as Element | null | undefined)?.tagName === "TEXTAREA" && !e.ctrlKey && (!r.enter || !!e.shiftKey));
 
+/** Enter on a button or a link is that one's own: the keyboard went there to press it (CANCEL), not to confirm the dialog. */
+const ownEnter = (e: KeyLike) => !e.ctrlKey && /^(?:BUTTON|A|SUMMARY)$/.test((e.target as Element | null | undefined)?.tagName ?? "");
+
 /**
  * Where a dialog listens for keys.
  * - `window`: a capture listener on the window. It sees every key first, also while
@@ -65,7 +68,7 @@ export function dialogKey(e: KeyLike, r: DialogKeyRules): boolean {
     if (!r.busy?.()) { e.preventDefault(); acted = true; r.close(); }
   } else if (e.key === "Enter" && r.enter) {
     // A declined Enter keeps its default (a newline, a press of the focused button).
-    if (r.enter(e) !== false) { e.preventDefault(); acted = true; }
+    if (!ownEnter(e) && r.enter(e) !== false) { e.preventDefault(); acted = true; }
   } else if (r.other) {
     if (r.other(e) === true) { e.preventDefault(); acted = true; }
   }

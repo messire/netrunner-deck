@@ -593,6 +593,7 @@ from the cause), and what the app is told of anyway, in the same place as the sy
 node that does not answer any more. No sound, notification, request or subscription of their own; a notice confirms and answers
 nothing, and what needs the user stays in RUNS, the chat and the dock.
 
+- What an action on a run, a tab or a space failed with goes through `showFailed`: the source is its name, its id is in the key.
 - Equal events (tone, source and whole text, or a `key`) are one card with a count; `next` is the next step of the same thing and takes the
   card's place. At most three: the least important goes first, an unfolded one last. More than three at once are one card.
 - 12 s for an error or a question, 7 s for the rest. The clock stands still under the pointer or the focus, in a hidden window and while a
