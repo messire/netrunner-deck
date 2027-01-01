@@ -16,6 +16,8 @@ import { Button, IconButton, Notice, createArmed, RegionTitle, FoldIcon, Icon, S
  * that is not open on that server (one section per server under ALL). Sessions: RESTORE / DELETE / WRITE. A worktree row deletes all
  * its sessions and, for a linked worktree, the checkout; a repository row
  * deletes every worktree under it (the repository's own checkout stays).
+ * Where the filter hides some of a row's sessions, the row deletes the ones
+ * shown and no checkout, and its button says so.
  * Repositories can be sorted into user groups (drag a repo onto a group
  * header, or use its MOVE menu); a group folds on its head.
  * Each level stands one step (16px) in from what holds it, at the left alone: the arrow is before the name, the guides
@@ -82,6 +84,9 @@ export default function ArchiveView(p: {
   // A repository's own checkout, shown under its name (none when only linked worktrees were seen).
   const repoPath = (r: RepoNode) => r.worktrees.find((w) => w.root)?.path ?? "";
 
+  /** What an armed DELETE was pressed for: another filter or list makes it another one, to be pressed again. */
+  const scope = (at: string, n: RepoNode | WorktreeNode, shown: number) => `${at}:${n.id}:${shown}:${n.hidden}`;
+
   const Danger = (q: { k: string; label: string; size?: "compact"; title?: string; onFire: () => void }) => (
     <Button class="ac-b" icon={<Icon name="action.remove" />} aria-label={armed() === q.k ? `${lexicon.verbs.confirm}: ${q.label}` : q.label} variant="danger" size={q.size} confirm={<>{lexicon.verbs.confirm}<span class="what">: {q.label}</span></>} armed={armed() === q.k} disabled={busy()} title={q.title ?? q.label} onClick={(e) => { e.stopPropagation(); arm(q.k, q.onFire); }}>{q.label}</Button>
   );
@@ -140,8 +145,8 @@ export default function ArchiveView(p: {
         <span class="ac-when">{when(q.w.lastActive)}</span>
         <span class="ac-stat" />
         <span class="ac-acts" onClick={(e) => e.stopPropagation()}>
-          <Danger size="compact" k={`w:${q.src}:${q.w.id}`} label={q.w.linked ? "DELETE WORKTREE" : lexicon.actions.runs.delete}
-                  title={q.w.linked ? wording.archives.deleteWorktreeHint(q.w.sessions.length, q.w.path) : wording.archives.deleteRunsHint(q.w.sessions.length)}
+          <Danger size="compact" k={scope(`w:${q.src}`, q.w, q.w.sessions.length)} label={q.w.linked && !q.w.hidden ? "DELETE WORKTREE" : lexicon.actions.runs.delete}
+                  title={q.w.hidden ? wording.archives.deleteShownHint(q.w.sessions.length, q.w.hidden) : q.w.linked ? wording.archives.deleteWorktreeHint(q.w.sessions.length, q.w.path) : wording.archives.deleteRunsHint(q.w.sessions.length)}
                   onFire={() => p.onDeleteMany(q.src, deletePlan(q.w))} />
         </span>
       </div>
@@ -217,7 +222,7 @@ export default function ArchiveView(p: {
                               <option value="">MAIN</option>
                               <For each={p.groups}>{(g) => <option value={g.id}>{g.name.toUpperCase()}</option>}</For>
                             </select>
-                            <Danger size="compact" k={`r:${src.id}:${r.id}`} label="DELETE REPO" title={wording.archives.deleteRepoHint(r.name)} onFire={() => p.onDeleteMany(src.id, deletePlan(r))} />
+                            <Danger size="compact" k={scope(`r:${src.id}`, r, r.sessions)} label={r.hidden ? lexicon.actions.runs.delete : "DELETE REPO"} title={r.hidden ? wording.archives.deleteShownHint(r.sessions, r.hidden) : wording.archives.deleteRepoHint(r.name)} onFire={() => p.onDeleteMany(src.id, deletePlan(r))} />
                           </span>
                         </div>
                         <Reveal when={isOpen(keyOf(src.id, r.id), "repo")}>

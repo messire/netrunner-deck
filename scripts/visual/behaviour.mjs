@@ -1068,6 +1068,12 @@ for (const width of [1920, 1100]) await run(`archive-tree-${width}`, { storage: 
   check("... a repository dragged onto a group's heading moves there", (await of("atlas")) === had + 1, `${had} ${await of("atlas")}`);
   await t.page.locator(".arc-q").fill("import-retries"); await t.settle();
   check("... the filter leaves what matches, unfolded", (await t.live(".arp")) === 2 && (await t.live(".ss.as")) === 5, `${await t.live(".arp")} ${await t.live(".ss.as")}`);
+  const says = (sel) => t.page.locator(`${sel} .v-danger`).evaluateAll((l) => [...new Set(l.map((b) => b.getAttribute("aria-label")))].join("|"));
+  check("... whole worktrees of a part of a repository: DELETE WORKTREE, but no DELETE REPO", (await says(".awt")) === "DELETE WORKTREE" && !(await says(".arp")).includes("REPO"), `${await says(".awt")} ${await says(".arp")}`);
+  await t.page.locator(".awt .v-danger").nth(0).click(); await t.settle(100);
+  const id = await t.page.locator(".ss.as .ac-id").nth(0).getAttribute("title");
+  await t.page.locator(".arc-q").fill(id); await t.settle();
+  check("... one run of several: neither the worktree nor the repository can go, and what was armed is not", (await t.live(".ss.as")) === 1 && !/WORKTREE|REPO/.test(`${await says(".awt")}${await says(".arp")}`) && (await t.live(".awt .is-armed")) === 0, `${await says(".awt")} ${await says(".arp")}`);
 });
 
 // The palette: the cursor's row is in view at the end of a long list, and a list that scrolls under a still pointer does not take the cursor.

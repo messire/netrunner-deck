@@ -19,6 +19,8 @@ export interface WorktreeNode {
   root: boolean; // the repository's own checkout: never removable
   linked: boolean; // a linked git worktree that DELETE may remove
   sessions: SessionNode[];
+  /** Runs in this folder, or below it, that the filter does not show: while there are any, the checkout stays. */
+  hidden: number;
   lastActive: number;
 }
 export interface RepoNode {
@@ -27,6 +29,8 @@ export interface RepoNode {
   name: string;
   worktrees: WorktreeNode[];
   sessions: number;
+  /** Runs of this repository that the filter does not show. */
+  hidden: number;
   lastActive: number;
 }
 
@@ -53,17 +57,21 @@ export function placement(e: ArchiveEntry): Placement {
   return { repo, repoKey: repo.toLowerCase(), worktree: "root", path: cwd, root: true, linked: false };
 }
 
-/** Group entries (already filtered) into repos › worktrees › sessions, newest activity first at every level. */
+/**
+ * Group all `entries` of one server into repos › worktrees › sessions, newest activity first at every level. `query` leaves
+ * out what does not match; each node counts what was left out of it, so that no action takes a part for the whole.
+ */
 export function buildArchiveTree(entries: ArchiveEntry[], query = ""): RepoNode[] {
   const repos = new Map<string, RepoNode>();
+  const left: { cwd: string; at: Placement }[] = [];
   for (const e of entries) {
-    if (!matches(e, query)) continue;
     const p = placement(e);
+    if (!matches(e, query)) { left.push({ cwd: norm(e.cwd).toLowerCase(), at: p }); continue; }
     let r = repos.get(p.repoKey);
-    if (!r) { r = { kind: "repo", id: p.repoKey, name: p.repo, worktrees: [], sessions: 0, lastActive: 0 }; repos.set(p.repoKey, r); }
+    if (!r) { r = { kind: "repo", id: p.repoKey, name: p.repo, worktrees: [], sessions: 0, hidden: 0, lastActive: 0 }; repos.set(p.repoKey, r); }
     const wid = `${p.repoKey}|${p.path.toLowerCase()}`;
     let w = r.worktrees.find((x) => x.id === wid);
-    if (!w) { w = { kind: "worktree", id: wid, name: p.worktree, path: p.path, root: p.root, linked: p.linked, sessions: [], lastActive: 0 }; r.worktrees.push(w); }
+    if (!w) { w = { kind: "worktree", id: wid, name: p.worktree, path: p.path, root: p.root, linked: p.linked, sessions: [], hidden: 0, lastActive: 0 }; r.worktrees.push(w); }
     w.sessions.push({ kind: "session", entry: e });
     w.lastActive = Math.max(w.lastActive, e.last_active_ms);
     r.lastActive = Math.max(r.lastActive, e.last_active_ms);
@@ -72,8 +80,13 @@ export function buildArchiveTree(entries: ArchiveEntry[], query = ""): RepoNode[
   const byActivity = (a: { lastActive: number }, b: { lastActive: number }) => b.lastActive - a.lastActive;
   const out = [...repos.values()].sort(byActivity);
   for (const r of out) {
+    r.hidden = left.filter((x) => x.at.repoKey === r.id).length;
     r.worktrees.sort((a, b) => (a.root === b.root ? byActivity(a, b) : a.root ? -1 : 1));
-    for (const w of r.worktrees) w.sessions.sort((a, b) => (a.entry.status === b.entry.status ? b.entry.last_active_ms - a.entry.last_active_ms : a.entry.status === "closed" ? -1 : 1));
+    for (const w of r.worktrees) {
+      const dir = w.path.toLowerCase();
+      w.hidden = left.filter((x) => x.at.path.toLowerCase() === dir || `${x.cwd}/`.startsWith(`${dir}/`)).length;
+      w.sessions.sort((a, b) => (a.entry.status === b.entry.status ? b.entry.last_active_ms - a.entry.last_active_ms : a.entry.status === "closed" ? -1 : 1));
+    }
   }
   return out;
 }
@@ -81,13 +94,15 @@ export function buildArchiveTree(entries: ArchiveEntry[], query = ""): RepoNode[
 /**
  * The delete plan for a node: every session id under it; the last entry of a
  * linked worktree carries the `git worktree remove`. Root checkouts are never
- * removed, only their sessions.
+ * removed, only their sessions. A node shown in part by the filter loses the
+ * sessions shown and nothing else: no checkout goes with them.
  */
 export function deletePlan(node: RepoNode | WorktreeNode): { id: string; removeWorktree: boolean }[] {
   const worktrees = node.kind === "repo" ? node.worktrees : [node];
   const out: { id: string; removeWorktree: boolean }[] = [];
   for (const w of worktrees) {
-    w.sessions.forEach((s, i) => out.push({ id: s.entry.id, removeWorktree: w.linked && !w.root && i === w.sessions.length - 1 }));
+    const whole = !node.hidden && !w.hidden;
+    w.sessions.forEach((s, i) => out.push({ id: s.entry.id, removeWorktree: whole && w.linked && !w.root && i === w.sessions.length - 1 }));
   }
   return out;
 }

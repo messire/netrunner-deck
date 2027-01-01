@@ -14,7 +14,7 @@ import { wording } from "../lexicon/copy";
 import { Badge, FoldIcon, Icon, InlineEdit, QuotaBar, QuotaEnso, RegionHead, RUN_STATE, RunMark, ServerSection } from "../ui";
 import { effectOn, tokenValue, treePlates } from "../theme/engine";
 import type { StateName } from "../theme/icons";
-import Orchestrators, { AddButton, ServerMark, type MainRetry, type NodeNote, type OrchestraSection } from "./Orchestrators";
+import Orchestrators, { kindTag, AddButton, ServerMark, type MainRetry, type NodeNote, type OrchestraSection } from "./Orchestrators";
 import Bookmarks from "./Bookmarks";
 import { CellGrid, Legend, createRunTip, runTipView, spoken, type About, type RunTip } from "./Cells";
 import type { Bookmark } from "../nav";
@@ -212,9 +212,8 @@ export default function Sidebar(p: Props) {
       <Show when={q.m === "active"} fallback={<FoldIcon open={q.m === "all"} />}><Icon name="nav.filter" /></Show>
     </Show>
   );
-  /** REPOSITORIES as framed plates, where the family draws them (#259, src/styles/tree-plates.css): the same rows with more to see on each. */
+  /** RUNS as framed plates, where the family draws them (#259, src/styles/tree-plates.css): the same rows with more to see on each. */
   const plates = () => !!treePlates();
-  const kindTag = (k: string | null) => (!k ? "SH" : /claude/i.test(k) ? "CC" : k.slice(0, 2).toUpperCase());
   /** The line under a list that makes one more; the + on its head stays for a folded one. */
   const NewRepo = (q: { hint: string; onClick: () => void }) => (
     <button type="button" class="tr-btn repo" title={q.hint} onClick={() => q.onClick()}><span class="ln" /><span class="acc" /><span class="tab">+ Open repository</span><span class="ln" /></button>
@@ -402,7 +401,7 @@ export default function Sidebar(p: Props) {
 
       {/* ORCHESTRATORS lists what waits in each MAIN card instead. */}
       <Reveal when={waits().length > 0 && shownView() === "repositories"}>
-        <div class="pin" classList={{ "is-plates": plates() && shownView() === "repositories" }} style={treePlates()}>
+        <div class="pin" classList={{ "is-plates": plates() }} style={treePlates()}>
           <div class="pl"><span>{wording.sidebar.waiting(waits().length)}</span><span>F2</span></div>
           <Rows each={waits()}>
             {(w) => {
@@ -414,7 +413,7 @@ export default function Sidebar(p: Props) {
                      onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, w().session.pane); }}>
                   <RunMark state="input" />
                   <button type="button" class="nm rn" aria-label={spoken(about())} {...tip.handlers(about)}><span class="path">{w().path.slice(0, at())}</span>{w().path.slice(at())}</button>
-                  <Show when={plates() && shownView() === "repositories"}><span class="kd" aria-hidden="true">{kindTag(w().session.agentKind)}</span></Show>
+                  <Show when={plates()}><span class="kd" aria-hidden="true">{kindTag(w().session.agentKind)}</span></Show>
                 </div>
               );
             }}
@@ -426,7 +425,7 @@ export default function Sidebar(p: Props) {
       <Show when={p.tree} fallback={<div class="row micro">{wording.sidebar.connecting}</div>}>
         {/* Both views stay mounted: a switch keeps searches, filters and folds. */}
         <Show when={orchestras().length > 0}>
-          <div id="rv-panel-orchestrators" role="tabpanel" aria-labelledby="rv-tab-orchestrators" class="tree oc-view" hidden={shownView() !== "orchestrators"}>
+          <div id="rv-panel-orchestrators" role="tabpanel" aria-labelledby="rv-tab-orchestrators" class="tree rv-tree oc-view" classList={{ "is-plates": plates() }} style={treePlates()} hidden={shownView() !== "orchestrators"}>
             <Orchestrators tip={tip} sections={orchestraSections()} multi={(p.sections?.length ?? 0) > 1} mode={mode() === "active" ? "active" : "all"}
               selectedPane={p.selectedPane} onSelectPane={p.onSelectPane} onPaneMenu={p.onPaneMenu}
               onNewMain={(id) => p.onNewMain?.(id)} onNewRun={(id) => (p.onNewRun ? p.onNewRun(id) : p.onNewRepo(id))}
@@ -434,7 +433,7 @@ export default function Sidebar(p: Props) {
           </div>
         </Show>
         <div id="rv-panel-repositories" role={orchestras().length ? "tabpanel" : undefined} aria-labelledby={orchestras().length ? "rv-tab-repositories" : undefined}
-             class="rv-repos" classList={{ "is-plates": plates() }} style={treePlates()} hidden={shownView() !== "repositories"}>
+             class="rv-tree rv-repos" classList={{ "is-plates": plates() }} style={treePlates()} hidden={shownView() !== "repositories"}>
         <Reveal when={mode() === "active" && !roots().some(isActive)}><div class="row micro">{wording.sidebar.none}</div></Reveal>
         <Show when={(p.sections?.length ?? 0) > 1} fallback={
           <div class="tree"><Roots roots={roots()} />

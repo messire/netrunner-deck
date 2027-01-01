@@ -10,6 +10,7 @@ import {
 import { chatState, lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, FoldIcon, Icon, Notice, RUN_STATE, RunMark, ServerSection, StateIcon } from "../ui";
+import { treePlates } from "../theme/engine";
 import { CellGrid, Legend, spoken, type About, type RunTip } from "./Cells";
 
 /** How far what is shown of a node can be trusted: a short mark and the whole of it. */
@@ -71,6 +72,15 @@ function setFlag(k: string, on: boolean) {
   setFlags(next);
   try { storage()?.setItem(OPEN_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
 }
+
+/** The run tree as framed plates, where the family draws it so (src/styles/tree-plates.css): the same rows with more to see on each. */
+const plates = () => !!treePlates();
+/** Two letters for what runs in a chat. */
+export const kindTag = (k: string | null | undefined) => (!k ? "SH" : /claude/i.test(k) ? "CC" : k.slice(0, 2).toUpperCase());
+/** One more of what stands above: the dashed line of the plates; elsewhere the + of the head does it alone. */
+const NewLine = (p: { label: string; hint: string; onClick: () => void }) => (
+  <Show when={plates()}><button type="button" class="tr-btn ss-new" title={p.hint} onClick={() => p.onClick()}><span class="nl">{p.label}</span></button></Show>
+);
 
 const two = (n: number) => String(n).padStart(2, "0");
 
@@ -148,9 +158,10 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
           <Show when={!mains().length}>
             <div class="micro oc-none" title={wording.sidebar.orchestra.noMainsHint}>{wording.sidebar.orchestra.noMains} · {wording.sidebar.orchestra.noMainsHint}</div>
           </Show>
+          <NewLine label={wording.sidebar.orchestra.newMain} hint={wording.sidebar.orchestra.newMainHint} onClick={() => p.onNewMain(q.sec.id)} />
         </div>
       </Reveal>
-      <div class="oc-hd ui-row" title={wording.sidebar.orchestra.standaloneHint} onClick={toggleSolo}>
+      <div class="oc-hd oc-sa ui-row" title={wording.sidebar.orchestra.standaloneHint} onClick={toggleSolo}>
         <span class="oc-t">{wording.sidebar.orchestra.standalone}</span><span class="oc-sp" />
         <Show when={!soloOpen() && soloAlarm() > 0}>
           <span class="oc-alarm" title={`${lexicon.states.inputRequired} / ${lexicon.states.failed}: ${soloAlarm()}`}><StateIcon state="warning" /><b>{soloAlarm()}</b></span>
@@ -166,6 +177,7 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
               <Show when={x().card} fallback={<ChatRow c={x().chat} p={p} chats={chats()} />}>{(k) => <CardRow k={k()} p={p} chats={chats()} plain />}</Show>
             </Reveal>
           )}</Rows>
+          <NewLine label={wording.sidebar.newRun} hint={wording.sidebar.orchestra.newRunHint} onClick={() => p.onNewRun(q.sec.id)} />
         </div>
       </Reveal>
     </div>
@@ -189,6 +201,7 @@ function ChatRow(q: { c: Chat; p: Props; chats: ReadonlyMap<string, Chat> }) {
       <div class={`ss ui-row is-run ${q.c.id === q.p.selectedPane ? "sel" : ""}`}
            onClick={() => q.p.onSelectPane(q.c.id)} onContextMenu={(e) => { e.preventDefault(); q.p.onPaneMenu(e, q.c.pane); }}>
         <button type="button" class="nm rn" aria-label={spoken(about())} aria-current={q.c.id === q.p.selectedPane ? "true" : undefined} {...q.p.tip.handlers(about)}>{q.c.label}</button>
+        <Show when={plates()}><span class="kd" aria-hidden="true">{kindTag(q.c.agent?.display_agent ?? q.c.agent?.agent ?? q.c.pane.agent)}</span></Show>
       </div>
       <span class="ss-st" title={chatState(q.c.state)}><RunMark state={RUN_STATE[q.c.state]} pulse={q.c.state === "input"} /></span>
     </div>
@@ -286,6 +299,7 @@ function ProblemList(q: { tip: RunTip; items: Chat[]; chats: ReadonlyMap<string,
             <button class={`oc-prob ui-row ${c().id === q.selected ? "sel" : ""}`} aria-label={spoken(about())} {...q.tip.handlers(about)} onClick={() => q.onSelect(c().id)}>
               <RunMark state={RUN_STATE[c().state]} />
               <span class="nm">{shortPath(c())}</span>
+              <Show when={plates()}><span class="oc-tag" classList={{ failed: c().state === "failed" }} aria-hidden="true">{chatState(c().state)}</span></Show>
             </button>
           );
         }}</Rows>
