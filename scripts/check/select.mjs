@@ -101,7 +101,7 @@ const SCREENS = [
   [/^TerminalView\b/, ["terminal-pane-switch", "terminal-theme-switch"], /^deck-terminal/],
   [/^QuickHacks\b/, ["quickhack-steps"], /^quickhacks-/],
   [/^(TitleBar|KeyBar)\b/, ["title-sections"], /^(titlebar-|hover-vtab|focus-visible-|menu-server)/],
-  [/^TabBar\b/, ["new-tab", "tab-strip"], /^(tabbar|deck-terminal|hover-vtab)/],
+  [/^TabBar\b/, ["new-tab", "tab-strip", "tab-names"], /^(tabbar|deck-terminal|hover-vtab)/],
 ];
 /** What decides for a component without drawing: its screens show whether it still does. */
 const BEHIND = { "src/delivery.ts": "ChatView", "src/vault.ts": "Secrets", "src/accountStore.ts": "Sidebar" };

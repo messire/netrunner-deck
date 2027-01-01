@@ -1346,6 +1346,38 @@ const switchCycles = async (t) => {
 await run("switch-cycles", { storage: TERM, init: countLive }, switchCycles);
 await run("switch-cycles-chat", { storage: CHAT, init: countLive }, switchCycles);
 
+// Names in the strip: whole with room; without it the agent's word is readable or gone, with its dot.
+await runReal("tab-names", { query: "?tabs=20", storage: { ...CHAT, "deck.dock": '{"open":"quickhacks","pinned":{"quickhacks":true}}' }, init: () => {} }, async (t) => {
+  const p = t.page;
+  await p.evaluate(() => { window.__all = { tabs: [...window.__deckTrial.tabs], panes: [...window.__deckTrial.panes] }; });
+  const keep = (n) => p.evaluate((k) => {
+    const T = window.__deckTrial, ids = new Set(window.__all.tabs.filter((x) => x.workspace_id === "w1").slice(0, k).map((x) => x.tab_id));
+    for (const l of ["tabs", "panes"]) T[l].splice(0, T[l].length, ...window.__all[l].filter((x) => x.workspace_id !== "w1" || ids.has(x.tab_id)));
+    window.__deckEmit("herdr://event", { server: "deck-server/try", event: "layout_updated" });
+  }, n);
+  const look = () => p.evaluate(() => {
+    const bar = document.querySelector(".tabs"), strip = bar.querySelector(".tab-list");
+    return { tight: bar.classList.contains("tight"), free: bar.querySelector(".tab-nav").getBoundingClientRect().left - bar.querySelector(".add").getBoundingClientRect().right, scrolls: strip.scrollWidth > strip.clientWidth + 1,
+      tabs: [...strip.querySelectorAll(".tab")].map((x) => {
+        const [a, sep, w] = [".tab-a", ".tab-sep", ".tab-w"].map((s) => x.querySelector(s)), seen = (e) => !!e && getComputedStyle(e).visibility === "visible", cut = (e) => e.scrollWidth > e.clientWidth + 1;
+        return { on: x.classList.contains("on"), word: seen(a), dot: seen(sep), wordCut: !!a && seen(a) && cut(a), wordWidth: a?.clientWidth ?? 0, nameCut: cut(w) };
+      }) };
+  });
+  const all = (l, n) => l.tabs.length === n && l.tabs.every((x) => x.word === x.dot && (!x.wordCut || x.wordWidth >= 30));
+  for (const [theme, mode] of [["netrunner", "dark"], ["classic", "light"], ["zen", "light"]]) {
+    await appearance(t, ["setThemePreference", theme]); await appearance(t, ["setModePreference", mode]);
+    for (const width of [1100, 1440]) {
+      await p.setViewportSize({ width, height: 700 });
+      const seen = {};
+      for (const n of [20, 3, 1]) { await keep(n); await t.wait(500); seen[n] = await look(); }
+      const one = seen[1], three = seen[3], whole = (l) => !l.tight && !l.scrolls && l.tabs.every((x) => x.word && !x.wordCut && !x.nameCut);
+      check(`tab names: ${theme}, ${width}: one tab is whole`, all(one, 1) && whole(one) && one.free > 0, JSON.stringify(one));
+      check(`tab names: ${theme}, ${width}: three are whole, or together do not fit`, all(three, 3) && (three.tight || whole(three)), JSON.stringify(three));
+      check(`tab names: ${theme}, ${width}: twenty scroll, the run on screen keeps its name`, all(seen[20], 20) && seen[20].tight && seen[20].scrolls && !seen[20].tabs.find((x) => x.on).nameCut, JSON.stringify(seen[20].tabs.slice(0, 4)));
+    }
+  }
+});
+
 // The title bar (#216, #235): the window's buttons and a place to drag by first, sections without room in a menu.
 await runReal("title-sections", { query: "", storage: { ...TERM, "deck.dock": '{"open":null}' }, init: () => {} }, async (t) => {
   const p = t.page;

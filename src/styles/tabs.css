@@ -5,13 +5,15 @@
 /* slanted on both sides, first one straight at the left */
 .tabs{--tab-fade:28px;container-type:inline-size}
 .tabs .tab{position:relative;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px 0 16px;margin-right:var(--tab-overlap);border:0;background:var(--tab-fill);color:var(--text-label);cursor:pointer;white-space:nowrap;font:var(--weight-display) var(--size-name)/1 var(--font-display);letter-spacing:var(--tracking-meta);clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
-/* A long name ends in an ellipsis, sooner in a narrow strip, so several are seen; the agent's word gives way before the
-   run's. The run on screen keeps its name, up to the strip's own width. The whole of it is in the title. */
-.tab-n{min-width:0;max-width:clamp(128px,45cqw - 90px,236px);display:flex;line-height:var(--leading-field);white-space:pre}
-.tab.on>.tab-n{max-width:236px}.tabs .tab.on{max-width:calc(100% - 2*var(--tab-fade))}
-.tab-n>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.tab-n>.tab-a{flex-shrink:1000000}
-@container (max-width:600px){.tab:not(.on)>.tab-n>.tab-a{display:none}}
-@container (max-width:480px){.tabs:has(.nav-b:not(.star)) .tab-a{display:none}}
+/* With room every tab is whole. `tight` (TabBar): together they do not fit; then a name ends sooner, and the agent's word is
+   either readable or gone with its dot, never a letter or two. The run on screen gives way last. The title has all of it. */
+.tab-n{position:relative;min-width:0;max-width:236px;display:flex;line-height:var(--leading-field);white-space:pre}
+.tab-n>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tab-n>.tab-a{flex-shrink:1000000;min-width:5ch}.tab-n>.tab-sep{flex:none}
+.tight .tab:not(.on)>.tab-n{max-width:clamp(128px,45cqw - 90px,236px)}
+.tabs.tight .tab.on{max-width:calc(100% - 2*var(--tab-fade))}
+@container (max-width:600px){.tight .tab:not(.on)>.tab-n>:is(.tab-a,.tab-sep){position:absolute;visibility:hidden}}
+@container (max-width:480px){.tight:has(.nav-b:not(.star)) .tab-n>:is(.tab-a,.tab-sep){position:absolute;visibility:hidden}}
 /* the theme's seal on the run on screen (none, and no room, elsewhere) */
 .tab.on>.tab-seal{flex:none;width:var(--panel-seal-size);height:var(--panel-seal-size);background:var(--seal-ink);mask:var(--panel-seal-runs) center/100% 100% no-repeat}
 /* + stands after the scrolled list, over its last tab as the tabs lie over each other */
