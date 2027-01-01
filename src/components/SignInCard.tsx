@@ -55,7 +55,7 @@ export default function SignInCard(p: {
   });
   const copy = () => { const l = login(); if (l) api.clipboardWriteText(l.url).catch(() => {}); };
   const title = () => <><Show when={!p.dialog}><StateIcon state="input" /></Show>{p.title ?? "SIGN IN TO CLAUDE"}{p.where && !p.dialog ? ` · ${p.where.toUpperCase()}` : ""}</>;
-  const Cancel = () => <Show when={p.onCancel}><Button disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>;
+  const Cancel = () => <Show when={p.onCancel}><Button keyName={p.dialog ? "Esc" : undefined} disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>;
   const Go = () => (
     <Show when={login()} fallback={<Button variant="primary" disabled={busy()} onClick={start}>{busy() ? "STARTING…" : "SIGN IN"}</Button>}>
       <Button variant="primary" disabled={busy() || !code().trim()} onClick={finish}>{busy() ? "SIGNING IN…" : "FINISH"}</Button>
@@ -82,7 +82,7 @@ export default function SignInCard(p: {
   return (
     <Show when={p.dialog} fallback={
       <ActionCard kind="signin" heading={title()}><Body /><CardActions><Go /><Links /><Cancel /></CardActions></ActionCard>}>
-      <Dialog onClose={() => p.onCancel?.()} busy={busy()} size="wide" class="signin-box" title={title()} crumb={p.where} hint="Esc" actions={<><Cancel /><Links /><Go /></>}><Body /></Dialog>
+      <Dialog onClose={() => p.onCancel?.()} busy={busy()} size="wide" class="signin-box" title={title()} icon="action.add" crumb={p.where} actions={<><Cancel /><Links /><Go /></>}><Body /></Dialog>
     </Show>
   );
 }

@@ -112,4 +112,3 @@
 .pin .rn{flex:1;font-weight:var(--weight-strong)}
 .pin .path{color:var(--text-dim);font-weight:400}
 .tab.add{color:var(--text-accent);padding:0 10px;font-weight:var(--weight-strong)}
-.toast{color:var(--text-danger);max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

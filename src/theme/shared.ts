@@ -54,6 +54,8 @@ export const NO_BRUSH = {
   "tab-overlap": "-8px", "tab-fill": "transparent", "tab-fill-hover": "transparent", "rule-tab": "none", "rule-tab-width": "0px",
   "dialog-frame": "var(--line-brand)", "dialog-band": "0px", "dialog-paper": "var(--surface-panel)", "mask-dialog": "none", "dialog-seal": "none",
   "dialog-seal-size": "0px", "scroll-edge": "none",
+  "dialog-tone": "var(--accent-primary)", "dialog-rule": "linear-gradient(var(--line-divider),var(--line-divider)) center bottom/100% 1px no-repeat",
+  "dialog-head-fill": "transparent", "dialog-foot-fill": "transparent", "dialog-foot-line": "transparent",
   // regions (#233): no seals and no brush under a title; the title in the display type at its size
   "panel-mask": "none", "panel-head-height": "26px", "panel-title-mask": "none", "panel-title-tail-mask": "none", "panel-title-grow": "0", "panel-title-tail": "0px",
   "panel-title-font": "var(--font-display)", "panel-title-size": "var(--size-heading)", "panel-title-weight": "var(--weight-display)",

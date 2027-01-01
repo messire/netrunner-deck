@@ -16,7 +16,7 @@
    a theme without cuts). The straight edges are a real border, so they stay crisp at 125%; the gradient
    draws the diagonal, and the clip runs 1px outside the box so it never thins an edge. It lies under the
    content on a layer of its own: the box is not clipped, so its focus ring and its shadow are whole. */
-:is(.ui-shape,.ui-row,.ui-region,.ui-seg,.ui-pop,.dlgbox,.menu-item,.cm-opt,.ui-notice,.term)::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;box-sizing:border-box;
+:is(.ui-shape,.ui-row,.ui-region,.ui-seg,.ui-pop,.dlgbox,.menu-item,.cm-opt,.ui-notice,.ui-note,.term)::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;box-sizing:border-box;
   border:var(--border-hairline) solid var(--ui-line);border-radius:var(--radius-inline);--ui-diag:calc(var(--ui-cut)*.7071 + 1px);
   background:linear-gradient(315deg,var(--ui-line) var(--ui-diag),transparent calc(var(--ui-diag) + .3px)) border-box,var(--ui-fill);
   clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--ui-cut) - 1px),calc(100% - var(--ui-cut) - 1px) calc(100% + 1px),-1px calc(100% + 1px))}
@@ -148,6 +148,9 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
 /* The label and its confirmation share one cell: arming never changes the width. */
 .ui-arm{display:inline-grid;grid-template-columns:minmax(0,auto);justify-items:center;min-width:0}.ui-arm>*{grid-area:1/1}.ui-arm>.is-off{visibility:hidden}
 
+/* The key that does the same as the button, before its label. */
+.ui-kbd{flex:none;padding:1px 3px;border:1px solid currentColor;border-radius:var(--radius-inline);font:var(--weight-strong) var(--size-caption-tiny)/1 var(--font-mono);letter-spacing:0;text-transform:none;opacity:.8}
+
 /* ---- KeyButton (a key cap and its action, [ENTER] SEND: one click area, one focus ring) ----
    The cap is the theme's key (key-cap-*): a solid accent key with a cut corner in Netrunner, an
    oblong vermilion hanko in Zen. */
@@ -271,16 +274,49 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .ui-notice.t-success{--ui-hue:var(--success);--ui-text:var(--text-success)}
 .ui-notice>.ui-state{color:var(--ui-hue);margin-top:1px}
 
-/* ---- Dialog: the veil and the box; a band at its left where the theme has one (dialog-band) ---- */
+/* ---- Dialog: the veil and the box ----
+   The bar at its left (dialog-band, none in some themes) and its sign have the colour of its tone. The
+   heading stands over the theme's divider, the actions under the body; a body too high for the window
+   scrolls between them. */
 .veil{position:fixed;inset:0;z-index:50;background:var(--overlay-scrim);display:grid;place-items:center;backdrop-filter:blur(2px)}
-.dlgbox{--ui-line:var(--dialog-frame);--ui-fill:var(--dialog-paper);--ui-cut:var(--cut-panel);position:relative;isolation:isolate;box-sizing:border-box;min-width:380px;max-width:94vw;padding:12px 16px 12px calc(16px + var(--dialog-band))}
-.dlgbox::before{border-left-width:max(1px,var(--dialog-band));border-radius:var(--radius-block);mask:var(--mask-dialog)}
+.dlgbox{--dlg-tone:var(--dialog-tone);--dlg-x:16px;--ui-line:var(--dialog-frame);--ui-fill:var(--dialog-paper);--ui-cut:var(--cut-panel);position:relative;isolation:isolate;box-sizing:border-box;display:flex;flex-direction:column;min-width:380px;max-width:94vw;max-height:calc(100vh - 32px);padding-left:var(--dialog-band)}
+.dlgbox.t-warning{--dlg-tone:var(--warning)}
+.dlgbox.t-danger{--dlg-tone:var(--danger)}
+/* The bar lies over the left edge, or that is the contour's hairline. */
+:is(.dlgbox,.ui-note)::before{border-left:0;border-radius:var(--radius-block);mask:var(--mask-dialog);
+  background:linear-gradient(90deg,var(--dlg-tone) var(--dialog-band),transparent 0) border-box,linear-gradient(90deg,var(--ui-line) 1px,transparent 0) border-box,linear-gradient(315deg,var(--ui-line) var(--ui-diag),transparent calc(var(--ui-diag) + .3px)) border-box,var(--ui-fill)}
 .veil>.dlgbox{filter:drop-shadow(var(--shadow-dialog))}
 /* the theme's small seal in the paper's top right corner, under the text */
-.dlgbox::after{content:"";position:absolute;top:10px;right:12px;z-index:-1;width:var(--dialog-seal-size);height:var(--dialog-seal-size);background:var(--dialog-seal) center/contain no-repeat;pointer-events:none}
-.dlgt{color:var(--text-heading);font:var(--weight-display) var(--size-heading-large)/var(--leading-dense) var(--font-display);letter-spacing:var(--tracking-heading);margin-bottom:10px;padding-right:var(--dialog-seal-size);overflow-wrap:anywhere}
+.dlgbox::after{content:"";position:absolute;top:8px;right:12px;z-index:-1;width:var(--dialog-seal-size);height:var(--dialog-seal-size);background:var(--dialog-seal) center/contain no-repeat;pointer-events:none}
+.dlgt{flex:none;display:flex;align-items:flex-start;gap:var(--space-2);padding:8px calc(var(--dlg-x) + var(--dialog-seal-size)) 8px var(--dlg-x);background:var(--dialog-rule),var(--dialog-head-fill);color:var(--text-heading);font:var(--weight-display) var(--size-heading-large)/var(--leading-dense) var(--font-display);letter-spacing:var(--tracking-heading)}
+.dlgt>.ui-icon{margin-top:2px;color:var(--dlg-tone)}
+.dlgt>div{min-width:0;overflow-wrap:anywhere}
 .dlgt .crumb{margin-left:10px;font:400 var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-meta);color:var(--text-muted)}
-.dlga{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:12px}
+.dlgb{flex:0 1 auto;min-height:0;display:flex;flex-direction:column;gap:var(--space-2);padding:12px var(--dlg-x);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+.dlgb>*{flex:none;margin-block:0}
+.dlga{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;padding:8px var(--dlg-x);border-top:var(--border-hairline) solid var(--dialog-foot-line);background:var(--dialog-foot-fill)}
+
+/* ---- NoticeCard: a notice over the page for a while (src/notices.ts) ----
+   A dialog's plane, contour and bar, small: the sign, who it is about, the cause, what can be done. */
+.ui-note{--dlg-tone:var(--dialog-tone);--ui-line:color-mix(in srgb,var(--dialog-frame) 55%,transparent);--ui-fill:var(--dialog-paper);--ui-cut:var(--cut-panel);position:relative;isolation:isolate;box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:2px var(--space-2);
+  padding:6px 8px 7px calc(10px + var(--dialog-band));filter:drop-shadow(var(--shadow-dialog));color:var(--text-default);font:var(--size-text-small)/var(--leading-dense) var(--font-text)}
+/* A region's ornament closes it: a short thick piece of the edge, a stroke of ink under a strip of paper. */
+.ui-note::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--panel-frame)}
+.ui-note.t-danger{--dlg-tone:var(--danger)}
+.ui-note.t-warning{--dlg-tone:var(--warning)}
+.ui-note.t-success{--dlg-tone:var(--success)}
+.ui-note>.ui-state{margin-top:3px;color:var(--dlg-tone)}
+.ui-note-h{display:flex;align-items:center;gap:var(--space-2);min-width:0;min-height:22px}
+.ui-note-s{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-heading);font:var(--weight-strong) var(--size-control)/var(--leading-dense) var(--font-display);letter-spacing:var(--tracking-label)}
+.ui-note-n{flex:none;color:var(--text-figure);font:var(--weight-strong) var(--size-meta)/1 var(--font-mono)}
+.ui-note-b{grid-column:2/-1;display:flex;flex-wrap:wrap;align-items:flex-end;gap:3px var(--space-2)}
+.ui-note-t,.ui-note-d{flex:1 1 auto;min-width:0;margin:0;overflow-wrap:anywhere}
+.ui-note-t{max-width:100%;padding-bottom:2px}
+.ui-note-d{flex-basis:100%;max-height:132px;overflow:auto;white-space:pre-wrap;user-select:text;font:var(--size-code-small)/var(--leading-code) var(--font-mono);scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+.ui-note-d:focus-visible{outline:1px solid var(--ui-focus);outline-offset:1px}
+.ui-note-a{flex:none;display:flex;gap:var(--space-1);margin-left:auto}
+/* Read out, not seen. */
+.ui-read{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* ---- Tip (one tooltip per group of things: src/ui/Tip.tsx; placed by script, so hidden until then) ---- */
 .ui-tip{position:fixed;z-index:60;visibility:hidden;left:0;top:0;width:max-content;max-width:min(360px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:hidden;padding:var(--space-2) 10px;pointer-events:none;

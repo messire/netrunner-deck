@@ -210,7 +210,9 @@ export const TOKEN_GROUPS = {
    *   at rest and on hover, `status-run-idle-label` and `status-run-blocked-label` the ink of those words;
    * - tabs: `tab-overlap` (negative: slanted tabs lie over each other), `tab-fill*`, `rule-tab`
    *   the stroke between two tabs;
-   * - dialogs: `dialog-frame`, `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`,
+   * - dialogs and the notices over the page: `dialog-frame`, `dialog-band` the bar at the left in the tone's colour (0: the sign
+   *   alone says it), `dialog-tone` that of a neutral one, `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`, `dialog-rule`
+   *   the divider under the heading (a background layer), `dialog-head-fill`, `dialog-foot-fill` and `dialog-foot-line` the strips above and below,
    *   `scroll-edge` the shadow along a scroll's moving edges (the `scroll` effect).
    */
   mark: {
@@ -220,6 +222,7 @@ export const TOKEN_GROUPS = {
     "cell-frame-weight-hover": "number", "status-run-idle-label": "color", "status-run-blocked-label": "color",
     "tab-overlap": "length", "tab-fill": "color", "tab-fill-hover": "color", "rule-tab": "image", "rule-tab-width": "length",
     "dialog-frame": "color", "dialog-band": "length", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
+    "dialog-tone": "color", "dialog-rule": "any", "dialog-head-fill": "paint", "dialog-foot-fill": "paint", "dialog-foot-line": "color",
     "scroll-edge": "shadow"
   },
   /**

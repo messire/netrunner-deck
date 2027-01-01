@@ -200,12 +200,12 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
 
   const lost = () => { const x = show.part(); return p.x.lost ? p.store.nodes().find((n) => n.id === node())?.error ?? "" : x.is === "lost" ? x.why : null; };
   return (
-    <Dialog size="wide" class="ct-box tk-box" label={p.x.t.title} title={`${p.x.t.title}`} crumb={p.x.nodeName} onClose={() => p.onClose()}
+    <Dialog size="wide" class="ct-box tk-box" icon="nav.tasks" label={p.x.t.title} title={`${p.x.t.title}`} crumb={p.x.nodeName} onClose={() => p.onClose()}
       actions={<>
         <Show when={!isOver(p.x.t)}><Button variant="danger" disabled={off()} confirm={w().sure} armed={arming.is("cancel")} {...arming.confirm()} onClick={() => arming.press("cancel", () => void change("task.cancel", { rev: task()!.rev }))}>{w().cancel}</Button></Show>
         <span class="sp" />
         <Show when={pane()}>{(x) => <Button onClick={() => { p.onClose(); p.onOpenPane(x()); }}>{w().openRun}</Button>}</Show>
-        <Button onClick={() => p.onClose()}>{lexicon.verbs.close}</Button>
+        <Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button>
       </>}>
       <ChoiceGroup size="compact" label={w().tabs.label} value={page()} onChange={setPage} items={PAGES.map((x) => ({ id: x, get label() { return w().tabs[x]; } }))} />
       <div class="ct-body" data-page={page()}>

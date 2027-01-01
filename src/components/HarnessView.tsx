@@ -223,6 +223,7 @@ export default function HarnessView(p: Props) {
         <SourceTag sources={p.sources} />
         <input class="ui-field arc-q" title={wording.loadout.about} placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setReading(false); }} />
         <span class="sp" />
+        <Show when={p.sources.length === 1 && p.sources[0].error}>{(m) => <Outcome of={{ text: m(), bad: true }} />}</Show>
         <Show when={notice()}>{(m) => <Outcome of={m()} />}</Show>
         <Button onClick={newGroup} title={wording.loadout.groupHint} icon={<Icon name="action.add" />}>GROUP</Button>
         <Button onClick={p.onRefresh} icon={<Icon name="action.refresh" />}>{wording.loadout.scan}</Button>

@@ -88,7 +88,7 @@
 .prefs .ren{background:var(--surface-field);border:var(--border-hairline) solid var(--focus-field);color:var(--text-accent);font:var(--size-field) var(--font-mono);height:24px;box-sizing:border-box;padding:0 6px;outline:none;width:260px;max-width:100%}
 /* + ADD machine dialog (over PREFERENCES) */
 .veil.addhost-veil{z-index:60}
-.dlgbox.addhost{width:min(640px,92vw);display:flex;flex-direction:column;gap:var(--space-2)}
+.dlgbox.addhost{width:min(640px,92vw)}
 .addhost .hrow{display:flex;align-items:flex-end;gap:8px}
 .addhost .hf{display:flex;flex-direction:column;gap:4px;min-width:0}
 .addhost .hf.user{flex:0 0 130px}.addhost .hf.host{flex:1}.addhost .hf.port{flex:0 0 80px}
@@ -110,7 +110,7 @@
 .first-run .row .kind{display:none}
 .mode-pop .slash-it.cur .sn{color:var(--text-warning)}
 .chat-start{display:flex;flex-direction:column;gap:6px;align-items:center}.chat-start .micro{max-width:560px;text-align:center;line-height:var(--leading-body)}.chat-start b{color:var(--text-accent);font-weight:var(--weight-strong)}
-.dlgbox>.ui-choice{align-self:flex-start}
+.dlgb>.ui-choice{align-self:flex-start}
 /* A folder that is not there, and the button that makes it */
 .repo-missing{display:flex;align-items:center;gap:var(--space-2)}.repo-missing>.ui-notice{flex:1;min-width:0}
 

@@ -98,5 +98,4 @@
 .rig-st.rebooting{animation:rig-blink 1s ease-in-out infinite}
 .rig-btn{min-width:104px}
 .rig-dlg{width:min(680px,92vw)}.rig-dlg p{margin:0;line-height:var(--leading-body);color:var(--text-default)}
-.rig-dlg .dlga{align-items:center;gap:8px}.rig-dlg .dlga .sp{flex:1}
 @media (prefers-reduced-motion:reduce){.rig-st.rebooting{animation:none}}

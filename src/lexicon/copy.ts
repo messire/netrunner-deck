@@ -16,6 +16,7 @@ import { countIn, plural, type EntityKey, type Terms } from "./terms";
 /** `x` after a separator, or nothing. */
 const tail = (x: string | null | undefined | false, sep = " · ") => (x ? `${sep}${x}` : "");
 const path = (...names: string[]) => names.join(" › ");
+const WAITS = "waiting for an answer", FINISHED = "finished its turn";
 /** `Runs` at the start of a sentence. */
 const cap = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
 
@@ -1446,10 +1447,15 @@ export function buildWording(t: Terms) {
         title: asking ? states.inputRequired : messages.run.complete,
         body: [asking && `${asking} waiting for an answer`, done && `${done} finished a turn`].filter(Boolean).join(" · ") || "nothing new",
       }),
-      input: (where: string) => ({ title: states.inputRequired, body: `${where} — waiting for an answer` }),
-      complete: (where: string) => ({ title: messages.run.complete, body: `${where} — finished its turn` }),
+      input: (where: string) => ({ title: states.inputRequired, body: `${where} — ${WAITS}` }),
+      complete: (where: string) => ({ title: messages.run.complete, body: `${where} — ${FINISHED}` }),
       /** It answered more than once since the user was told of it. */
-      answers: (where: string, n: number) => ({ title: messages.run.complete, body: `${where} — ${n} ${n === 1 ? "answer" : "answers"}` }),
+      answers: (where: string, n: number) => ({ title: messages.run.complete, body: `${where} — ${plural(n, "answer")}` }),
+      /** The same in Deck's own notice, whose heading says where. */
+      waits: WAITS, finished: FINISHED, answered: (n: number) => plural(n, "answer"),
+      lost: (why: string) => `no contact: ${why}`,
+      upToDate: "already up to date",
+      details: "DETAILS",
       quotaSwitched: (where: string, from: string, to: string, continued = 0) =>
         `${where}: ${from} reached its ${quota} → ${to}${continued ? ` · ${count(continued, "run")} will resume` : ""}`,
       /** AUTO-SWITCH went back up the order: no quota was reached. */

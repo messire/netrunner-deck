@@ -178,8 +178,8 @@ export default function Kit() {
       <div class="kit-col"><Choices /><Notices onDialog={() => setDialog(true)} /></div>
       </Show>
       <Show when={dialog()}>
-        <Dialog label="sample" title="SAMPLE DIALOG" crumb="a machine over SSH" hint="Enter · Esc" onClose={() => setDialog(false)}
-          actions={<><Button onClick={() => setDialog(false)}>CANCEL</Button><Button variant="primary">ADD</Button></>}>
+        <Dialog label="sample" title="SAMPLE DIALOG" icon="action.add" crumb="a machine over SSH" onClose={() => setDialog(false)}
+          actions={<><Button keyName="Esc" onClick={() => setDialog(false)}>CANCEL</Button><Button variant="primary">ADD</Button></>}>
           <div class="kit-stack"><input class="ui-field" placeholder="build-box.example.com" /><Notice tone="warning">{LONG_RU}</Notice></div>
         </Dialog>
       </Show>

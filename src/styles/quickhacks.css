@@ -65,7 +65,7 @@
 .ht-params code{font:var(--size-code) var(--font-mono);color:var(--entity-command);white-space:pre-wrap}
 .hk-runs{flex:none;border-top:var(--border-hairline) dashed var(--line-default);padding:6px 10px;font:var(--size-code-small) var(--font-mono);color:var(--status-run-working-soft)}
 .hk-run{display:flex;align-items:center;gap:8px}
-.dlgbox.wiz{min-width:min(560px,94vw);max-width:70vw;display:flex;flex-direction:column;gap:var(--space-2)}
+.dlgbox.wiz{min-width:min(560px,94vw);max-width:70vw}
 .dlgbox.wiz .crumb span{margin-right:8px}
 .wiz-list{max-height:52vh;overflow:auto;display:flex;flex-direction:column;gap:4px}
 .wiz-list .cm-opt .hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60vw}

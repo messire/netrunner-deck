@@ -61,7 +61,8 @@
 .ct-broken .ct-note{color:var(--text-default)}
 .ct-broken ul{margin:4px 0 0;padding-left:18px;font:var(--size-caption) var(--font-mono);color:var(--text-default)}
 .ct-text{margin:4px 0 10px;line-height:var(--leading-loose);overflow-wrap:anywhere}
-.ct-body{max-height:min(66vh,640px);overflow:auto;padding-right:6px}
+/* The part of a dialog that scrolls under its tabs. */
+.dlgb>.ct-body{flex:0 1 auto;min-height:120px;overflow:auto;padding-right:6px}
 .ct-body h4{margin:14px 0 6px;color:var(--text-label);letter-spacing:var(--tracking-label);font-size:var(--size-label)}
 .ct-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 14px;margin:8px 0}
 .ct-facts dt{color:var(--text-label);font-size:var(--size-label);letter-spacing:var(--tracking-label)}
@@ -106,7 +107,6 @@
 .dc-own h4{margin-top:4px}
 .dc-own .micro{margin:0}
 .dlgbox.wiz.ct-box{width:min(780px,70vw)}
-.ct-box .dlgt{padding-right:var(--dialog-seal-size)}
 .dc-go{margin:10px 0 12px;gap:6px}
 .dc-words{display:block}
 .dlgbox.wiz .dc-words textarea.arc-q{font-size:var(--size-text)}

@@ -34,9 +34,9 @@ export function IconPalette(p: { hack: Hack; onPick: (icon: QuickhackIcon) => vo
     els.get(at())?.focus();
   };
   return (
-    <Dialog onClose={() => p.onClose()} label={`${wording.quickhacks.changeIcon} /${p.hack.name}`} class="hk-icons-box" initialFocus={() => els.get(at())}
+    <Dialog onClose={() => p.onClose()} label={`${wording.quickhacks.changeIcon} /${p.hack.name}`} class="hk-icons-box" icon="nav.quickhacks" initialFocus={() => els.get(at())}
       title={wording.quickhacks.changeIcon} crumb={<span>› /{p.hack.name}</span>} footer="split"
-      actions={<><Button disabled={current() === DEFAULT_QUICKHACK_ICON} onClick={() => pick(DEFAULT_QUICKHACK_ICON)}>{wording.quickhacks.resetIcon}</Button><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button></>}>
+      actions={<><Button disabled={current() === DEFAULT_QUICKHACK_ICON} onClick={() => pick(DEFAULT_QUICKHACK_ICON)}>{wording.quickhacks.resetIcon}</Button><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button></>}>
       <div class="hk-icons" role="radiogroup" aria-label={wording.quickhacks.changeIcon}>
         <For each={QUICKHACK_ICONS}>{(icon) => {
           onCleanup(() => els.delete(icon));

@@ -32,8 +32,8 @@ export default function NewTabBox(p: { initial: string; onPick: (kind: TabKind) 
   };
   return (
     <Dialog onClose={() => p.onClose()} class="newtab" keyStop="all" onEnter={go} onKey={onKey} initialFocus={() => input}
-      title="NEW TAB" hint="digits · ↑↓ · Enter · Esc"
-      actions={<><Button onClick={() => p.onClose()}>CANCEL</Button><Button variant="primary" onClick={go}>OPEN</Button></>}>
+      title="NEW TAB" icon="action.add" hint="digits · ↑↓"
+      actions={<><Button keyName="Esc" onClick={() => p.onClose()}>CANCEL</Button><Button keyName="Enter" variant="primary" onClick={go}>OPEN</Button></>}>
       <For each={TAB_KINDS}>{(k, i) => (
         <Option mark={i() + 1} label={k.label} hint={k.hint} state={i() === at() ? "cursor" : undefined} onPoint={() => setAt(i())} onPick={() => pick(k)} />
       )}</For>
