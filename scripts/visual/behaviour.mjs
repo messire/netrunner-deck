@@ -276,6 +276,30 @@ await run("bot-menu", { storage: DOCK, query: "?constructs=equal" }, async (t) =
   check("bot menu: its bot is gone: nothing opens and nobody else is touched", (await t.live(".dlgbox")) === 0 && JSON.stringify(await states()) === JSON.stringify(left));
 });
 
+// #239: a bot whose state changes takes its card along, and the focus with it.
+await run("bot-focus", { storage: DOCK, query: "?constructs=life" }, async (t) => {
+  const card = '[data-bot="vps|bot-1"]', button = `${card} .ct-ops .ui-btn`, more = `${card} .ct-ops .ui-btn:last-child`;
+  const group = () => t.page.evaluate((s) => { let el = document.querySelector(s); while (el && !el.matches(".ct-gh")) el = el.previousElementSibling; return el?.dataset.group; }, card);
+  const set = (o) => t.page.evaluate((x) => Object.assign(window.__deckBots.vps.find((b) => b.id === "bot-1"), x), o);
+  await t.page.focus(button); await t.page.keyboard.press("Enter"); await t.settle(3000);
+  check("bot focus: PAUSE by key moves the card, its button keeps the focus", (await group()) === "paused" && await t.focusedIn(button), await group());
+  await t.page.click(more); await t.settle();
+  await set({ state: "failed", reason: "Connection timeout" }); await t.settle(3000);
+  check("bot focus: its state changes under its open menu, which stays", (await group()) === "failed" && (await t.live(".menu")) === 1, await group());
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("bot focus: the closed menu leaves the focus on its card", await t.focusedIn(more));
+  await t.page.click('.ct-gh[data-group="paused"]'); await t.page.focus(more);
+  await set({ state: "paused", desired: "paused", reason: null }); await t.settle(3000);
+  check("bot focus: gone into a folded group, the group has the focus", (await t.live(card)) === 0 && await t.focusedIn('.ct-gh[data-group="paused"]'));
+  await t.page.click('.ct-gh[data-group="paused"]'); await t.page.click(`${card} .ct-main`); await t.settle();
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("bot focus: its closed details give the focus back to the card", await t.focusedIn(`${card} .ct-main`));
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("dock: Esc closes the panel, its tab has the focus", (await t.live(".dock-panel")) === 0 && await t.focusedIn('.dock-tab[data-tab="constructs"]'));
+  await t.page.keyboard.press("Enter"); await t.settle();
+  check("dock: opened again, the chosen card is marked", (await t.live(`${card}.sel`)) === 1);
+});
+
 // RENAME (PromptBox): box keys, focus with the text selected, Enter submits once.
 await run("rename", { storage: TERM }, async (t) => {
   const keys0 = await t.keys();

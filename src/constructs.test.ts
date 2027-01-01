@@ -52,7 +52,7 @@ describe("a link to a bot's card (#71)", () => {
 describe("groups", () => {
   it("a bot between two runs is active; the same name on two nodes stays two", () => {
     const g = grouped([node(), node({ id: "b", name: "Local", bots: [bot(), bot({ id: "bot-2", state: "failed" })] })]);
-    expect(g.map((x) => [x.id, x.items.map((i) => i.id)])).toEqual([["active", ["b|bot-1", "a|bot-1"]], ["failed", ["b|bot-2"]]]);
+    expect(g.map((x) => [x.id, x.items.map((i) => i.id)])).toEqual([["failed", ["b|bot-2"]], ["active", ["b|bot-1", "a|bot-1"]]]);
   });
   it("a node that does not answer is unknown, never active or failed", () => {
     const g = grouped([node({ error: "offline", bots: [bot(), bot({ id: "x", state: "failed" })] })]);

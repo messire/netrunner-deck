@@ -8,7 +8,7 @@ import BotDiff from "./BotDiff";
 import { kept } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, type BadgeTone, Button, ChoiceGroup, createArmed, Dialog, Icon, IconButton, Notice, StateIcon, Tag } from "../ui";
+import { Badge, type BadgeTone, Button, ChoiceGroup, createArmed, Dialog, FoldIcon, Icon, IconButton, Notice, StateIcon, Tag } from "../ui";
 
 const Fact = (q: { k: string; v: string | null | undefined }) => <Show when={q.v}><dt>{q.k}</dt><dd>{q.v}</dd></Show>;
 /** Lines of any JSON a source or an agent gave: text only, an address stays text to copy. */
@@ -197,7 +197,7 @@ export function Runs(p: { runs: ConstructRun[]; skew: number }) {
         <li classList={{ bad: !r.ok }}>
           <span class="micro">{new Date(r.at_ms - p.skew).toLocaleString()}</span> <b><StateIcon state={r.ok ? "done" : "failed"} /> {w().kinds[r.kind] ?? r.kind}</b>{" "}
           <span>{[r.times > 1 ? w().times(r.times) : r.events ? w().events(r.events) : null, r.ai ? `AI ${r.ai}` : null, r.reason, `${Math.max(1, Math.round(r.ms / 100)) / 10} s`].filter(Boolean).join(" · ")}</span>
-          <Show when={r.notes?.length || r.log}><details><summary>{w().log}</summary><pre>{[...(r.notes ?? []), r.log].filter(Boolean).join("\n")}</pre></details></Show>
+          <Show when={r.notes?.length || r.log}><details><summary><FoldIcon open={false} /> {w().log}</summary><pre>{[...(r.notes ?? []), r.log].filter(Boolean).join("\n")}</pre></details></Show>
         </li>
       )}</For></ol>
     </Show>
@@ -228,7 +228,7 @@ function Tasks(p: { node: ConstructNode; bot: string; stamp: string | null; now:
           t.wait ? w().waits(t.wait.what ?? w().something, t.wait.until_ms === null ? null : at(t.wait.until_ms)) : null, t.deadline_ms === null ? null : w().due(at(t.deadline_ms)), t.after.length && !over() ? w().after(t.after.join(", ")) : null, t.resource].filter(Boolean).join(" · ")}</p>
         <Show when={!over() && t.step}>{(s) => <p class="ct-task-r">{s().text}<span class="micro"> · {span(p.now + p.node.skew - s().at_ms)}</span></p>}</Show>
         <Show when={t.error ?? t.result}>{(r) => <p class="ct-task-r" classList={{ bad: !!t.error }}>{r()}</p>}</Show>
-        <Show when={t.attempts.length}><details class="ct-over"><summary>{w().tries(t.attempts.length)}</summary><ul class="ct-lines"><For each={t.attempts}>{(a) => <li>{a.way}<span class="micro"> · {[a.conditions, a.seen].filter(Boolean).join(" · ")}</span></li>}</For></ul></details></Show>
+        <Show when={t.attempts.length}><details class="ct-over"><summary><FoldIcon open={false} /> {w().tries(t.attempts.length)}</summary><ul class="ct-lines"><For each={t.attempts}>{(a) => <li>{a.way}<span class="micro"> · {[a.conditions, a.seen].filter(Boolean).join(" · ")}</span></li>}</For></ul></details></Show>
         <Show when={!over()}>
           <div class="ct-row">
             <Show when={held()}>{(d) => <Button size="compact" variant="caution" onClick={() => p.onDecision(d())}>{wording.constructs.acts.details}</Button>}</Show>
@@ -245,7 +245,7 @@ function Tasks(p: { node: ConstructNode; bot: string; stamp: string | null; now:
       <Show when={got.state === "errored"}><Notice tone="danger">{plain(got.error)}</Notice></Show>
       <Show when={got.state !== "errored" && got.latest && !got.latest.length}><p class="micro">{w().none}</p></Show>
       <ul class="ct-tasks"><For each={by().open}>{(t) => <Row t={t} />}</For></ul>
-      <Show when={by().over.length}><details class="ct-over"><summary>{w().over(by().over.length)}</summary><ul class="ct-tasks"><For each={by().over}>{(t) => <Row t={t} />}</For></ul></details></Show>
+      <Show when={by().over.length}><details class="ct-over"><summary><FoldIcon open={false} /> {w().over(by().over.length)}</summary><ul class="ct-tasks"><For each={by().over}>{(t) => <Row t={t} />}</For></ul></details></Show>
     </>
   );
 }

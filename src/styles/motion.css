@@ -26,7 +26,7 @@
 :root[data-fx-scan="off"] .ui-q-row:hover .ui-q-scan{animation:none}
 /* reveal: entrances of new chat messages and agent rows, a dialog's boot beam */
 :root[data-fx-reveal="off"] .msg-enter,:root[data-fx-reveal="off"] .msg-enter>*,
-:root[data-fx-reveal="off"] .ag-row.ag-enter,:root[data-fx-reveal="off"] .ag-row.ag-enter:before,
+:root[data-fx-reveal="off"] .ag-row.ag-enter,:root[data-fx-reveal="off"] .ag-row.ag-enter:is(:before,:after),
 :root[data-fx-reveal="off"] .ag-row.ag-reveal,:root[data-fx-reveal="off"] .ag-row.ag-reveal>*{animation:none}
 :root[data-fx-reveal="off"] .rv-beam{display:none}
 /* glow: neon light round markers, hovered controls, badges and the working glyph (static,
@@ -39,7 +39,7 @@
    a panel's fill and a new message appear as a wash. Nothing waits for it: the element is there
    and answers the pointer from the first frame. */
 :root[data-fx-ink="on"] :is(.ui-row,.menu-item,.cm-opt,.ui-shape)::before{transition:background-color .32s ease-out,border-color .32s ease-out}
-:root[data-fx-ink="on"] :is(.xfer-row,.ag-row){transition:background-color .26s ease-out,border-color .26s ease-out,color .26s ease-out}
+:root[data-fx-ink="on"] .xfer-row{transition:background-color .26s ease-out,border-color .26s ease-out,color .26s ease-out}
 :root[data-fx-ink="on"] .ui-row.sel::before{animation:ink-draw .5s cubic-bezier(.3,.7,.25,1)}
 :root[data-fx-ink="on"] :is(.tab.on,.vtab.on){animation:ink-underline .45s cubic-bezier(.3,.7,.25,1) both}
 :root[data-fx-ink="on"] :is(.menu,.palette,.srv-menu,.slash-pop,.model-pop,.sec-menu),:root[data-fx-ink="on"] .dlgbox::before{animation:ink-in .26s ease-out both}

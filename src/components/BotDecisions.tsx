@@ -38,12 +38,12 @@ export function Decisions(p: { store: Store; now: number; onOpen: (d: Decision) 
     const urgent = () => left() !== null && left()! < 24 * 3_600_000;
     return (
       <button type="button" class={`dc ui-row is-${q.d.state}`} classList={{ "is-attention": q.d.state === "now", "is-error": urgent() && !q.over, over: !!q.over }} data-decision={q.d.id} title={q.d.ask} onClick={(e) => { if (e.detail < 2) p.onOpen(q.d); }}>
-        <span class="dc-h"><b>{w().kinds[q.d.kind]}</b>
+        <span class="dc-h"><StateIcon state={q.over ? "done" : q.d.state === "now" ? "input" : q.d.state === "lost" ? "lost" : "paused"} /><b>{w().kinds[q.d.kind]}</b>
           <Show when={!q.over && left() !== null}><Badge size="compact" tone={urgent() ? "danger" : "neutral"}>{left()! < 0 ? w().overdue : w().due(span(left()!))}</Badge></Show>
           <Show when={q.d.at_ms}>{(at) => <span class="dc-t">{span(p.now - at())}</span>}</Show></span>
         <span class="dc-a" classList={{ mono: q.d.kind === "call" }}>{q.d.ask}</span>
         <span class="dc-w">{[q.d.botName, q.d.nodeName, q.d.hold?.task].filter(Boolean).join(" · ")}</span>
-        <Show when={q.over}>{(t) => <span class="dc-o"><StateIcon state="done" /> {t()}</span>}</Show>
+        <Show when={q.over}>{(t) => <span class="dc-o">{t()}</span>}</Show>
       </button>
     );
   };

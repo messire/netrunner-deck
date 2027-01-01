@@ -360,8 +360,14 @@ Left as they are, on purpose:
 | archive, one ended bot, the update report | `BotArchive.tsx` |
 | what a node says, sending an answer | `constructStore.ts`; types and pure rules: `constructs.ts` |
 
+A card is two lines: state, name and node, its main button and menu; under them one quiet line (its period and last run, or why it failed or what it asks, first).
+What is known besides unfolds under it, the rest is in its details. Groups stand as `GROUPS` has them, FAILED first.
+
 Rules for whoever changes it:
 
+- **A card is one element for its bot's whole life.** Groups' heads and cards are one flat list (`rows`): a new state moves the card, and the focus is given back to the same
+  button (to the group's head when that is folded). A busy button is `aria-disabled`, not `disabled`, which would drop the focus. Test: `bot-focus`.
+- The dock's region is `is-bare`: its paper (`.dock-rest` in `src/styles/dock.css`) lies under what there is to read and ends with it, so the panel's picture shows below.
 - **A command is for what the user saw.** A menu or box keeps an `Aim` (`aimAt`: node, bot, version, period) or a `snapshot` of the question, never a row of a `kept`
   list: such a row is changed in place. Before a command goes out, `strayed` or `blockOf` compares it with the list; what changed is said and nothing is sent (#106).
 - `kept(list, key)` needs a key that every item has. The types check it: rows without one are matched by place and turn into their neighbours.

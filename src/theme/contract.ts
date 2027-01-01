@@ -240,7 +240,7 @@ export const TOKEN_GROUPS = {
    * regions touch and a divider parts them (docs/theming.md › The three levels).
    */
   region: {
-    "panel-inset": "length", "panel-gap": "length", "panel-pad-x": "length", "panel-pad-bottom": "length", "panel-fill": "paint", "panel-mask": "any",
+    "panel-inset": "length", "panel-gap": "length", "panel-pad-x": "length", "panel-pad-bottom": "length", "panel-fill": "color", "panel-mask": "any",
     "panel-line": "color", "panel-frame": "any", "panel-head-height": "length", "panel-head-line": "color", "panel-head-fill": "paint",
     "panel-title-fill": "color", "panel-title-ink": "color", "panel-title-slant": "length", "panel-title-pad": "length", "panel-hatch": "any",
     "panel-title-mask": "any", "panel-title-tail-mask": "any", "panel-title-grow": "number", "panel-title-tail": "length", "panel-title-font": "font", "panel-title-size": "length", "panel-title-weight": "number",

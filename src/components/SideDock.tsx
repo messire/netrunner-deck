@@ -2,7 +2,7 @@ import { For, Show, createEffect, onCleanup, type JSX } from "solid-js";
 import { dock, dockTabs, pressedOutside, setDock, togglePin, toggleTab, type DockTab } from "../dock";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { IconButton, RegionHead, listenOutsidePress, Icon } from "../ui";
+import { Icon, IconButton, RegionHead, listenOutsidePress } from "../ui";
 
 /** What a tab says besides its name: a plain count, and a mark with its words for each thing that needs the user. */
 export interface TabNote { count: number; alarms?: { kind: "failed" | "input"; count: number; text: string }[] }
@@ -38,7 +38,7 @@ export default function SideDock(p: { width: number; over: boolean; notes: Recor
   return (
     <aside class="dock" classList={{ over: p.over && !!dock().open }}>
       <Show when={dock().open} keyed>{(t) => (
-        <section id="dock-panel" class="dock-panel hacks" aria-label={name(t)} style={{ width: `${p.width}px` }} onKeyDown={onKey}><div class="ui-region dock-region">{p.children(t)}</div></section>
+        <section id="dock-panel" class="dock-panel hacks" aria-label={name(t)} style={{ width: `${p.width}px` }} onKeyDown={onKey}><div class="ui-region is-bare dock-region">{p.children(t)}<i class="dock-rest" aria-hidden="true" /></div></section>
       )}</Show>
       <nav class="dock-strip" aria-label={wording.dock.strip}>
         <For each={dockTabs()}>{(t) => (

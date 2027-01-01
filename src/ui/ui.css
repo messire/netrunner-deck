@@ -30,6 +30,7 @@
    the seal, what is said of the region at the right, its actions and the fold arrow. Folded, only the
    head stays. Never a region in a region: inside stand rows and dividers. */
 .ui-region{--ui-line:var(--panel-line);--ui-fill:var(--panel-fill);--ui-cut:var(--cut-panel);position:relative;isolation:isolate;min-width:0;padding:0 var(--panel-pad-x) var(--panel-pad-bottom)}
+.ui-region.is-bare{--ui-fill:transparent}
 .ui-region::before{border-radius:0;mask:var(--panel-mask)}
 .ui-region::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--panel-frame)}
 .ui-region.is-folded{padding-bottom:0}
@@ -139,7 +140,7 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
 .ui-btn.v-primary:is(:active,[data-force~=active]):not(:disabled){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-press-mix))}
 .ui-btn.is-armed,.ui-btn.is-armed:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);color:var(--ui-ink)}
 .ui-btn.is-armed:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-press-mix))}
-.ui-btn:disabled{opacity:var(--opacity-disabled);cursor:default}
+.ui-btn:is(:disabled,[aria-disabled=true]){opacity:var(--opacity-disabled);cursor:default}
 .ui-q-rs .ui-icon{color:var(--text-dim)}
 .ui-ico{display:flex;flex:none;line-height:1;letter-spacing:0}
 /* The label gives way to a narrow place, with an ellipsis; the glyph before it stays. */
