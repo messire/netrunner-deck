@@ -21,7 +21,7 @@ const SECTIONS: readonly { view: View; icon: IconKey; name: () => string; title:
 ];
 
 /** At least so much of the bar stays bare, to drag the window by (`--title-grip` in titlebar.css). */
-const GRIP = 56;
+const GRIP = 48;
 
 /**
  * The window's top bar. Its room goes, in this order, to the window buttons and a place to drag by,

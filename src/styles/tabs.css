@@ -5,13 +5,20 @@
 /* slanted on both sides, first one straight at the left */
 .tabs{--tab-fade:28px;container-type:inline-size}
 .tabs .tab{position:relative;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px 0 16px;margin-right:var(--tab-overlap);border:0;background:var(--tab-fill);color:var(--text-label);cursor:pointer;white-space:nowrap;font:var(--weight-display) var(--size-name)/1 var(--font-display);letter-spacing:var(--tracking-meta);clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
-/* a long name ends in an ellipsis, so the strip shows several, and in a narrow one a whole tab stands between its fading ends; the whole of it is in the title */
-.tab-n{max-width:clamp(110px,45cqw - 90px,236px);overflow:hidden;text-overflow:ellipsis;line-height:var(--leading-field)}
+/* A long name ends in an ellipsis, sooner in a narrow strip, so several are seen; the agent's word gives way before the
+   run's. The run on screen keeps its name, up to the strip's own width. The whole of it is in the title. */
+.tab-n{min-width:0;max-width:clamp(128px,45cqw - 90px,236px);display:flex;line-height:var(--leading-field);white-space:pre}
+.tab.on>.tab-n{max-width:236px}.tabs .tab.on{max-width:calc(100% - 2*var(--tab-fade))}
+.tab-n>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.tab-n>.tab-a{flex-shrink:1000000}
+@container (max-width:600px){.tab:not(.on)>.tab-n>.tab-a{display:none}}
+@container (max-width:480px){.tabs:has(.nav-b:not(.star)) .tab-a{display:none}}
 /* the theme's seal on the run on screen (none, and no room, elsewhere) */
-.tab.on>.tab-seal{width:var(--panel-seal-size);height:var(--panel-seal-size);background:var(--seal-ink);mask:var(--panel-seal-runs) center/100% 100% no-repeat}
+.tab.on>.tab-seal{flex:none;width:var(--panel-seal-size);height:var(--panel-seal-size);background:var(--seal-ink);mask:var(--panel-seal-runs) center/100% 100% no-repeat}
 /* + stands after the scrolled list, over its last tab as the tabs lie over each other */
 .tab-list .tab:last-child{margin-right:0}.tabs .tab.add{flex:none;margin:0 0 0 var(--tab-overlap)}
 .tabs .tab:not(.on):hover{background:var(--tab-fill-hover)}
+/* where more tabs are hidden the arrow stands before + alone */
+.tab-edge.r.on+.tab.add:before{display:none}
 /* between two tabs: the theme's short stroke (none where slanted tabs overlap) */
 .tabs .tab+.tab:before,.tabs .tab.add:before{content:"";position:absolute;left:0;top:28%;bottom:28%;width:var(--rule-tab-width);background:var(--rule-tab) center/100% 100% no-repeat;pointer-events:none}
 .tabs .tab:first-child{padding-left:12px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}

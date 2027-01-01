@@ -19,7 +19,8 @@
 .dock-n,.dock-alarm{font:var(--weight-strong) var(--size-label-small) var(--font-mono)}
 /* the open panel's tab: the theme's own plate; its alarms keep their words, in the plate's ink */
 .dock-tab.on,.dock-tab.on:hover{background:var(--dock-current-fill);color:var(--dock-current-ink)}
-.dock-tab.on:focus-visible{outline-color:var(--dock-current-ink)}
+/* its ring stands beside the plate's edge, not on it */
+.dock-tab.on:focus-visible{outline-color:var(--dock-current-ink);outline-offset:-6px}
 /* CONSTRUCTS and tasks: groups that fold, a row each (#76, #239) */
 .hk-list.ct-list{gap:var(--row-tree-gap)}
 .ct-list>:is(.ct-group+.ct-group,.ct+.ct-gh,.dc+.ct-group,.ct-report+.ct-gh){margin-top:var(--space-1)}

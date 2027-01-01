@@ -2,13 +2,13 @@
 /* Its room goes in one order (#216): the window buttons and a bare place to drag by (--title-grip), the
    gear, the sections (titleFit.ts; what has no room stands in a menu), then .title-info, whose parts
    leave one by one: they wrap onto a second line, which the bar does not show. */
-.titlebar{--title-grip:56px;grid-column:1/-1;display:flex;align-items:stretch;min-width:0;background:var(--surface-chrome);border-bottom:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 0 0 100% 0/0 0 var(--rule-bar-width) 0/0 0 calc(var(--rule-bar-width) / 2) 0 stretch}
+.titlebar{--title-grip:48px;grid-column:1/-1;display:flex;align-items:stretch;min-width:0;background:var(--surface-chrome);border-bottom:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 0 0 100% 0/0 0 var(--rule-bar-width) 0/0 0 calc(var(--rule-bar-width) / 2) 0 stretch}
 .title-fixed{flex:none;display:flex}
 .title-info{flex:1 1 0;min-width:var(--title-grip);height:100%;padding-left:var(--title-grip);display:flex;flex-flow:row-reverse wrap;overflow:hidden;white-space:nowrap}
 /* so that the first of them wraps too, not only those after it */
 .title-info::before{content:"";width:1px;height:100%}
 .title-info>*{height:100%;align-content:center;padding:0 var(--space-2);font:var(--size-figure) var(--font-mono)}
-.pulse-strip .ui-state{margin:0 2px 0 4px}
+.pulse-strip .ui-state{margin:0 1px 0 3px}
 .title-info>.clock{color:var(--text-accent)}
 .title-info>.link{max-width:340px;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta)}
 .title-info>.link.bad{color:var(--text-danger)}
@@ -16,11 +16,12 @@
 /* Sections: every tab slants on both sides and the slants meet; the first stands straight in the
    window's corner. One without room, and a note without room, keeps its size out of the flow. */
 .vtabs{position:relative;flex:none;display:flex;align-items:stretch}
-.vtab{position:relative;display:flex;align-items:center;gap:6px;flex:none;padding:0 calc(10px + var(--slant-tab) * .4);margin-right:var(--tab-overlap);border:0;background:none;color:var(--text-label);cursor:pointer;white-space:nowrap;font:var(--weight-display) var(--size-control)/1 var(--font-display);letter-spacing:var(--tracking-heading);clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
+.vtab{position:relative;display:flex;align-items:center;gap:6px;flex:none;padding:0 calc(9px + var(--slant-tab) * .4);margin-right:var(--tab-overlap);border:0;background:none;color:var(--text-label);cursor:pointer;white-space:nowrap;font:var(--weight-display) var(--size-control)/1 var(--font-display);letter-spacing:var(--tracking-heading);clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
 .vtab:first-child{padding-left:12px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
 .vtab.out,.vtabs.brief .vnote{position:absolute;visibility:hidden;pointer-events:none}
 .vtab:hover{color:var(--text-default);background:var(--interactive-hover-chrome)}
-.vtab.on{background:var(--stroke-active) left bottom/var(--stroke-active-width) var(--stroke-active-height) no-repeat,var(--view-current-fill);color:var(--view-current-ink)}
+/* a stroke shorter than the tab starts under its sign */
+.vtab.on{background:var(--stroke-active) 16% bottom/var(--stroke-active-width) var(--stroke-active-height) no-repeat,var(--view-current-fill);color:var(--view-current-ink)}
 .vtab.on:not(.deck){cursor:default}
 /* the ring leans with the sides, inside them */
 .vtab:focus-visible{outline:none}
