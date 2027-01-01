@@ -282,6 +282,10 @@ export function buildWording(t: Terms) {
       about: `CLAUDE.md · settings · skills · ${agents} · commands · rules · MCP, per repository`,
       classifyHint: (n: number) => `shadow claude -p (haiku) tags the ${n} untagged skills/${agents}/commands/rules and writes tags: into their frontmatter`,
       groupHint: `a group of repositories (shared with ${sections.archives})`,
+      /** The filter of tags and what opens of a file (#260). */
+      tags: "TAGS", tagsHint: "show only the files with one of the chosen tags", findTag: "find a tag…", chosenTags: "ONLY WITH",
+      resetTags: phrases.reset, dropTag: (tag: string) => `#${tag} · click to take it off`,
+      closeFile: "close the file (Esc)",
       kinds: {
         instructions: "INSTRUCTIONS", settings: "SETTINGS", skills: "SKILLS", daemons: entities.agent.many, commands: "COMMANDS", rules: "RULES", mcp: "MCP", hooks: "HOOKS", prompts: "PROMPTS",
       },

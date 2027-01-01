@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArchiveEntry, HarnessRepo } from "./api";
-import { byKind, kindLabel, harnessRepos, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged, equipment } from "./harness";
+import { byKind, kindLabel, harnessRepos, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged, findTags, chosenTags, toggledTag } from "./harness";
 
 const entry = (o: Partial<ArchiveEntry>): ArchiveEntry => ({
   id: "x", source: "herdr", label: "", repo_name: null, branch: null, cwd: "", repo_root: null, linked_worktree: false, sessions: [],
@@ -41,7 +41,7 @@ describe("byKind / matchHarness", () => {
     { kind: "claude_md", name: "CLAUDE.md", path: "/a/CLAUDE.md", size: 1, mtime_ms: 0, local: false, tags: [] },
     { kind: "settings", name: "settings.local.json", path: "/a/.claude/settings.local.json", size: 1, mtime_ms: 0, local: true, tags: [] },
   ];
-  it("groups items in a fixed kind order; inside a kind tagged first, by first tag then name", () => {
+  it("groups items in a fixed kind order; inside a kind by name, whatever the tags", () => {
     expect(byKind(items).map((g) => [kindLabel(g.kind), g.items.map((i) => i.name)])).toEqual([["INSTRUCTIONS", ["CLAUDE.md"]], ["SETTINGS", ["settings.local.json"]], ["SKILLS", ["analyze", "deploy", "zzz"]]]);
   });
   it("text filters by repo name, item, kind or description — not tags; selected tags narrow by any-of", () => {
@@ -73,19 +73,23 @@ describe("splitFrontmatter", () => {
   });
 });
 
-describe("equipment (#240)", () => {
-  const some = (kind: string, n: number) => Array.from({ length: n }, (_, i) => ({ kind, name: `${kind}${i}`, path: `${kind}/${i}`, size: 1, mtime_ms: 0, local: false, tags: [] }));
-  const kinds = (c: { kind: string }[][]) => c.map((x) => x.map((g) => g.kind));
-  it("what it is told and set up with over the area, what it can do under it; no empty column, nothing lost", () => {
-    const e = equipment([...some("hook", 1), ...some("skill", 2), ...some("claude_md", 1), ...some("mcp", 1), ...some("rule", 1), ...some("command", 1)]);
-    expect(kinds(e.setup.columns)).toEqual([["claude_md", "rule"], ["mcp"]]);
-    expect(kinds(e.skills.columns)).toEqual([["skill"], ["command", "hook"]]);
-    expect(kinds(equipment(some("agent", 1)).skills.columns)).toEqual([["agent"]]);
-    expect(equipment([]).setup.columns).toEqual([]);
+describe("the filter of tags (#260)", () => {
+  const counts = [{ tag: "feature-flags", n: 9 }, { tag: "Flaky", n: 2 }, { tag: "договоры", n: 1 }];
+  it("finds a tag by any part of it, with or without #, whatever the case", () => {
+    const found = (q: string) => findTags(counts, q).map((t) => t.tag);
+    expect(found("fla")).toEqual(["feature-flags", "Flaky"]);
+    expect(found("#FLAGS feature")).toEqual(["feature-flags"]);
+    expect(found("Догов")).toEqual(["договоры"]);
+    expect(found(" # ")).toEqual(["feature-flags", "Flaky", "договоры"]);
+    expect(found("none")).toEqual([]);
   });
-  it("one long column beside a short one: the groups share the width", () => {
-    expect(equipment([...some("skill", 40), ...some("agent", 2)]).skills.stacked).toBe(true);
-    expect(equipment([...some("skill", 6), ...some("agent", 2)]).skills.stacked).toBe(false);
-    expect(equipment(some("skill", 40)).skills.stacked).toBe(false);
+  it("a press puts a tag on and takes it off; the set given is left as it was", () => {
+    const one = new Set(["a"]), two = toggledTag(one, "b");
+    expect([...two]).toEqual(["a", "b"]);
+    expect([...toggledTag(two, "a")]).toEqual(["b"]);
+    expect([...one]).toEqual(["a"]);
+  });
+  it("the chosen stand in the order of choice, also one no file carries any more", () => {
+    expect(chosenTags(new Set(["gone", "Flaky"]), counts)).toEqual([{ tag: "gone", n: 0 }, { tag: "Flaky", n: 2 }]);
   });
 });
