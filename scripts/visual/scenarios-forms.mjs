@@ -21,6 +21,7 @@ export const scenarios = [
   S("archives-armed", "", {}, [view(4), { click: ".wt-hd.awt >> nth=0" }, { click: ".ss.as .ui-btn.v-danger >> nth=0" }], { expect: ".ui-btn.is-armed" }),
   S("archives-empty", "", {}, [view(4), { fill: ".archive .arc-q", value: "nothing-matches-this" }]),
   S("archives-offline", "?xfer=1", {}, [view(4)]),
+  S("uplink-folded", "?uplink=many", {}, [view(3), { click: ".upd-hd >> nth=0" }, { click: ".upd-hd >> nth=2" }, { focus: ".upd-tg >> nth=3" }], { expect: ".upd-hd" }),
   S("uplink-empty", "", {}, [view(3), { fill: ".archive .arc-q", value: "nothing-matches-this" }]),
   S("uplink-offline", "?servers=down", {}, [view(3)]),
   ...["nodes", "connections", "vault", "comms", "identities", "look", "alerts", "ice", "cyberware", "rig", "updates"].map((n, i) => S(`config-${n}`, n === "ice" || n === "cyberware" ? "?ice&persona=1" : n === "identities" ? "?orch=1" : "?update=1", CHAT, config(i))),

@@ -122,6 +122,13 @@ A name is cut at 236px. Only when the whole tabs do not fit together (`tight`) i
 - `.ui-bar`: a line of controls that wraps; what follows an element `.sp` goes to the right; `.ui-bar-k` is
   a small label in it.
 
+## UPLINK: a pull and its commits
+
+A pull is one line with its commits under it; the line folds them. The button is the arrow and the repository's name (`aria-expanded`),
+a click elsewhere on the line does the same, forgetting it does not. What is folded is kept per node and pull (`src/uplinkFold.ts`), so two pulls
+of one branch fold apart. A search opens what it found and has folds of its own, gone with it. FOLD ALL and UNFOLD ALL take the pulls on screen:
+what the filter leaves, without the folded nodes. Test: `uplink-fold`.
+
 ## Popups
 
 `.ui-pop` is the frame of every menu, list and tip (the contour, `line-accent`, `shadow-menu`); the screen

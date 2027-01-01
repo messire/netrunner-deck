@@ -19,6 +19,7 @@ import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
 import { telemetryNodes, telemetryScene } from "./standin-telemetry";
 import { healthScene } from "./standin-health";
 import { isOrch, orchScene } from "./standin-orch";
+import { uplinkScene } from "./standin-uplink";
 import { loadoutGroups, loadoutScene } from "./standin-loadout";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
@@ -157,6 +158,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
   // `?health=cpu…`: System Health of these servers (src/standin-health.ts).
   const health = healthScene(q.get("health") ?? "ok");
   // `?orch=on`: a deck-server with the parts of ADR 0018 (src/standin-orch.ts); without it they are unknown.
+  const pulls = uplinkScene(q.get("uplink"));
   const orchestrated = q.has("orch") ? orchScene(q.get("orch")!) : null;
   if (usageKinds) servers.splice(0, servers.length, ...telemetryNodes().map((n, i): FakeServer => ({
     ...n, kind: "deck-server", address: `${n.name}.sock`, connected: true, manual: false, found: true, new: false,
@@ -390,6 +392,8 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     // Test hook: the commands (and `machine_call` methods) that fail, each with its reason.
     const refused = (window as any).__deckRefuse?.[cmd === "machine_call" ? String(args.method) : cmd];
     if (refused) throw new Error(refused);
+    const logged = pulls?.(cmd, args);
+    if (logged !== undefined) return logged;
     switch (cmd) {
       case "node_state": if (legacy) throw new Error(`Command ${cmd} not found`); setTimeout(agentStart, 200); return nodeScene.call(cmd, args);
       // Test hook: `window.__deckFate` is what the node says of a message; else it is of an older build.
@@ -727,6 +731,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       // "Personal" holds only repos of another machine: no server section here draws it.
       case "archive_groups_get": return standGroups;
       case "archive_groups_set": if ((window as any).__deckGroupsFail) throw new Error("the disk is full"); ((window as any).__deckGroupSaves ??= []).push(args.groups); standGroups = args.groups as typeof standGroups; return standGroups;
+      // `?uplink=many`: a long log on two nodes (src/standin-uplink.ts).
       // A fresh pull with PR links and a long title, and an older "already up to date" one.
       case "uplink_list": case "uplink_seen": case "uplink_remove": return { updates: [
         { id: "u2", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "af81b7e", to: "c41d09a", at_ms: Date.now() - 300_000, seen: cmd !== "uplink_list" ? true : false, server: "deck-server/try", commits: [

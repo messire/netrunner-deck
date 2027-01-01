@@ -677,6 +677,8 @@ export function buildWording(t: Terms) {
 
     uplink: {
       summary: (n: number) => `what each PULL brought into a checkout · ${plural(n, "pull")} logged`,
+      fold: "FOLD ALL", unfold: "UNFOLD ALL",
+      foldHint: "only the heading of every pull shown", unfoldHint: "the commits of every pull shown",
       none: `NO PULLS YET — right-click a worktree in ${sections.runs} → PULL · UPDATE`,
     },
 

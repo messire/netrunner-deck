@@ -755,6 +755,52 @@ await run("github-sign-in", { storage: CHAT, query: "?xfer=1", init: github }, a
   check("github: done closes the card", (await code()) === ",0" && (await t.live(card)) === 0);
 });
 
+// UPLINK (#261): each pull folds to its heading and keeps it through a refresh, a new pull and a search.
+await run("uplink-fold", { storage: {}, query: "?uplink=many&xfer=1" }, async (t) => {
+  const { page } = t;
+  await page.locator(".titlebar .vtab:nth-of-type(3)").click(); await t.settle();
+  // A pull by its range: two pulls of one branch differ in it alone.
+  const state = () => page.locator(".upl").evaluateAll((els) => els.map((e) => [e.querySelector(".upd-range").textContent, e.querySelector(".upd-tg").getAttribute("aria-expanded") === "true" && !!e.querySelector(".upd-list")]));
+  const folded = async () => (await state()).filter(([, open]) => !open).map(([id]) => id).join();
+  check("uplink-fold: every pull is open at first", (await state()).length === 16 && !(await folded()));
+  const nth = async (i) => (await state())[i][0];
+  const one = await nth(6), name = (i) => page.locator(".upd-hd").nth(i);
+  await name(6).locator(".upd-range").click(); await t.settle();
+  check("uplink-fold: a click on the heading folds it alone, not the other pull of its branch", await folded() === one, await folded());
+  await page.locator(".upd-tg").nth(6).focus(); await page.keyboard.press("Enter"); await t.settle();
+  check("uplink-fold: Enter opens it", !(await folded()));
+  await page.keyboard.press("Space"); await t.settle();
+  check("uplink-fold: Space folds it, the focus stays", await folded() === one && await t.focusedIn(".upd-tg"));
+  check("uplink-fold: no control in a control", await page.locator(".uplink :is(button,a) :is(button,a)").count() === 0);
+  await page.locator(".upl").nth(7).locator(".upc-ref a").first().evaluate((a) => { a.addEventListener("click", (e) => e.preventDefault()); a.click(); }); await t.settle();
+  check("uplink-fold: a link does not fold", await folded() === one);
+  await page.locator(".uplink .arc-head .ui-btn").last().click(); await t.settle(1200);
+  check("uplink-fold: a refresh with a new pull above keeps it, the new one is open", (await state()).length === 17 && await folded() === one, await folded());
+  const all = page.locator(".uplink .arc-head .ui-btn");
+  await page.locator(".uplink .arc-q").fill("atlas main"); await t.settle();
+  const found = (await state()).length;
+  check("uplink-fold: a search opens what it found", found > 2 && found < 17 && !(await folded()));
+  await all.nth(0).click(); await t.settle();
+  check("uplink-fold: fold all in a search", (await state()).every(([, open]) => !open));
+  await page.locator(".uplink .arc-q").fill(""); await t.settle();
+  check("uplink-fold: the search over, all is as it was", await folded() === one, await folded());
+  await page.locator(".uplink .srv-sec .car").first().click(); await t.settle();
+  await all.nth(0).click(); await t.settle();
+  await page.locator(".uplink .srv-sec .car").first().click(); await t.settle();
+  const left = await state();
+  check("uplink-fold: fold all leaves the pulls of a folded node", left.length === 17 && left.every(([, open], i) => open === (i < 6)), JSON.stringify(left.map(([, o]) => +o)));
+  await all.nth(1).click(); await t.settle();
+  check("uplink-fold: unfold all", !(await folded()));
+  const gone = (await state())[7][0];
+  await name(7).getByRole("button").last().click(); await t.settle();
+  check("uplink-fold: forgetting a pull folds none", !(await state()).some(([id]) => id === gone) && !(await folded()));
+  await name(6).locator(".upd-range").click(); await t.settle();
+  const last = await folded();
+  await page.locator(".titlebar .vtab:nth-of-type(4)").click(); await t.settle();
+  await page.locator(".titlebar .vtab:nth-of-type(3)").click(); await t.settle();
+  check("uplink-fold: kept when the screen is left", !!last && await folded() === last, await folded());
+});
+
 // UPLINK (#191): two nodes with a checkout at the same path show each its own counts.
 const samePaths = () => { window.__deckAnswer = (cmd, a) => (cmd !== "uplink_sync" ? undefined : a.server.endsWith("/far") ? Promise.reject(new Error("offline")) : { "C:/Temp/atlas": { behind: a.server.endsWith("/elder") ? 5 : 1, ahead: 0, dirty: false } }); };
 await run("uplink-of-node", { storage: CHAT, query: "?xfer=1&node=mixed", init: samePaths }, async (t) => {
