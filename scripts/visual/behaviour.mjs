@@ -932,7 +932,7 @@ await run("loadout-sync-secrets", { query: "?loadout=secrets&xfer=1", size: { wi
 // ARCHIVES: a run is shown whole by the pointer and by the keyboard, one at a time; an action in the row does not choose it.
 await run("archive-rows", { storage: TERM }, async (t) => {
   await t.page.locator(".vtab:has([data-icon='nav.archive'])").click(); await t.settle();
-  await t.page.locator(".wt-hd.awt").first().click(); await t.settle();
+  await t.page.locator(".awt").first().click(); await t.settle();
   const full = ".ss.as.is-full", more = t.page.locator(".ss.as .ac-more");
   await more.nth(0).focus(); await t.page.keyboard.press("Enter"); await t.settle();
   check("archive: Enter on the description shows the run whole, the focus stays", (await t.live(full)) === 1 && (await more.nth(0).getAttribute("aria-expanded")) === "true" && (await more.nth(0).evaluate((el) => el === document.activeElement)));
@@ -942,6 +942,32 @@ await run("archive-rows", { storage: TERM }, async (t) => {
   check("archive: DELETE arms and leaves the choice", (await t.live(".ss.as .is-armed")) === 1 && (await more.nth(1).getAttribute("aria-expanded")) === "true");
   await more.nth(1).focus(); await t.page.keyboard.press("Enter"); await t.settle();
   check("archive: Enter again folds it", (await t.live(full)) === 0);
+});
+
+// ARCHIVES, the tree (#262): one step to the right a level, the same columns on all of them, the arrow before the name and clear of DELETE.
+for (const width of [1920, 1100]) await run(`archive-tree-${width}`, { storage: TERM, query: "?archive=tree", size: { width, height: 900 } }, async (t) => {
+  await t.page.locator(".vtab:has([data-icon='nav.archive'])").click(); await t.settle();
+  const folds = t.page.locator(".awt .arc-fold");
+  await folds.nth(0).focus(); await t.page.keyboard.press("Enter"); await t.settle();
+  check("archive tree: Enter on the arrow unfolds, the focus stays", (await t.live(".ss.as")) === 3 && (await folds.nth(0).evaluate((e) => e === document.activeElement && e.getAttribute("aria-expanded") === "true")));
+  const at = await t.page.evaluate(() => {
+    const xs = (sel, edge) => [...new Set([...document.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect()[edge])))];
+    return { left: [".arp", ".awt", ".ss.as"].flatMap((s) => xs(s, "left")), columns: [[".ac-cnt", "right"], [".ac-when", "right"], [".ac-stat", "left"], [".ac-acts", "right"]].map(([s, e]) => xs(s, e)), heads: [3, 4, 5, 6].map((i) => document.querySelectorAll(".ac-head>span")[i].getBoundingClientRect()).map((b, i) => Math.round(i === 2 ? b.left : b.right)) };
+  });
+  check("... each level stands 16px further in", at.left.length === 3 && at.left[1] - at.left[0] === 16 && at.left[2] - at.left[1] === 16, JSON.stringify(at.left));
+  check("... and the columns stand under their heads on every level", at.columns.every((c, i) => c.length === 1 && Math.abs(c[0] - at.heads[i]) <= 1), JSON.stringify(at));
+  await t.page.locator(".awt .v-danger").nth(0).click(); await t.settle(100);
+  const acts = await t.page.locator(".awt .ac-acts").nth(0).boundingBox();
+  await t.page.mouse.click(acts.x + 4, acts.y + acts.height / 2); await t.settle();
+  check("... DELETE arms, and nothing at the actions folds the worktree", (await t.live(".awt .is-armed")) === 1 && (await t.live(".ss.as")) === 3);
+  await t.page.locator(".awt .awt-path").nth(0).click(); await t.settle();
+  check("... a click on the line folds it", (await t.live(".ss.as")) === 0);
+  const of = (name) => t.page.evaluate((n) => [...document.querySelectorAll(".agrp")].find((g) => g.querySelector(".agrp-t").textContent.trim().toLowerCase() === n)?.nextElementSibling?.querySelectorAll(".arp").length, name);
+  const had = await of("atlas");
+  await t.page.locator(".arp").nth(0).dragTo(t.page.locator("button.agrp-t").nth(0)); await t.settle();
+  check("... a repository dragged onto a group's heading moves there", (await of("atlas")) === had + 1, `${had} ${await of("atlas")}`);
+  await t.page.locator(".arc-q").fill("import-retries"); await t.settle();
+  check("... the filter leaves what matches, unfolded", (await t.live(".arp")) === 2 && (await t.live(".ss.as")) === 5, `${await t.live(".arp")} ${await t.live(".ss.as")}`);
 });
 
 // The palette: the cursor's row is in view at the end of a long list, and a list that scrolls under a still pointer does not take the cursor.

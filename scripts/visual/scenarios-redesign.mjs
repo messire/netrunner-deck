@@ -58,7 +58,7 @@ export const scenarios = [
   S("hacks-icons", "?hacks", { ...TERM, "deck.hacksView": "icons" }),
   S("hacks-text", "?hacks", { ...TERM, "deck.hacksView": "text" }, [{ hover: ".hk.missing .hk-btn >> nth=0" }]),
   S("uplink", "", {}, [view(3)]),
-  S("archives", "", {}, [view(4), { click: ".wt-hd.awt >> nth=0" }]),
+  S("archives", "", {}, [view(4), { click: ".awt >> nth=0" }]),
   S("config-nodes", "?xfer=1", {}, config(0)),
   S("config-vault", "", {}, config(2)),
   S("config-look", "", {}, config(5)),

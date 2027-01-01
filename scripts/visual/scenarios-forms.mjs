@@ -5,6 +5,7 @@
 export const FIXED_TIME = Date.UTC(2026, 11, 27, 12, 0, 0);
 const TERM = { "deck.selectedPane": "herdr|w1:p1" };
 const CHAT = { "deck.selectedPane": "deck-server/try|w1:p2" };
+const ARCHIVE = { "deck.archive.open": JSON.stringify(Object.fromEntries(["atlas|c:/workspace/atlas", "atlas|c:/workspace/atlas.worktrees/feature/import-retries", "atlas-console|c:/workspace/atlas-console", "billing-service|c:/workspace/acme/platform/services/finance/billing-service", "billing-service|c:/workspace/acme/platform/services/finance/billing-service.worktrees/feature/invoices-in-two-currencies-with-rounding-per-line", "alpha|d:/projects/alpha"].map((k) => [`herdr:${k}`, true]))) };
 const trial = ".side .srv-sec >> nth=1";
 const view = (n) => ({ click: `.titlebar .vtab:nth-of-type(${n})` });
 const config = (n) => [{ press: "Control+," }, { click: `.prefs .pnav a >> nth=${n}` }];
@@ -15,10 +16,13 @@ const node = (user, host) => [...addNode, { fill: ".addhost input >> nth=0", val
 const transfer = (row, n) => [{ rightClick: row }, { hover: `.menu .menu-item:has(.ui-fold) >> nth=${n}` }, { click: ".menu.sub .menu-item >> nth=0" }];
 const S = (name, query = "", storage = {}, steps = [], o = {}) => ({ name, query, storage, steps, ...o });
 export const scenarios = [
-  S("archives-open", "", {}, [view(4), { click: ".wt-hd.awt >> nth=0" }, { click: ".wt-hd.awt >> nth=1" }]),
-  S("archives-full", "", {}, [view(4), { click: ".wt-hd.awt >> nth=0" }, { click: ".ac-more >> nth=0" }], { expect: ".ss.as.is-full" }),
-  S("archives-focus", "", {}, [view(4), { click: ".wt-hd.awt >> nth=0" }, { focus: ".ss.as .ui-btn >> nth=0" }, { press: "Shift+Tab" }]),
-  S("archives-armed", "", {}, [view(4), { click: ".wt-hd.awt >> nth=0" }, { click: ".ss.as .ui-btn.v-danger >> nth=0" }], { expect: ".ui-btn.is-armed" }),
+  // Groups, neighbours with a `root` each, runs unfolded at three places (src/standin-archive.ts).
+  S("archives-tree", "?archive=tree", ARCHIVE, [view(4)]),
+  S("archives-tree-full", "?archive=tree", ARCHIVE, [view(4), { click: ".ss.as .ac-when >> nth=1" }, { click: ".ss.as .ui-btn.v-danger >> nth=3" }], { expect: ".ss.as.is-full" }),
+  S("archives-open", "", {}, [view(4), { click: ".awt >> nth=0" }, { click: ".awt >> nth=1" }]),
+  S("archives-full", "", {}, [view(4), { click: ".awt >> nth=0" }, { click: ".ac-more >> nth=0" }], { expect: ".ss.as.is-full" }),
+  S("archives-focus", "", {}, [view(4), { click: ".awt >> nth=0" }, { focus: ".ss.as .ui-btn >> nth=0" }, { press: "Shift+Tab" }]),
+  S("archives-armed", "", {}, [view(4), { click: ".awt >> nth=0" }, { click: ".ss.as .ui-btn.v-danger >> nth=0" }], { expect: ".ui-btn.is-armed" }),
   S("archives-empty", "", {}, [view(4), { fill: ".archive .arc-q", value: "nothing-matches-this" }]),
   S("archives-offline", "?xfer=1", {}, [view(4)]),
   S("uplink-empty", "", {}, [view(3), { fill: ".archive .arc-q", value: "nothing-matches-this" }]),
