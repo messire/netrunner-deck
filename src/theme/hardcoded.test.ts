@@ -275,12 +275,10 @@ describe("the UI reads its look from the theme", () => {
     expect(show(Object.entries(ts).flatMap(([f, s]) => checkTs(f, s, known)))).toEqual([]);
   });
 
-  it("no !important beyond the reduced-motion quota bar (the selected row's ink is a token since #233)", () => {
+  it("no !important at all (the quota bar at rest has nothing left to stop since #246)", () => {
     // Effect gates and theme rules win by selector, never by !important (docs/theming.md).
     const lines = Object.entries(css).flatMap(([f, c]) => c.split("\n").filter((l) => l.includes("!important")).map((l) => `${f}: ${l.trim()}`));
-    expect(lines).toEqual([
-      expect.stringMatching(/^ui\/ui\.css: \.ui-q-glow,\.ui-q-bar i\.on,\.ui-q-scan\{animation:none!important\}$/),
-    ]);
+    expect(lines).toEqual([]);
   });
 
   it("no rule or screen defines one of the old short names again", () => {

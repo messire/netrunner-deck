@@ -231,14 +231,15 @@ describe("glitch frames", () => {
 describe("motion policy", () => {
   const ui = css;
   const styles = readFileSync(new URL("../styles/motion.css", import.meta.url), "utf8");
-  it("reduced motion stops the bar's glitch, breathing and scan; its glow (light, not motion) stays", () => {
-    expect(effectivePolicy(netrunner.variants.dark!.motion, true)).toMatchObject({ glitch: false, breathe: false, scan: false, glow: true });
+  it("reduced motion stops the bar's glitch and scan; its glow (light, not motion) stays", () => {
+    expect(effectivePolicy(netrunner.variants.dark!.motion, true)).toMatchObject({ glitch: false, scan: false, glow: true });
   });
   it("each decorative layer of the bar is switched by its own effect, the segments never", () => {
-    expect(styles).toMatch(/:root\[data-fx-breathe="off"\] \.ui-q-bar \.ui-q-glow,:root\[data-fx-breathe="off"\] \.ui-q-bar i\.on/);
     expect(styles).toMatch(/:root\[data-fx-scan="off"\] \.ui-q-row:hover \.ui-q-scan/);
     expect(styles).toMatch(/:root\[data-fx-glow="off"\] \.ui-q-glow\{display:none\}/);
-    expect(ui).toMatch(/@media \(prefers-reduced-motion: reduce\)\{\s*\.ui-q-glow,\.ui-q-bar i\.on,\.ui-q-scan\{animation:none!important\}/);
+    // A bar at rest is a still picture (#246): the only animation of a bar is one pass of the hover's light.
+    const moving = (ui + styles).split("}").filter((r) => /\.ui-q-|\.ui-scale/.test(r) && /animation(-name)?:(?!none)/.test(r));
+    expect(moving.map((r) => r.trim())).toEqual([".ui-q-row:hover .ui-q-scan{animation:q-scan .35s ease-out 1"]);
     // a segment switches whole (step-start), whatever the effects
     expect(ui).toMatch(/\.ui-scale i\{[^}]*transition:background-color 1ms step-start\}/);
   });

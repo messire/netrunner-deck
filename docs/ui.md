@@ -431,7 +431,7 @@ above, square segments below, effects scaled down); `none` is the word for a fig
 - Glow, scan and glitch end at a segment edge; the glitch cuts and moves whole
   segments only.
 - A width change is not a new figure: segments come and go without the fill sweep,
-  and breathing and glitch keep their rhythm.
+  and a burst under way goes on.
 - The geometry is the theme's. When a theme is applied the bar reads its tokens
   again (`onThemeApplied`), because they can change while the width does not (the
   ResizeObserver would not fire). That re-measure is handled like a resize: the
@@ -458,15 +458,15 @@ Effects, each switched on its own by the theme's motion policy
 
 | Effect | What it does on the bar | Off |
 | --- | --- | --- |
-| `glow` | neon round the lit run (`.ui-q-glow`) | hidden; reduced motion keeps it (it does not move) |
-| `breathe` | the glow and the lit segments breathe (5–7 s in q0, 3–5 s above) | still, at rest brightness |
+| `glow` | neon round the lit run (`.ui-q-glow`), still; clear from 90 % | hidden; reduced motion keeps it (it does not move) |
 | `scan` | one light pass over the lit run on hover | none |
-| `glitch` | bursts in q2 (pause 2–5 s, 100–150 ms) and q3 (1–4 s, 150–200 ms) | no timer at all; a burst in progress is cut and its layers cleared |
+| `glitch` | one burst when a new figure arrives in q2 (100–150 ms) or q3 (150–200 ms) | none; a burst in progress is cut and its layers go |
 
-Each bar used to keep a 5 s timer running forever to look again at the tier and
-at reduced motion; it was decorative bookkeeping and is gone: the glitch now
-starts and stops with the tier and the effect (`whileOn` in `src/theme/fx.ts`).
-The bar's remaining timers are functional and stay: the fill's settle (400 ms
+**A bar whose figure stands is a still picture**: no CSS animation and no timer, in any
+family (#246). One breathing bar in view keeps the whole window drawing 60 frames a
+second. What is exhausted shows by its colour, the red figure and the clear neon; what
+changes answers once, by the fill and the burst (`whileOn` in `src/theme/fx.ts`).
+The bar's other timers are functional and stay: the fill's settle (400 ms
 after a new figure), the resize quiet (150 ms), one animation frame per new
 figure. Under reduced motion the fill switches all its segments at once (no
 150 ms run).

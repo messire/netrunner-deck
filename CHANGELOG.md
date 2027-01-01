@@ -5,6 +5,7 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 ## Unreleased
 - The whole interface is redrawn in its five looks: Netrunner as a HUD, Classic as a compact IDE, Zen in ink. More fits into the same window (runs, usage, bots, LOADOUT, archives); the text of chat and terminal keeps its size. Every state has its own sign, so colour is never alone (#232–#244).
 - The title bar keeps room for the window's buttons and a place to drag; sections without room go into a menu (#216). Errors and events come as up to three notices that merge, wait while you read them and never cover the composer (#238).
+- Limit bars stand still while their figure does, so an idle window draws less; a new figure is answered once. From 90 % the glow is clear (#246).
 - LOADOUT shows one repository or Personal as equipment, with its files beside. Previews hide secrets in settings and hooks (#240).
 - MOVE deletes nothing from the source that is not on the target. Before packing it refuses, by name, what cannot travel: a detached worktree with work in it, stashes, nested repositories, hidden or half-staged edits, Git LFS files. What changed after packing stops the deletion, and what arrived opens either way. Needs the updated deck-server on the source; with an older one the source stays (#172).
 - MOVE of the loadout no longer deletes items that were skipped or could not be copied whole (#171). A repeated COPY no longer cuts a conversation that went on at the target (#182).
