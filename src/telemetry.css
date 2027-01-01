@@ -39,7 +39,7 @@
 .tm-gaps .bad,.tm-row .bad{color:var(--text-warning)}
 
 /* ---- the chart ---- */
-.uc{position:relative;flex:1 0 clamp(184px,25vh,320px);overflow:hidden}
+.uc{position:relative;flex:1 0 clamp(190px,calc(25vh + 6px),326px);overflow:hidden}
 .uc-line{position:absolute;left:56px;right:16px;height:0;border-top:var(--border-hairline) dashed var(--line-subtle)}
 .uc-line span{position:absolute;right:calc(100% + 6px);top:0;transform:translateY(-50%);white-space:nowrap;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
 .uc-col{position:absolute;outline:none}
@@ -60,11 +60,19 @@
 .uc-col.on .uc-day>span{color:var(--choice-ink);background:linear-gradient(var(--choice-line),var(--choice-line)) left bottom/100% 2px no-repeat,var(--choice-fill)}
 .uc-lead{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .uc-lead polyline{fill:none;stroke:var(--line-accent);stroke-width:1}
-.uc-call{position:absolute;isolation:isolate;display:flex;flex-direction:column;gap:5px;padding:8px 12px;pointer-events:none;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
+.uc-call{position:absolute;isolation:isolate;display:flex;flex-direction:column;gap:5px;width:max-content;min-width:248px;padding:8px 12px;white-space:nowrap;pointer-events:none;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
 .uc-call b{font:var(--weight-strong) var(--size-code-display)/1 var(--font-mono);color:var(--text-figure)}
 .uc-more{display:flex;justify-content:space-between;gap:10px;color:var(--text-default)}
 .uc-more>span{white-space:nowrap}
 .uc-more small{display:block;font-size:var(--size-caption-tiny)}
+/* What may be long does not widen it */
+.uc-call>small{width:0;min-width:100%}
+/* No room beside the column: one line over the plot */
+.uc-call.is-line{flex-direction:row;align-items:center;gap:14px;min-width:0;height:18px;padding:0 8px;overflow:hidden}
+.uc-call.is-line b{font-size:var(--size-code)}
+.uc-call.is-line .uc-more{gap:14px}
+.uc-call.is-line .uc-more small{display:inline;margin-right:6px}
+.uc-call.is-line>small{flex:0 1 auto;width:auto;min-width:0}
 .uc-call small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-meta);color:var(--text-dim)}
 
 /* ---- the table ---- */

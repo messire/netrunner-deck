@@ -2140,6 +2140,33 @@ await run("telemetry-narrow", { ...TELE, query: "?telemetry=nodes,many,partial",
   check("telemetry: and back", (await t.live(".telemetry")) === 1 && /23\.78M/.test(await t.page.textContent(TOTAL)));
 });
 
+// The callout (#249) lies over no date, no figure of the axis and not over the chosen column: in the plot, or in one line above it.
+for (const [name, kinds] of [["", "nodes"], ["-long", "nodes,huge,partial"]]) await run(`telemetry-callout${name}`, { ...TELE, query: `?telemetry=${kinds}`, size: { width: 1100, height: 700 } }, async (t) => {
+  const state = () => t.page.evaluate(() => {
+    const box = (e) => e.getBoundingClientRect(), call = document.querySelector(".uc-call"), a = box(call), uc = box(document.querySelector(".uc"));
+    const meets = (e) => { const b = box(e); return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; };
+    const hit = [...document.querySelectorAll(".uc-day > span, .uc-line > span, .uc-col.on .uc-fill, .uc-col.on .uc-mark")].filter(meets).map((e) => e.textContent || e.className);
+    const cut = [...call.querySelectorAll(":scope > span, :scope > b, .uc-more > span")].filter((e) => box(e).right > a.right + 0.5 || box(e).bottom > a.bottom + 0.5).map((e) => e.textContent);
+    return { hit, cut, out: a.left < uc.left || a.right > uc.right || a.top < uc.top || a.bottom > uc.bottom, line: call.classList.contains("is-line"), w: Math.round(a.width) };
+  });
+  const bad = [], widths = new Set();
+  // The width changes while a callout is open as well.
+  for (const width of [1100, 1440, 800, 1100]) {
+    await t.page.setViewportSize({ width, height: width === 1440 ? 900 : 700 }); await t.settle();
+    for (const i of [0, 4, 6]) for (const by of ["mouse", "keyboard"]) {
+      const col = t.page.locator(".uc-col").nth(i);
+      if (by === "mouse") await col.hover(); else { await t.page.mouse.move(1, 1); await col.focus(); }
+      await t.settle(100);
+      const s = await state(); widths.add(s.w);
+      if (s.hit.length || s.cut.length || s.out) bad.push({ width, i, by, ...s });
+    }
+    const s = await state(); if (s.hit.length || s.cut.length || s.out) bad.push({ width, then: 1, ...s });
+  }
+  check(`telemetry, callout${name}: first, highest and last column at 1100, 1440, 800 and 1100 again, mouse and keyboard: over no label, nothing cut`, !bad.length, JSON.stringify(bad.slice(0, 4)));
+  const whole = await t.page.evaluate(() => [...document.querySelectorAll(".uc-fill")].every((e) => Math.abs(e.getBoundingClientRect().height % 9) < 0.01));
+  check(`telemetry, callout${name}: the columns stay whole blocks`, whole, [...widths].join());
+});
+
 // Bots worth a look (#225): asked for once, only in CONSUMERS; a press leads to the bot's own row and changes nothing.
 await run("telemetry-waste", { ...TELE, query: "?telemetry=nodes,bots,waste" }, async (t) => {
   const calls = (method) => t.page.evaluate((m) => (window.__deckUsage ?? []).filter((c) => !m || c.method === m).map((c) => [c.server, c.method, c.params.bot]), method);
