@@ -17,6 +17,8 @@ interface ButtonProps extends Native {
   /** Second step of a destructive action: shown in the label's place while `armed`, without changing the width. */
   confirm?: JSX.Element;
   armed?: boolean;
+  /** Only the words, with no element of their own: for the many buttons of a long list that nobody has come to. */
+  plain?: boolean;
 }
 
 const classes = (p: { variant?: ButtonVariant; size?: ControlSize; armed?: boolean; class?: string }, extra = "") =>
@@ -24,12 +26,12 @@ const classes = (p: { variant?: ButtonVariant; size?: ControlSize; armed?: boole
 
 /** The app's button: a native one, so events, keys, title and aria pass through. `class` is for placement only. */
 export function Button(props: ButtonProps) {
-  const [own, rest] = splitProps(props, ["variant", "size", "icon", "keyName", "confirm", "armed", "class", "children"]);
+  const [own, rest] = splitProps(props, ["variant", "size", "icon", "keyName", "confirm", "armed", "plain", "class", "children"]);
   return (
     <button type="button" aria-keyshortcuts={own.keyName?.replace("Esc", "Escape").replace("Ctrl+", "Control+")} {...rest} class={classes(own)}>
       <Show when={own.keyName}>{(k) => <kbd class="ui-kbd" aria-hidden="true">{k()}</kbd>}</Show>
       <Show when={own.icon}><span class="ui-ico" aria-hidden="true">{own.icon}</span></Show>
-      <Show when={own.confirm} fallback={<span class="ui-tx">{own.children}</span>}>
+      <Show when={own.confirm} fallback={<Show when={!own.plain} fallback={own.children}><span class="ui-tx">{own.children}</span></Show>}>
         <span class="ui-arm"><span classList={{ "is-off": !!own.armed }}>{own.children}</span><span classList={{ "is-off": !own.armed }}>{own.confirm}</span></span>
       </Show>
     </button>

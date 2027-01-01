@@ -37,6 +37,9 @@
 .chat-edit .eq{flex:0 0 100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
 /* The button to answer a message keeps its place in the header, and makes it no higher. */
 .msg .who .msg-reply{margin:-8px 0 -8px 10px;vertical-align:middle;opacity:0}
+/* Until somebody comes to the message: the button's room and its words, no ink, no layer. */
+.msg .who .msg-reply.is-far{opacity:1;color:transparent;padding-left:calc(var(--control-pad-compact) + 16px + var(--control-gap-compact))}
+.msg-reply.is-far::before,.msg-reply.is-far::after{display:none}
 .who.feed .msg-reply{flex:none;align-self:center;margin-left:0}
 .msg:hover .who .msg-reply,.msg:focus-within .who .msg-reply,.msg.answering .who .msg-reply{opacity:1}
 @media (hover:none){.msg .who .msg-reply{opacity:1}}

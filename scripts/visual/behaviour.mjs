@@ -1879,6 +1879,26 @@ await run("chat-plan-narrow", { storage: CHAT, query: "?chat=talk,plan" }, async
   const h = await t.page.evaluate(() => { const log = document.querySelector(".chat-log"), card = document.querySelector(".chat-menu").getBoundingClientRect(), all = [...document.querySelectorAll(".chat-menu button")].map((x) => x.getBoundingClientRect()); return { n: all.length, out: all.filter((x) => x.right > card.right || x.left < card.left).length, sideways: log.scrollWidth - log.clientWidth }; });
   check("a plan at 1100 with the dock open: every answer inside the card, the log does not scroll sideways", h.n >= 3 && !h.out && h.sideways <= 0, JSON.stringify(h));
 });
+// Where the keyboard goes when what it stood on is gone (#237).
+await run("chat-focus", { storage: CHAT, query: "?chat=talk,question" }, async (t) => {
+  const p = t.page, FIELD = ".chat-input";
+  await p.locator(".chat-menu .ui-btn", { hasText: "SKIP" }).first().click(); await t.settle(900);
+  check("focus: a question is skipped, the keyboard is in the composer", await t.focusedIn(FIELD));
+  await p.locator(".chat .th [aria-haspopup]").nth(1).focus(); await p.keyboard.press("Enter"); await t.settle(600);
+  const open = await t.live(".model-pop");
+  await p.keyboard.press("Escape"); await t.settle(600);
+  check("focus: Esc closes the models and gives the keyboard back to their button", open === 1 && (await t.live(".model-pop")) === 0 && (await p.evaluate(() => document.activeElement === document.querySelectorAll(".chat .th [aria-haspopup]")[1])));
+  await p.keyboard.press("Enter"); await t.settle(600); await p.locator(".model-pop .slash-it").first().click(); await t.settle(600);
+  check("focus: a picked model gives it back too", await p.evaluate(() => document.activeElement === document.querySelectorAll(".chat .th [aria-haspopup]")[1]));
+  await p.locator(".side .add[aria-label*=\"NEW RUN\" i]").last().click(); await t.settle(1500);
+  check("focus: a new run is written to at once", await t.focusedIn(FIELD));
+});
+await run("chat-actions-far", { storage: CHAT, query: "?chat=talk" }, async (t) => {
+  const p = t.page, width = (i) => p.evaluate((n) => { const b = document.querySelectorAll(".msg-reply")[n].getBoundingClientRect(); return [b.width, b.height, b.x].map((x) => Math.round(x * 100) / 100).join(); }, i);
+  const was = await width(1);
+  await p.locator(".msg-reply").nth(1).focus(); await t.settle();
+  check("actions of a message: drawn when it is come to, in the room that was kept", (await t.live(".msg-reply.is-far")) > 0 && (await p.locator(".msg-reply").nth(1).evaluate((b) => !b.classList.contains("is-far") && !!b.querySelector(".ui-icon") && getComputedStyle(b).opacity === "1")) && (await width(1)) === was, `${was} / ${await width(1)}`);
+});
 
 // What an agent wrote or a repository holds is drawn inside its block: it changes nothing around it and leads nowhere (#181).
 const PLAIN = "- [x] done\n- [ ] open\n\n| a | b |\n|:-:|--:|\n| 1 | 2 |\n\n```ts\nlet a = 1;\n```\n\n<details><summary>more</summary>words</details>\n\nline one\nline two [link](https://example.com/a \"t\")";

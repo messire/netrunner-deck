@@ -31,8 +31,9 @@ import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTi
 import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, reasonOf, repliesUnder, runsSeen, stillFailed, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type RunDoing, type RunFailures, type ShownReply, headOfReply, isLocal, messageId, quotable, quoteLine, type LocalReply, type ReportReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import type { IconKey } from "../theme/icons";
+import { tokenValue } from "../theme/engine";
 import { wording } from "../lexicon/copy";
-import { ActionCard, Button, type ButtonVariant, CardActions, createTip, cursorAfter, Dialog, FoldIcon, Icon, KeyButton, Notice, Option, RUN_STATE, StateIcon } from "../ui";
+import { ActionCard, Button, type ButtonVariant, CardActions, createTip, cursorAfter, Dialog, FoldIcon, focusSoon, Icon, iconPicture, KeyButton, listenWindowKeys, Notice, Option, RUN_STATE, StateIcon } from "../ui";
 import { stateOf } from "../orchestra";
 
 /** A permission mode's colour says how much it lets through: the CLI's own names and the engine's. */
@@ -135,10 +136,13 @@ function foldedChat(id: string): Folded {
 const [zoom, setZoom] = createSignal<string | null>(null);
 
 /** `23:54` today, `17.11 23:54` on another day. */
+/** The zone and the locale are asked once a minute, not once a message: a long chat has a thousand times to write. */
+let hhmm: { of: Intl.DateTimeFormat; at: number } | undefined;
 const clock = (ts: number) => {
   if (!ts) return "";
-  const d = new Date(ts);
-  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const d = new Date(ts), now = Date.now();
+  if (!hhmm || Math.abs(now - hhmm.at) > 60_000) hhmm = { of: new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }), at: now };
+  const t = hhmm.of.format(d);
   return d.toDateString() === new Date().toDateString() ? t : `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")} ${t}`;
 };
 
@@ -162,6 +166,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   onRestoring?: (server: string, on: boolean) => void }) {
   const headless = () => !!p.agent;
   const live = () => p.agent?.();
+  const signs = createMemo(logSigns);
   // The chat is folded incrementally: only new transcript blocks are pushed,
   // and only touched items come back as new objects (the keyed <For> below
   // re-renders just those). Nothing keeps the raw blocks around.
@@ -268,6 +273,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const [draft, setDraft] = createSignal(drafts.get(p.paneId)?.text ?? "");
   const [atBottom, setAtBottom] = createSignal(true);
   let scroller!: HTMLDivElement;
+  let head!: HTMLDivElement;
   let input!: HTMLTextAreaElement;
   let disposed = false;
 
@@ -996,6 +1002,15 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const [modeMenu, setModeMenu] = createSignal(false);
   /** Its maker's name is the first to go where the line is narrow. */
   const modelName = () => { const [, maker, name] = /^(CLAUDE-)?(.*)$/.exec((live()?.model ?? "MODEL").toUpperCase())!; return <><Show when={maker}><span class="ch-word">{maker}</span></Show>{name}</>; };
+  /** Closes the head's open list. The keyboard goes back to the button that opened it, unless it is somewhere else already. */
+  const closePop = (esc = false) => {
+    const held = document.activeElement, back = head.querySelector<HTMLElement>("[aria-haspopup][aria-expanded=true]");
+    const inside = esc || !held || held === document.body || !!held.closest(".model-pop");
+    setModeMenu(false); setModelMenu(false);
+    if (inside) back?.focus({ preventScroll: true });
+  };
+  const onPopKey = (e: KeyboardEvent) => { if (e.key === "Escape" && headless() && (modeMenu() || modelMenu())) { e.preventDefault(); e.stopPropagation(); closePop(true); } };
+  onMount(() => onCleanup(listenWindowKeys(window, onPopKey)));
   const interrupt = async () => {
     const wasWorking = status() !== "idle", pane = p.paneId;
     try { await api.command(pane, "interrupt"); } catch (e) { failIn(pane, why(e)); return; }
@@ -1008,13 +1023,19 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   /** The answer to a question of this session, or of one of its workers; true: it has one, given here or elsewhere. */
   const answer = async (paneId: string, requestId: string, response: Record<string, unknown>, then?: "acceptEdits"): Promise<boolean> => {
     const shownIn = p.paneId;
+    // The card goes with its focused button: the keyboard goes on in the next question, else in the composer.
+    const from = document.activeElement as HTMLElement | null, card = from?.closest(".chat-menu");
+    const goOn = (to: () => HTMLElement | null | undefined) => focusSoon(() => (card && p.paneId === shownIn && [document.body, from].includes(document.activeElement as HTMLElement) ? to() : null));
+    const next = () => [...scroller.querySelectorAll(".chat-menu")].filter((c) => c !== card && !c.closest("[inert]")).map((c) => c.querySelector<HTMLElement>(":is(button,input):not(:disabled)")).find(Boolean) ?? input;
     try {
       await api.command(paneId, "respond", { request_id: requestId, response });
     } catch (e) {
-      if (/already_answered|is not open/.test(String(e))) return true;
+      if (/already_answered|is not open/.test(String(e))) { goOn(next); return true; }
       failIn(shownIn, why(e));
+      goOn(() => from);
       return false;
     }
+    goOn(next);
     if (then) await api.command(paneId, "set", { permission_mode: then }).catch((e) => failIn(shownIn, why(e)));
     return true;
   };
@@ -1081,7 +1102,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     <div class={`term chat${dropping() ? " dropping" : ""}`} onContextMenu={(e) => e.preventDefault()} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       <Reveal as="veil" when={dropping()}><div class="chat-drop">DROP TO ATTACH</div></Reveal>
       <Reveal as="veil" when={zoom()}>{(src) => <div class="veil zoom" onClick={() => setZoom(null)}><img src={src()} /></div>}</Reveal>
-      <div class="th">
+      <div class="th" ref={head}>
         <span class="ch-t" title={header().title}><span class="ch-s" title={runState(status())}><StateIcon state={RUN_STATE[stateOf(status(), false)]} /></span><span class="ch-n">{header().title}</span></span>
         <span class="micro ch-w" title={header().where}>{header().where}</span>
         <Show when={!headless() && hint().status}><Button variant={MODE_VARIANT[mode().mode]} icon={<Icon name="action.mode" />} onClick={cycleMode} title="Claude Code permission mode · click = Shift+Tab (cycle)">{MODE_LABEL[mode().mode]}</Button></Show>
@@ -1096,18 +1117,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         <Show when={p.onTerminal}>{(t) => <Button title="raw terminal (prompts, menus, the CLI itself)" onClick={t()}>TERM</Button>}</Show>
       </div>
       <Reveal as="menu" when={headless() && modeMenu()}>
-        <div class="model-pop mode-pop ui-pop is-scroll" onMouseLeave={() => setModeMenu(false)}>
+        <div class="model-pop mode-pop ui-pop is-scroll" onMouseLeave={() => closePop()}>
           <For each={PERMISSION_MODES}>{(m) => (
-            <button class={`slash-it ui-row ${m === agentMode() ? "cur" : ""}`} onClick={() => { setModeMenu(false); void setAgent({ permission_mode: m }); }}>
+            <button class={`slash-it ui-row ${m === agentMode() ? "cur" : ""}`} onClick={() => { closePop(); void setAgent({ permission_mode: m }); }}>
               <span class="sn">{MODE_TITLE[m]}</span><span class="sd">{MODE_HINT[m]}</span>
             </button>
           )}</For>
         </div>
       </Reveal>
       <Reveal as="menu" when={headless() && modelMenu()}>
-        <div class="model-pop ui-pop is-scroll" onMouseLeave={() => setModelMenu(false)}>
+        <div class="model-pop ui-pop is-scroll" onMouseLeave={() => closePop()}>
           <For each={live()?.models ?? []} fallback={<div class="micro">{wording.comms.noModels}</div>}>{(m) => (
-            <button class="slash-it ui-row" onClick={() => { setModelMenu(false); void setAgent({ model: m.value === "default" ? null : m.value }); }}>
+            <button class="slash-it ui-row" onClick={() => { closePop(); void setAgent({ model: m.value === "default" ? null : m.value }); }}>
               <span class="sn">{m.displayName}</span><span class="sd">{m.description}</span>
             </button>
           )}</For>
@@ -1115,7 +1136,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       </Reveal>
       <div class="chat-row">
       <div class="pane-body">
-        <div class={`chat-log${feed() ? " feed" : ""}`} ref={(el) => { scroller = el; el.addEventListener("load", followEnd, true); }} onScroll={onScroll}>
+        <div class={`chat-log${feed() ? " feed" : ""}`} style={signs()} ref={(el) => { scroller = el; el.addEventListener("load", followEnd, true); }} onScroll={onScroll}>
           <Show when={truncated()}><div class="chat-note chat-older">
             <Show when={!older()} fallback={<span>· loading {older() === "all" ? "the whole history" : "earlier messages"}… ·</span>}>
               <button class="lnk" title="load the messages above (scrolling up does it too)" onClick={() => void loadOlder()}><Icon name="action.up" /> earlier messages</button>
@@ -1141,7 +1162,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               )}</Show>
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>
-                  <div class="turn-foot"><StateIcon state="done" /> {fmtDuration(f().ms)} · {wording.comms.turnComplete} <span class="when">{clock(f().end)}</span><Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
+                  <div class="turn-foot">{fmtDuration(f().ms)} · {wording.comms.turnComplete} <span class="when">{clock(f().end)}</span><Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
                 </Show>
               )}</Show>
               <For each={given().get(it.key) ?? []}>{(r) => <GivenReplyCard reply={r} title={report(r.event)?.title} when={clock(r.at)} words={(text) => <UserText text={text} />} />}</For>
@@ -1326,12 +1347,14 @@ function UserWords(p: { text: string }) {
 
 /** ↩ in a message's header: answers it in its own chat. Its place is kept while it is not shown. */
 interface ReplyAct { label: string; /** Whom it goes to. */ to: string; on: () => void }
-const ReplyButton = (p: { it: ChatItem & { kind: "user" | "assistant" }; act?: ReplyAct; on?: boolean }) => (
+const ReplyButton = (p: { it: ChatItem & { kind: "user" | "assistant" }; act?: ReplyAct; on?: boolean; /** Drawn in full; until then the button is its words and the sign's room. */ near: boolean }) => (
   <Show when={p.act}>{(a) => (
-    <Button size="compact" variant="quiet" icon={<Icon name="action.reply" />} class="msg-reply" data-message={messageId(p.it)} aria-pressed={!!p.on} aria-label={`${a().label}: ${authorOf(p.it.kind)}, ${clock(p.it.ts)}`} title={wording.comms.replyHint(a().to)} onClick={() => a().on()}>{a().label}</Button>
+    <Button size="compact" variant="quiet" icon={p.near || p.on ? <Icon name="action.reply" /> : undefined} plain={!p.near && !p.on} class={p.near || p.on ? "msg-reply" : "msg-reply is-far"} data-message={messageId(p.it)} aria-pressed={!!p.on} aria-label={`${a().label}: ${authorOf(p.it.kind)}, ${clock(p.it.ts)}`} title={wording.comms.replyHint(a().to)} onClick={() => a().on()}>{a().label}</Button>
   )}</Show>
 );
 
+/** Without a pointer that hovers every action is in view at once (reports.css). */
+const NO_HOVER = typeof matchMedia === "function" && matchMedia("(hover:none)").matches;
 function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: () => void;
   reply?: ReplyAct; /** The input answers this message now. */ answering?: boolean;
   /** A MAIN's chat: a long message shows its short part. */
@@ -1339,11 +1362,14 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
   /** An orchestrator's chat: each of Claude's messages names the task it is about, when it is about one. */
   feed?: boolean; title?: string; tip: TitleTip; acts?: JSX.Element }) {
   const it = p.it;
+  // A message's own actions are drawn when the pointer or the keyboard first comes to it: a long chat has one row of them per message.
+  const [near, setNear] = createSignal(NO_HOVER);
+  const come = () => setNear(true);
   switch (it.kind) {
     case "user":
       return (
-        <div class={`msg user${p.editing ? " editing" : ""}${p.answering ? " answering" : ""}`}><div class="bub">
-          <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class="msg-edit" title={wording.comms.editHint} onClick={f()}><Icon name="action.edit" /> {wording.comms.pendingEdit}</span>}</Show><ReplyButton it={it} act={p.reply} on={p.answering} /></div>
+        <div class={`msg user${p.editing ? " editing" : ""}${p.answering ? " answering" : ""}`} onPointerOver={come} onFocusIn={come}><div class="bub">
+          <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class={near() ? "msg-edit" : "msg-edit is-far"} title={wording.comms.editHint} onClick={f()}><Show when={near()}><Icon name="action.edit" /> </Show>{wording.comms.pendingEdit}</span>}</Show><ReplyButton it={it} act={p.reply} on={p.answering} near={near()} /></div>
           <Show when={it.reply}>{(r) => <Quote of={r()} when={clock} />}</Show>
           <Show when={it.text}><div class="utext"><UserText text={it.text} /></div></Show>
           <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (hasMarks(src) ? <SentPicture src={src} /> : src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
@@ -1352,9 +1378,9 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
       );
     case "assistant":
       return (
-        <div class={`msg agent${it.summary ? " summary" : ""}${p.enter ? " msg-enter" : ""}${p.answering ? " answering" : ""}`}><div class="bub">
-          <Show when={p.feed} fallback={<div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show><ReplyButton it={it} act={p.reply} on={p.answering} /></div>}>
-            <Who title={p.title} task={!!it.handed} when={clock(it.ts)} tip={p.tip}><Show when={it.summary}><span class="tag">· summary</span></Show><ReplyButton it={it} act={p.reply} on={p.answering} /></Who>
+        <div class={`msg agent${it.summary ? " summary" : ""}${p.enter ? " msg-enter" : ""}${p.answering ? " answering" : ""}`} onPointerOver={come} onFocusIn={come}><div class="bub">
+          <Show when={p.feed} fallback={<div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show><ReplyButton it={it} act={p.reply} on={p.answering} near={near()} /></div>}>
+            <Who title={p.title} task={!!it.handed} when={clock(it.ts)} tip={p.tip}><Show when={it.summary}><span class="tag">· summary</span></Show><ReplyButton it={it} act={p.reply} on={p.answering} near={near()} /></Who>
           </Show>
           <Show when={p.brief && !it.summary} fallback={<MdText text={it.text} md={md} />}>
             <Brief short={shortOf(it, it.handed)} full={it.text} md={md} />
@@ -1388,9 +1414,9 @@ function Compact(p: { text: string; ts: number }) {
   return (
     <div class="msg tools">
       <button class="step ui-row" aria-expanded={open()} onClick={() => setOpen(!open())}>
-        <Icon name="nav.file" /><b>{lexicon.flavor.memoryDefrag}</b>
+        <Sign name="nav.file" /><b>{lexicon.flavor.memoryDefrag}</b>
         <span class="sum">context compacted · continuation summary loaded</span>
-        <span class="when">{clock(p.ts)}</span><FoldIcon open={open()} />
+        <span class="when">{clock(p.ts)}</span><Sign name="nav.fold" class={open() ? "ui-fold is-open" : "ui-fold"} />
       </button>
       <Reveal when={open()}><pre class="tool-io"><Pieces text={p.text} /></pre></Reveal>
     </div>
@@ -1402,11 +1428,19 @@ const STEP_ICON: Readonly<Record<string, IconKey>> = {
   Bash: "state.shell", Read: "nav.file", Write: "action.edit", Edit: "action.edit", NotebookEdit: "action.edit", Glob: "nav.search", Grep: "nav.search", WebSearch: "nav.search",
   WebFetch: "nav.search", Agent: "nav.daemons", Task: "nav.daemons", Skill: "nav.quickhacks", TodoWrite: "nav.tasks", AskUserQuestion: "state.input",
 };
+/** Signs that stand in the log once per step or turn; they are pictures on the log itself (`--g-…`), not elements of their own. */
+const LOG_SIGNS = [...new Set<IconKey>([...Object.values(STEP_ICON), "nav.quickhacks", "nav.tasks", "nav.file", "nav.fold"])];
+const signVar = (name: IconKey) => `--g-${name.replace(".", "-")}`;
+const logSigns = () => {
+  const ink = tokenValue("text-dim");
+  return { "--g-done": iconPicture("state.done", tokenValue("success")), ...Object.fromEntries(LOG_SIGNS.map((n) => [signVar(n), iconPicture(n, ink)])) };
+};
+const Sign = (p: { name: IconKey; class?: string }) => <i class={p.class ? `sign ${p.class}` : "sign"} data-icon={p.name} style={`--g:var(${signVar(p.name)})`} />;
 type StepState = "running" | "failed" | "done";
 const stepOf = (c: ToolCall): StepState => (c.result === undefined ? "running" : c.isError ? "failed" : "done");
 /** The right end of a step's line: how long it took, what came of it, when. */
 const StepEnd = (p: { state: StepState; ms?: number; ts: number; open: boolean }) => (
-  <span class="step-end"><Show when={p.ms !== undefined}><span class="took">{fmtStep(p.ms!)}</span></Show><StateIcon state={p.state} /><span class="when">{clock(p.ts)}</span><FoldIcon open={p.open} /></span>
+  <><Show when={p.ms !== undefined}><span class="took">{fmtStep(p.ms!)}</span></Show><Show when={p.state !== "done"} fallback={<i class="sign ui-state" data-icon="state.done" style="--g:var(--g-done)" />}><StateIcon state={p.state} /></Show><span class="when">{clock(p.ts)}</span><Sign name="nav.fold" class={p.open ? "ui-fold is-open" : "ui-fold"} /></>
 );
 
 /** A run of tool calls: two or more fold into one line (`31 STEPS · Bash ×24 · Write ×7`), keeping the
@@ -1414,8 +1448,7 @@ const StepEnd = (p: { state: StepState; ms?: number; ts: number; open: boolean }
 const FOLD_AT = 1;
 function ToolRun(p: { calls: ToolCall[]; enter?: boolean }) {
   const [open, setOpen] = createSignal(false);
-  const folded = () => p.calls.length > FOLD_AT && !open();
-  let clicked = false; // a run that folds by itself (its second call came) does so quietly
+  const [unfolded, setUnfolded] = createSignal(false); // the list is made when it is first asked for
   const counts = () => {
     const m = new Map<string, number>();
     for (const c of p.calls) m.set(c.name, (m.get(c.name) ?? 0) + 1);
@@ -1428,14 +1461,14 @@ function ToolRun(p: { calls: ToolCall[]; enter?: boolean }) {
   const took = () => { const end = Math.max(...p.calls.map((c) => c.end ?? 0)); return running().length || !end ? undefined : end - p.calls[0].ts; };
   return (
     <div class={`msg tools${p.enter ? " msg-enter" : ""}`}>
-      <Show when={p.calls.length > FOLD_AT}>
-        <button class={`step fold ui-row${errors() ? " is-error" : ""}`} aria-expanded={open()} onClick={() => { clicked = true; setOpen(!open()); }}>
-          <Icon name="nav.tasks" /><b>{p.calls.length} STEPS</b><span class="sum">{counts()}</span><Show when={errors()}>{(n) => <span class="bad">{n()} failed</span>}</Show>
+      <Show when={p.calls.length > FOLD_AT} fallback={<For each={p.calls}>{(c) => <Tool c={c} />}</For>}>
+        <button class={`step fold ui-row${errors() ? " is-error" : ""}`} aria-expanded={open()} onClick={() => { setUnfolded(true); setOpen(!open()); }}>
+          <Sign name="nav.tasks" /><b>{p.calls.length} STEPS</b><span class="sum">{counts()}</span><Show when={errors()}>{(n) => <span class="bad">{n()} failed</span>}</Show>
           <StepEnd state={running().length ? "running" : errors() ? "failed" : "done"} ms={took()} ts={p.calls[0].ts} open={open()} />
         </button>
+        <Show when={!open()}><For each={standing()}>{(c) => <Tool c={c} />}</For></Show>
+        <Show when={unfolded()}><Reveal when={open()}><div class="steps"><For each={p.calls}>{(c) => <Tool c={c} />}</For></div></Reveal></Show>
       </Show>
-      <Show when={folded()}><For each={standing()}>{(c) => <Tool c={c} />}</For></Show>
-      <Reveal when={!folded()} still={() => !clicked}><div class={p.calls.length > FOLD_AT ? "steps" : undefined}><For each={p.calls}>{(c) => <Tool c={c} />}</For></div></Reveal>
     </div>
   );
 }
@@ -1444,21 +1477,22 @@ function ToolRun(p: { calls: ToolCall[]; enter?: boolean }) {
 const MOST_CAUSE = 300;
 function Tool(p: { c: ToolCall }) {
   const [open, setOpen] = createSignal(false);
+  const [asked, setAsked] = createSignal(false); // what it got and gave is made when it is first asked for
   const c = p.c;
   const state = () => stepOf(c);
   const result = () => { const r = c.result ?? ""; return hasMarks(r) ? r : r.slice(0, 20_000); };
   const cause = () => (c.isError ? withoutMarks(c.result ?? "").trim().slice(0, MOST_CAUSE) : "");
   return (
     <div class={`tool${c.isError ? " err" : ""}`}>
-      <button class={`step tool-head ui-row${c.isError ? " is-error" : ""}`} aria-expanded={open()} title={c.summary} onClick={() => setOpen(!open())}>
-        <Icon name={STEP_ICON[c.name] ?? "nav.quickhacks"} /><b>{c.name}</b><span class="sum">{c.summary}</span>
+      <button class={`step tool-head ui-row${c.isError ? " is-error" : ""}`} aria-expanded={open()} title={c.summary} onClick={() => { setAsked(true); setOpen(!open()); }}>
+        <Sign name={STEP_ICON[c.name] ?? "nav.quickhacks"} /><b>{c.name}</b><span class="sum">{c.summary}</span>
         <StepEnd state={state()} ms={c.end === undefined ? undefined : c.end - c.ts} ts={c.ts} open={open()} />
       </button>
       <Show when={!open() && cause()}>{(w) => <div class="tool-why">{w()}</div>}</Show>
-      <Reveal when={open()}>
+      <Show when={asked()}><Reveal when={open()}>
         <pre class="tool-io"><Pieces text={JSON.stringify(c.input, null, 2) ?? ""} onZoom={setZoom} /></pre>
         <Show when={c.result !== undefined}><pre class="tool-io out"><Pieces text={result() || "(empty)"} onZoom={setZoom} /></pre></Show>
-      </Reveal>
+      </Reveal></Show>
     </div>
   );
 }
