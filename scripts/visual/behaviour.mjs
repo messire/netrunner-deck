@@ -311,11 +311,11 @@ await run("notices", { storage: CHAT }, async (t) => {
   await t.page.evaluate(() => { window.__said = []; new MutationObserver((l) => { for (const m of l) { for (const n of m.addedNodes) window.__said.push(n.textContent); if (m.type === "characterData") window.__said.push("changed"); } }).observe(document.querySelector(".ui-read"), { childList: true, subtree: true, characterData: true }); });
   const cards = () => t.page.locator(NOTE).evaluateAll((l) => l.map((e) => `${e.querySelector(".ui-note-s").textContent}${e.querySelector(".ui-note-n")?.textContent ?? ""}`));
   await raise(t, gone, gone, gone, { ...gone, source: "tab.create" }); await t.settle(200);
-  check("notices: equal ones are one card with a count, another source is another card", (await cards()).join() === "pull×3,tab.create", (await cards()).join());
+  check("notices: equal ones are one card with a count, another source is another card", (await cards()).join() === "tab.create,pull×3", (await cards()).join());
   const said = () => t.page.evaluate(() => window.__said);
   check("notices: each is read out once, a repetition not again", (await said()).join("|") === "pull: no such remote|tab.create: no such remote", (await said()).join("|"));
   await raise(t, { ...gone, source: "c" }, { ...gone, source: "d" }); await t.settle(200);
-  check("notices: at most three", (await cards()).join() === "tab.create,c,d", (await cards()).join());
+  check("notices: at most three", (await cards()).join() === "d,c,tab.create", (await cards()).join());
   await t.settle(13_000);
   check("notices: they go by themselves", (await t.live(NOTE)) === 0);
 
@@ -328,7 +328,7 @@ await run("notices", { storage: CHAT }, async (t) => {
   await t.page.focus(".chat-input textarea"); await t.page.focus(".ui-note-x"); await t.settle(30_000);
   check("notices: the focus on one holds them", (await t.live(NOTE)) === 2);
   await t.page.keyboard.press("Enter"); await t.settle();
-  check("notices: closed with the keyboard, the focus goes to the next", (await cards()).join() === "b" && await t.focusedIn(".ui-note-x"));
+  check("notices: closed with the keyboard, the focus goes to the next", (await cards()).join() === "pull" && await t.focusedIn(".ui-note-x"));
   await t.page.keyboard.press("Enter"); await t.settle();
   check("notices: after the last one it is back where it was", (await t.live(NOTE)) === 0 && await t.focusedIn(".chat-input"));
 
@@ -345,6 +345,15 @@ await run("notices", { storage: CHAT }, async (t) => {
   await t.page.keyboard.press("Escape"); await t.settle(13_000);
   check("... and go after it", (await t.live(NOTE)) === 0);
 });
+/** The cards in sight (the whole of them), and which of `over` they touch. */
+const seen = (t, ...over) => t.page.evaluate((qs) => {
+  const b = document.querySelector(".notices").getBoundingClientRect(), all = [...document.querySelectorAll(".notices .ui-note")].map((e) => e.getBoundingClientRect());
+  const whole = all.filter((r) => r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom + .5);
+  const cut = all.length - whole.length - all.filter((r) => r.right <= b.left).length;
+  const hit = qs.filter((q) => [...document.querySelectorAll(q)].some((e) => { const x = e.getBoundingClientRect(); return whole.some((r) => r.left < x.right - 1 && r.right > x.left + 1 && r.top < x.bottom - 1 && r.bottom > x.top + 1); }));
+  return { whole: whole.length, cut, hit };
+}, over);
+const KEEP = [".main .th button", ".chat-menu", ".chat-input", ".titlebar", ".keys", ".dock"];
 await run("notices-place", { storage: CHAT, size: { width: 1100, height: 700 } }, async (t) => {
   await cleared(t);
   await t.page.fill(".chat-input textarea", "line\n".repeat(30)); await t.settle();
@@ -352,10 +361,32 @@ await run("notices-place", { storage: CHAT, size: { width: 1100, height: 700 } }
   await raise(t, ...["a", "b", "c"].map((source) => ({ ...gone, source, text: "слово ".repeat(20), detail: long, action: undefined }))); await t.settle();
   for (let i = 0; i < 3; i++) await t.page.evaluate((n) => document.querySelectorAll(".ui-note .ui-note-a .ui-btn")[n].click(), i);
   await t.settle();
-  const at = await t.page.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); const n = r(".notices"); return { top: n.top, bottom: n.bottom, right: n.right, input: r(".chat-input").top, win: r(".titlebar").bottom, dock: r(".dock").left, open: document.querySelectorAll(".ui-note-d").length }; });
-  check("notices: three unfolded ones cover neither a full composer nor the window's buttons nor the dock", at.open === 3 && at.bottom <= at.input && at.top >= at.win && at.right <= at.dock + 1, JSON.stringify(at));
+  const at = await seen(t, ...KEEP);
+  check("notices: three unfolded ones cover neither a full composer nor the window's buttons nor the dock, and none is cut", (await t.live(".ui-note-d")) === 3 && at.whole > 0 && !at.cut && !at.hit.length, JSON.stringify(at));
   await t.settle(60_000);
   check("notices: an unfolded one stays", (await t.live(NOTE)) === 3);
+});
+await run("notices-clear", { storage: CHAT, size: { width: 1100, height: 700 } }, async (t) => {
+  await cleared(t);
+  const three = () => raise(t, ...["a", "b", "c"].map((source) => ({ ...gone, source, text: "слово ".repeat(12) })));
+  await three(); await t.settle(400);
+  let at = await seen(t, ...KEEP);
+  check("notices: with a question they cover neither it nor the head's buttons, and none is cut", at.whole > 0 && !at.cut && !at.hit.length, JSON.stringify(at));
+  // Of three high ones not all have room: the others wait, and come when it is there.
+  await cleared(t); await raise(t, ...["a", "b", "c"].map((source) => ({ ...gone, source, text: "слово ".repeat(24) }))); await t.settle(400);
+  const first = await seen(t);
+  await t.settle(13_000);
+  const then = await seen(t);
+  check("notices: one without room waits out of sight and is shown when there is some", first.whole < 3 && !first.cut && then.whole > 0 && first.whole + then.whole === 3, JSON.stringify([first, then]));
+  await cleared(t); await three(); await t.settle(400);
+  await t.page.evaluate(() => { const q = document.querySelector(".chat-menu"); q.style.minHeight = "900px"; q.scrollIntoView({ block: "start" }); }); await t.settle(400);
+  at = await seen(t, ...KEEP);
+  check("notices: a question that fills the chat is not covered either", at.whole > 0 && !at.cut && !at.hit.length, JSON.stringify(at));
+  for (const n of [2, 3, 4, 5]) {
+    await t.page.click(`.titlebar .vtab:nth-of-type(${n})`); await t.settle(600); await three(); await t.settle(400);
+    const low = await t.page.evaluate(() => { const r = [...document.querySelectorAll(".notices .ui-note")].map((e) => e.getBoundingClientRect()); return { gap: document.querySelector(".keys").getBoundingClientRect().top - Math.max(...r.map((x) => x.bottom)), right: innerWidth - Math.max(...r.map((x) => x.right)) }; });
+    check(`notices: on page ${n} they stand at the lower right, above the key bar`, low.gap >= 0 && low.gap < 24 && low.right < 24, JSON.stringify(low));
+  }
 });
 const countTold = () => { window.__told = 0; window.__deckAnswer = (cmd) => { if (cmd !== "notify") return undefined; window.__told++; return null; }; };
 await run("notices-events", { storage: TERM, query: "?constructs=life", init: countTold }, async (t) => {
