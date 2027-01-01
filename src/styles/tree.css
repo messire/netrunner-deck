@@ -62,10 +62,10 @@
 .ss.sel button:focus-visible{outline-color:var(--text-on-selected)}
 /* ACTIVITY MATRIX (#52): under its owner's row, along its line. */
 .oc-frame{margin:0 0 6px 13px;padding:0 0 2px 8px;border-left:var(--border-hairline) solid var(--line-divider)}
-.oc-mhd{display:flex;align-items:center;gap:var(--space-2);min-height:24px;margin:0 0 2px}
+.oc-mhd{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-height:24px;margin:0 0 2px}
 .oc-sq{display:flex;align-items:center;gap:4px;min-height:24px;flex:none;padding:0 4px 0 0;border:0;background:none;color:var(--text-label);font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);cursor:pointer}
 .oc-sq:hover{color:var(--text-accent)}
-.oc-find{flex:1 1 0;min-width:0;height:22px;min-height:0}
+.oc-find{flex:1 1 100%;min-width:0;height:22px;min-height:0}
 /* What waits for the user: a row each, the first five, then + N MORE. */
 .oc-probs{display:flex;flex-direction:column;gap:var(--row-tree-gap);margin:2px 0}
 .oc-probs.all{max-height:240px;overflow:auto}

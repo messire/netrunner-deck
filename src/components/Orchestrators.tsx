@@ -258,8 +258,8 @@ function Matrix(q: { k: Card; counts: Card["counts"]; p: Props; chats: ReadonlyM
       </div>
       <Show when={q.k.members.length} fallback={<div class="micro oc-none">{wording.sidebar.orchestra.empty}</div>}>
         <Reveal when={gridOpen()}>
-          <CellGrid cells={cells()} total={q.k.members.length} label={title()} selected={p.selectedPane} tip={p.tip} onSelect={p.onSelectPane}
-                    onMenu={(e, id) => { const c = q.chats.get(id); if (c) p.onPaneMenu(e, c.pane); }} />
+          <Show when={cells().length} fallback={<div class="micro oc-none" role="status">{wording.common.nothingMatches}</div>}><CellGrid cells={cells()} total={q.k.members.length} label={title()} selected={p.selectedPane} tip={p.tip} onSelect={p.onSelectPane}
+                    onMenu={(e, id) => { const c = q.chats.get(id); if (c) p.onPaneMenu(e, c.pane); }} /></Show>
         </Reveal>
         <Legend hint={wording.sidebar.orchestra.legendHint} picked={filter()} onPick={setFilter}
                 items={STATES.map((s) => ({ key: s, state: RUN_STATE[s], count: q.counts[s], word: chatState(s) }))} />
