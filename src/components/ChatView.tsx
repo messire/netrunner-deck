@@ -19,6 +19,7 @@ import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, echoesSince, unre
 import { NotConfirmed, heldBy, type NodeStatus } from "../node";
 import { nodes } from "../nodeStore";
 import type { NodeNote } from "./Orchestrators";
+import BackToMain from "./BackToMain";
 import AgentsPanel from "./AgentsPanel";
 import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
 import { bodyOf, type Pending, type SentFile } from "../pending";
@@ -1105,9 +1106,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       <div class="th" ref={head}>
         <span class="ch-t" title={header().title}><span class="ch-s" title={runState(status())}><RunMark state={RUN_STATE[stateOf(status(), false)]} /></span><span class="ch-n">{header().title}</span></span>
         <span class="micro ch-w" title={header().where}>{header().where}</span>
+        <BackToMain tree={p.tree} paneId={p.paneId} onOpen={p.onOpenRun} />
         <Show when={!headless() && hint().status}><Button variant={MODE_VARIANT[mode().mode]} icon={<Icon name="action.mode" />} onClick={cycleMode} title="Claude Code permission mode · click = Shift+Tab (cycle)">{MODE_LABEL[mode().mode]}</Button></Show>
         <Show when={headless()}>
-          <Button variant={MODE_VARIANT[agentMode()] ?? "quiet"} icon={<Icon name="action.mode" />} aria-haspopup="menu" aria-expanded={modeMenu()}
+          <Button class="ch-mode" variant={MODE_VARIANT[agentMode()] ?? "quiet"} icon={<Icon name="action.mode" />} aria-haspopup="menu" aria-expanded={modeMenu()}
             onClick={() => { setModelMenu(false); setModeMenu(!modeMenu()); }} title={wording.comms.modeHint}>{MODE_TITLE[agentMode()] ?? agentMode().toUpperCase()} <FoldIcon open /></Button>
           <Button aria-haspopup="menu" aria-expanded={modelMenu()} onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title={`${wording.comms.modelHint}: ${live()?.model ?? "—"}`}>{modelName()} <FoldIcon open /></Button>
           <Show when={status() !== "idle"}><Button icon={<Icon name="state.stopped" />} onClick={interrupt} aria-label={wording.comms.abort} title={wording.comms.abortHint}><span class="ch-word">{wording.comms.abort}</span></Button></Show>

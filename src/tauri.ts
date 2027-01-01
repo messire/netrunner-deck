@@ -278,7 +278,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     (trial as { roles?: unknown[] }).roles = roles;
   }
   // ?orchestra=runs: a working day's RUNS (src/standin-runs.ts).
-  if (q.get("orchestra") === "runs") runsScene(trial);
+  if (q.get("orchestra") === "runs") runsScene(trial, q.has("gone"));
   // ?orchestra=reports (#58, #59, #63): a MAIN chat with its runs' reports (src/standin-reports.ts).
   const addChat = (n: number, label: string, status: string) => {
     trial.tabs.push({ tab_id: `w1:t${n}`, workspace_id: "w1", number: n, label, focused: false, pane_count: 1, agent_status: status });

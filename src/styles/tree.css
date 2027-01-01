@@ -56,6 +56,13 @@
 .oc-none{margin:4px 0 6px 10px;color:var(--text-dim)}
 .oc-row{padding:0 4px 0 2px;gap:4px}
 .oc-row .oc-chev{margin:0}
+/* A MAIN's name is the way into its chat: a button with the chat's sign, apart from the arrow that folds its group */
+.side .oc-open{display:flex;align-items:center;gap:6px;height:24px;padding:0 6px 0 4px;text-box:normal}
+.oc-name{min-width:0;overflow:hidden;text-overflow:ellipsis;text-box:trim-both cap alphabetic;padding-block:5px}
+.oc-go{display:flex;flex:none;color:var(--text-dim)}.oc-go .ui-icon{width:14px;height:14px}
+.ss:not(.sel) .oc-open:is(:hover,:focus-visible){background:var(--interactive-hover-bg-soft);color:var(--text-accent)}
+.oc-open:is(:hover,:focus-visible) .oc-name{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.oc-open:is(:hover,:focus-visible) .oc-go,.ss.sel .oc-go{color:inherit}
 .oc-cnt{flex:none;font:var(--size-meta) var(--font-mono);color:var(--text-dim);font-variant-numeric:tabular-nums}
 .ss.sel :is(.oc-cnt,.oc-alarm){color:inherit}
 .oc :is(.oc-alarm,.oc-more,.oc-sq):focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}

@@ -216,9 +216,10 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
       <div class="ss-line">
         <div class={`ss ui-row is-run oc-row ${sel() ? "sel" : ""}`} onContextMenu={(e) => { if (q.k.chat) { e.preventDefault(); p.onPaneMenu(e, q.k.chat.pane); } }}>
           <button class="tg oc-chev" aria-expanded={open()} title={open() ? wording.sidebar.orchestra.collapse : wording.sidebar.orchestra.expand} onClick={toggle}><FoldIcon open={open()} /></button>
-          <button class="nm rn" aria-label={spoken(about())} {...p.tip.handlers(about)}
-                  aria-current={sel() ? "true" : undefined}
-                  onClick={(e) => { if (q.k.chat) p.onSelectPane(q.k.chat.id); else toggle(e); }}>{name()}</button>
+          {/* The name opens the chat and says so; the group is the arrow's (without a chat there is only the group). */}
+          <button class="nm rn" classList={{ "oc-open": !!q.k.chat }} aria-label={spoken(about())} {...p.tip.handlers(about)}
+                  aria-current={sel() ? "true" : undefined} aria-expanded={q.k.chat ? undefined : open()}
+                  onClick={(e) => { if (q.k.chat) p.onSelectPane(q.k.chat.id); else toggle(e); }}><Show when={q.k.chat} fallback={name()}><span class="oc-name">{name()}</span><span class="oc-go"><Icon name="bot.chat" /></span></Show></button>
           <Show when={alarm() > 0}>
             <button class="oc-alarm" title={wording.sidebar.orchestra.attention(alarm())} aria-expanded={problemsOnly() || open()}
                     onClick={(e) => { e.stopPropagation(); if (!open()) setProblemsOnly(!problemsOnly()); }}><RunMark state={counts().input ? "input" : "failed"} /><b>{alarm()}</b></button>

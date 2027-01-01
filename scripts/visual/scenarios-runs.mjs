@@ -27,5 +27,11 @@ export const scenarios = [
   S("main", { ...ORCH, ...FOLD, ...open("w2:p1", "w2:p2"), "deck.selectedPane": on("w2:p2") }),
   // The map of all tabs: some stopped a short while ago
   S("map", { ...REPOS, ...FOLD, "deck.tree.mode": "closed", "deck.selectedPane": on("w3:p2"), "deck.activity": JSON.stringify(RECENT) }),
+  // ↩ MAIN in a worker's head (#258): one level down, two levels down, its MAIN after the press, a MAIN that is closed
+  S("worker", { ...ORCH, ...FOLD, ...open("w2:p1", "w2:p2"), "deck.selectedPane": on("w3:p1") }),
+  S("worker-hover", { ...ORCH, ...FOLD, ...open("w2:p1", "w2:p2"), "deck.selectedPane": on("w3:p2") }, [{ hover: ".to-main" }]),
+  S("worker-back", { ...ORCH, ...FOLD, ...open("w2:p1", "w2:p2"), "deck.selectedPane": on("w3:p2") }, [{ click: ".to-main" }]),
+  S("worker-gone", { ...ORCH, ...FOLD, "deck.selectedPane": on("w3:p1") }, [], { query: "?orchestra=runs&gone" }),
+  S("main-hover", { ...ORCH, ...FOLD, "deck.selectedPane": on("w3:p1") }, [{ hover: ".oc-open >> nth=1" }]),
   S("standalone", { ...ORCH, ...FOLD, "deck.selectedPane": on("w2:p3") }),
 ];

@@ -6,9 +6,12 @@
 .term:not(.chat) .th>.ui-btn{margin-left:10px}
 .ch-t{flex:0 1 auto;display:flex;align-items:center;gap:6px;min-width:56px;line-height:normal}
 .ch-s{flex:none;display:flex}
+.to-main{flex:none}
 .ch-n,.ch-w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ch-w{flex:1 1000 0;margin-left:6px}
 @container chat-head (max-width:640px){.ch-w{flex:1 1 0;visibility:hidden;margin:0}.ch-word{display:none}}
+/* Where little room is left the way back to MAIN keeps its word, and the name – it is on the tab too – gives up its own */
+@container chat-head (max-width:460px){.ch-t:has(~.to-main){min-width:16px}.to-main~.ch-mode>.ui-ico{display:none}}
 @container chat-head (max-width:440px){.ui-fold{display:none}}
 /* Messages sit at the bottom, by the input, until the log fills the pane; new ones push the rest up. */
 /* `contain:size`: the grid gives it its place. Without, the grid also measures it, all messages at the width without a scrollbar and

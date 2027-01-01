@@ -339,6 +339,10 @@ A family may draw these apart (`IconArt.runs`): Netrunner's are squares with the
 empty: standby, a square inside: recent, `!`, `×` (#257). Where it draws none the sign is `state.*`. `--cell-ring` and `--cell-ring-cut` fit the
 frame of the chosen cell to the silhouette.
 
+From a worker to its MAIN: `BackToMain` (`↩ MAIN` in the head of the chat and of the terminal, #258) asks `controllerOf` (`src/orchestra.ts`) for the
+nearest MAIN over the run and selects it. It keeps its word at every width, is absent on a MAIN and on a run of its own, and is `aria-disabled` with
+the reason while that MAIN is closed. In ORCHESTRATORS the name with the chat's sign opens the chat, the arrow folds the group.
+
 | Key | Means | Was |
 | --- | --- | --- |
 | `state.running` | works now: a triangle | `◆`, filled `.ss-st`, `.oc-mk.w`, `▶` |

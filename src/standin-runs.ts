@@ -19,7 +19,8 @@ const REPOS: [string, string[]][] = [
 ];
 const JOBS = ["Importer", "Проверка границ периода", "Review", "Build", "Migration of the old archive format", "Docs", "Bench", "Поиск дублей"];
 
-export function runsScene(trial: Any) {
+/** `gone`: the first MAIN is closed, its workers stay. */
+export function runsScene(trial: Any, gone = false) {
   const roles: Any[] = [];
   const left: Record<string, number> = {};
   const spaces = REPOS.flatMap(([repo, branches]) => branches.map((branch) => {
@@ -49,4 +50,5 @@ export function runsScene(trial: Any) {
   for (let i = 0; i < 60; i++) chat(`${JOBS[i % JOBS.length]} ${i + 1}`, [13, 31, 50].includes(i) ? "idle" : "working", spaces[6 + (i % (spaces.length - 6))], { started_by: big });
   for (const [label, st] of [["Scratch", "idle"], ["Заметки к выпуску", "working"]]) chat(label, st, spaces[0]);
   trial.roles = roles;
+  if (gone) for (const k of ["tabs", "panes", "agents", "roles"]) trial[k] = trial[k].filter((x: Any) => (x.pane_id ?? x.tab_id.replace(":t", ":p")) !== first);
 }

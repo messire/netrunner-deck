@@ -187,6 +187,28 @@ export function chainOf(chats: ReadonlyMap<string, Chat>, c: Chat): string[] {
   return out;
 }
 
+/** Where the way back from a chat leads: the MAIN over it, or nowhere because that one is closed. */
+export type Controller = { kind: "main"; chat: Chat } | { kind: "gone" };
+
+/**
+ * The MAIN a chat works for (#258): the nearest one up the chain of who started whom, however deep the chat is – by what the
+ * server says alone, never by a name, a place in the list or what was open before. None for a MAIN itself, for a chat nobody
+ * started and under a chat that is no MAIN; `gone` when the chain ends in an owner that is not open any more.
+ */
+export function controllerOf(chats: ReadonlyMap<string, Chat>, id: string): Controller | null {
+  const self = chats.get(id);
+  if (!self || self.main) return null;
+  const seen = new Set<string>();
+  for (let at = self; !seen.has(at.id);) {
+    seen.add(at.id);
+    if (at.main) return { kind: "main", chat: at };
+    const up = at.owner ? chats.get(at.owner) : undefined;
+    if (!up) return at.orphan ? { kind: "gone" } : null;
+    at = up;
+  }
+  return { kind: "gone" };
+}
+
 /** Where a chat works: its repository (or space), and its branch when that says more. */
 export function whereOf(c: Chat): { repo: string; branch: string | null } {
   const w = c.workspace;

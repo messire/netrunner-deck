@@ -1536,8 +1536,8 @@ export default function App() {
           {(id) => (
             <Show when={headless(id())} fallback={
               <Show when={!termPanes().has(id()) && claudeSession(id())}
-                fallback={<TerminalView paneId={id()} tree={tree()} outputTick={outputTick()} onMenu={setMenu} chat={claudeSession(id()) ? () => setPaneView(id(), "chat") : undefined} />}>
-                {(sid) => <ChatView paneId={id()} sessionId={sid()} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} onTerminal={() => setPaneView(id(), "term")} />}
+                fallback={<TerminalView paneId={id()} tree={tree()} outputTick={outputTick()} onOpenRun={selectPane} onMenu={setMenu} chat={claudeSession(id()) ? () => setPaneView(id(), "chat") : undefined} />}>
+                {(sid) => <ChatView paneId={id()} sessionId={sid()} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} onOpenRun={selectPane} onTerminal={() => setPaneView(id(), "term")} />}
               </Show>
             }>
               <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())} node={() => nodes.statusOf(serverOf(id()))} mark={() => nodeMark(serverOf(id()))} crewAsks={() => crewAsks(id())}

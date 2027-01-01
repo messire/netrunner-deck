@@ -8,6 +8,7 @@ import { planUpdate } from "../render-plan";
 import { hotkeyOf } from "../actions";
 import { throttleLeading } from "../events";
 import type { MenuState } from "./ContextMenu";
+import BackToMain from "./BackToMain";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Button, Icon } from "../ui";
@@ -44,7 +45,7 @@ export const OUTPUT_THROTTLE_MS = 100;
 
 type Snapshot = { text: string; cursor: PaneCursor | null | undefined };
 
-export default function TerminalView(p: { paneId: string; tree?: Tree; outputTick?: number; onMenu?: (menu: MenuState) => void; chat?: () => void }) {
+export default function TerminalView(p: { paneId: string; tree?: Tree; outputTick?: number; onMenu?: (menu: MenuState) => void; chat?: () => void; onOpenRun?: (pane: string) => void }) {
   let host!: HTMLDivElement;
   let inputHost!: HTMLDivElement;
   // Two terminals: the chat scrolls; the CLI's input box (rules, prompt,
@@ -860,7 +861,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
 
   return (
     <div class="term" onContextMenu={openMenu}>
-      <div class="th"><span><Icon name="nav.deck" /> {header().title}</span><span class="micro">{header().where}</span><span class="micro right" style={error() ? "color:var(--text-danger)" : held() !== null ? "color:var(--text-highlight)" : ""}>{error() ?? (held() !== null ? "NEW OUTPUT ↓ (scroll down)" : header().ctx)}</span><Show when={p.chat}>{(back) => <Button title={wording.comms.back} onClick={() => back()()}>{lexicon.sections.comms}</Button>}</Show></div>
+      <div class="th"><span><Icon name="nav.deck" /> {header().title}</span><span class="micro">{header().where}</span><span class="micro right" style={error() ? "color:var(--text-danger)" : held() !== null ? "color:var(--text-highlight)" : ""}>{error() ?? (held() !== null ? "NEW OUTPUT ↓ (scroll down)" : header().ctx)}</span><BackToMain tree={p.tree} paneId={p.paneId} onOpen={p.onOpenRun} /><Show when={p.chat}>{(back) => <Button title={wording.comms.back} onClick={() => back()()}>{lexicon.sections.comms}</Button>}</Show></div>
       <div class="pane-body">
         <div class="xterm-host" ref={host} />
         <div class="xterm-input" ref={inputHost} />
