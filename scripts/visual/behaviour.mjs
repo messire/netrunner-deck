@@ -2606,6 +2606,56 @@ await run("health-narrow", { storage: HEALTH, query: "?telemetry=nodes&health=ma
   if (process.env.HEALTH_SHOT) await t.page.screenshot({ path: process.env.HEALTH_SHOT });
 });
 
+// ↩ MAIN (#258): from every worker one press opens the MAIN it belongs to, and nothing else changes: drafts, folds, search, tabs.
+const RUNS = (pane, more = {}) => ({ "deck.runs.view": "orchestrators", "deck.srv.folded": '{"herdr":true}', "deck.selectedPane": `deck-server/try|${pane}`, ...more });
+const OPENED = (...ids) => ({ "deck.orchestra.open": JSON.stringify(Object.fromEntries(ids.map((id) => [`card:deck-server/try|${id}`, true]))) });
+const shownPane = (t) => t.page.evaluate(() => (localStorage.getItem("deck.selectedPane") ?? "").split("|").pop());
+await run("to-main", { storage: RUNS("w3:p2", OPENED("w2:p1", "w8:p1")), query: "?orchestra=runs" }, async (t) => {
+  const field = ".chat textarea", back = ".th .to-main", search = ".oc-find";
+  check("to main: a nested worker has the way back, by name", /BUILD KEEPER/.test(await t.page.getAttribute(back, "aria-label")) && (await t.page.locator(back).innerText()).includes("MAIN"));
+  await t.page.fill(field, "half a thought"); await t.page.fill(search, "build"); await t.settle();
+  const tree = () => t.page.evaluate(() => [...document.querySelectorAll(".oc [aria-expanded]")].map((e) => e.getAttribute("aria-expanded")).join());
+  const folds = await tree();
+  await t.page.focus(back); await t.page.keyboard.press("Enter"); await t.settle();
+  check("... Enter leads straight to the MAIN of its group", (await shownPane(t)) === "w2:p1", await shownPane(t));
+  check("... and the keyboard is in its chat", await t.focusedIn(".chat"), JSON.stringify(await t.active()));
+  check("... a MAIN has no way back", (await t.live(back)) === 0);
+  check("... the list and the tab say the same", await t.page.evaluate(() => document.querySelectorAll('.oc [aria-current="true"]').length === 1 && document.querySelectorAll(".oc .cell.cur").length === 0 && /BUILD KEEPER/.test(document.querySelector(".tabs .tab.on, .tabs [aria-selected=true]")?.textContent ?? "")));
+  check("... no tab twice", (await t.live(".tabs .tab:not(.add)")) === 4, String(await t.live(".tabs .tab:not(.add)")));
+  check("... folds and the search stay", (await tree()) === folds && (await t.page.inputValue(search)) === "build");
+  check("... the MAIN's field is its own", (await t.page.inputValue(field)) === "");
+  await t.page.click(".oc-card.open .cell >> nth=1"); await t.settle();
+  check("... and the draft is still with the worker", (await shownPane(t)) === "w3:p2" && (await t.page.inputValue(field)) === "half a thought", await shownPane(t));
+});
+await run("to-main-all", { storage: RUNS("w8:p1", OPENED("w2:p1", "w2:p2", "w8:p1")), query: "?orchestra=runs" }, async (t) => {
+  const wrong = [], seen = { "w2:p1": 0, "w2:p2": 0, "w8:p1": 0 };
+  for (const [card, main] of [[0, "w2:p1"], [1, "w2:p2"], [2, "w8:p1"]]) {
+    const cells = t.page.locator(".oc-card.open").nth(card).locator(".cell");
+    for (let i = 0, n = await cells.count(); i < n; i++) {
+      await cells.nth(i).click(); await t.settle(50);
+      await t.page.click(".th .to-main"); await t.settle(50);
+      const at = await shownPane(t); seen[main]++;
+      if (at !== main) wrong.push(`${main}/${i}: ${at}`);
+    }
+  }
+  check("to main: each of the 60 and of two MAINs with one name comes home", !wrong.length && Object.values(seen).join() === "2,2,60", `${Object.values(seen)} ${wrong.slice(0, 3)}`);
+});
+await run("to-main-hidden", { storage: RUNS("w3:p1", { "deck.tree.mode": "closed" }), query: "?orchestra=runs", size: { width: 1100, height: 800 } }, async (t) => {
+  const fits = await t.page.evaluate(() => { const b = document.querySelector(".to-main"), h = b.closest(".th").getBoundingClientRect(), r = b.getBoundingClientRect(), w = b.querySelector(".ui-tx").getBoundingClientRect(); return w.width > 20 && r.right <= h.right && r.left >= h.left; });
+  check("to main: at 1100 px it stands whole with its word", fits);
+  await t.page.click(".to-main"); await t.settle();
+  check("... and works with RUNS folded", (await shownPane(t)) === "w2:p1");
+});
+await run("to-main-gone", { storage: RUNS("w3:p2"), query: "?orchestra=runs&gone" }, async (t) => {
+  const b = t.page.locator(".to-main");
+  check("to main: a closed MAIN is said, not replaced", (await b.getAttribute("aria-disabled")) === "true" && /closed or out of reach/.test(await b.getAttribute("title")));
+  await b.click({ force: true }); await t.settle();
+  check("... and the press changes nothing", (await shownPane(t)) === "w3:p2");
+});
+await run("to-main-alone", { storage: RUNS("w2:p3"), query: "?orchestra=runs" }, async (t) => {
+  check("to main: a run of its own has none", (await t.live(".to-main")) === 0);
+});
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

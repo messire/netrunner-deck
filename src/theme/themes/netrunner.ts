@@ -8,13 +8,15 @@
  * Chrome blends gradient stops of `rgb(r g b / a)` in another colour space,
  * which moves anti-aliased edges by one level.
  */
-import { iconSet } from "../icons";
+import { CHAMFERED, iconSet } from "../icons";
 import { quickhackArt } from "../quickhackIcons";
-import type { ThemeFamily, ThemeVariant, Tokens } from "../contract";
+import type { ThemeFamily, ThemeVariant, Tokens, TreePlates } from "../contract";
 import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../shared";
 
 const hex = {
   "red-500": "#FF2B4A", "red-300": "#FF6B7A", "red-250": "#FF7387", "crimson-600": "#C0132A",
+  "red-600": "#E0183A", "crimson-650": "#9A0F28", "crimson-700": "#8A0E22", "ember-500": "#C0132A", "ember-800": "#5A0C1C",
+  "wine-500": "#960E2C", "wine-600": "#820E2C", "wine-700": "#6E0C26", "green-900": "#0F2219", "green-850": "#143323", "yellow-900": "#211D0C", "yellow-850": "#2E290E",
   "crimson-850": "#7A3A4A", "crimson-900": "#4A1020", "crimson-920": "#3A1422",
   "crimson-950": "#2A0F1C", "cyan-400": "#67E0E3", "cyan-200": "#9BE8EA", "cyan-100": "#BFFCFD",
   "cyan-500": "#00E5FF", "teal-500": "#3FA7AA", "teal-600": "#39767B",
@@ -334,6 +336,12 @@ const tokens: Tokens = {
   ...DECK_TYPE,
   ...DECK_PAGE,
   ...NO_BRUSH,
+  // a run's mark is a chamfered square in the tree's own colours; the map's ring runs close round it
+  "run-mark-working": p("red-500"),
+  "run-mark-idle": p("teal-500"),
+  "cell-frame-weight": "0",
+  "cell-ring": "16px",
+  "cell-ring-cut": "5.2px",
   // level 1: a thin ruby contour, one corner cut, a short thick piece at the top right, the title on a wine ledge with hatching after it
   "panel-inset": "6px",
   "panel-gap": "8px",
@@ -380,6 +388,44 @@ const tokens: Tokens = {
   "panel-fill": a("ink-940", ".8"),
 };
 
+/** The run tree of v0.25: ruby frames with brackets, slanted ledges for the branches, dashed lines that make one more (#259). */
+const tree: TreePlates = {
+  "plate": a("ink-940", ".82"),
+  "plate-firm": a("ink-940", ".78"),
+  "connector": a("red-500", ".6"),
+  "chosen": grad(p("crimson-600"), p("crimson-700")),
+  "server-line": a("cyan-400", ".45"),
+  "server-fill": a("cyan-400", ".06"),
+  "server-hover": grad(a("ember-500", ".55"), a("ember-800", ".35")),
+  "server-tab": a("red-500", ".5"),
+  "repo-line": a("red-500", ".55"),
+  "repo-bracket": p("crimson-600"),
+  "worktree-fill": grad(a("wine-500", ".78"), a("wine-700", ".62")),
+  "worktree-hover": grad(a("ember-500", ".85"), a("wine-600", ".7")),
+  "run-hover": grad(a("ember-500", ".4"), a("ember-800", ".25")),
+  "run-chosen": grad(p("red-600"), p("crimson-650")),
+  "new-run-line": a("teal-500", ".6"),
+  "new-run-fill": a("ink-940", ".6"),
+  "new-run-hover": a("cyan-400", ".08"),
+  "new-run-glow": a("cyan-400", ".22"),
+  "new-worktree-line": a("green-400", ".6"),
+  "new-worktree-fill": p("green-900"),
+  "new-worktree-hover": p("green-850"),
+  "new-worktree-glow": a("green-400", ".22"),
+  "new-worktree-run": a("green-400", ".85"),
+  "new-repo-line": a("yellow-400", ".5"),
+  "new-repo-fill": p("yellow-900"),
+  "new-repo-hover": p("yellow-850"),
+  "new-repo-glow": a("yellow-400", ".55"),
+  "new-repo-glow-soft": a("yellow-400", ".18"),
+  "scan": a("cyan-400", ".32"),
+  "cut-card": "11px",
+  "cut-run": "9px",
+  "slant": "14px",
+  "tracking": "1px",
+  "tracking-wide": "2px",
+};
+
 const dark: ThemeVariant = {
   palette: { ...hex, ...Object.fromEntries([...withAlpha].map((h) => [`${h}-rgb`, channels(hex[h])])) },
   tokens,
@@ -390,6 +436,6 @@ const dark: ThemeVariant = {
 const quickhacks = quickhackArt("chip", (name) => new URL(`../../assets/quickhacks/netrunner/${name}.svg`, import.meta.url).href);
 
 /** Square ends and sharp corners, the line of a display. */
-const icons = iconSet({ weight: 1.5, cap: "square", join: "miter" });
+const icons = { ...iconSet({ weight: 1.5, cap: "square", join: "miter" }), runs: CHAMFERED };
 
-export const netrunner: ThemeFamily = { id: "netrunner", name: "Netrunner", quickhacks, icons, variants: { dark } };
+export const netrunner: ThemeFamily = { id: "netrunner", name: "Netrunner", quickhacks, icons, tree, variants: { dark } };

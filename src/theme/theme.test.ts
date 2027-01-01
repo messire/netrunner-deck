@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EFFECTS, TOKEN_KINDS, TOKEN_NAMES, type ThemeFamily, type ThemeVariant, type TokenKind, type TokenName } from "./contract";
+import { EFFECTS, TOKEN_KINDS, TOKEN_NAMES, TREE_PLATE_VARS, type ThemeFamily, type ThemeVariant, type TokenKind, type TokenName } from "./contract";
 import { ThemeRegistry } from "./registry";
 import { validateVariant } from "./validate";
 import { createSignal } from "solid-js";
@@ -412,6 +412,19 @@ describe("contrast", () => {
     const v = clone(plain.variants.light!);
     v.tokens["text-on-selected"] = v.palette.text;
     expect(low(v).map((x) => x.split(" ").slice(0, 3).join(" "))).toEqual(expect.arrayContaining(["run-fill-selected → text-on-selected"]));
+  });
+});
+
+describe("the run tree as framed plates (#259)", () => {
+  it("is Netrunner's alone, with every value and no other", () => {
+    expect([netrunner, classic, zen, plain as ThemeFamily].filter((f) => f.tree).map((f) => f.id)).toEqual(["netrunner"]);
+    expect(Object.keys(netrunner.tree!).sort()).toEqual([...TREE_PLATE_VARS].sort());
+  });
+  it("its stylesheet touches no other family and uses every value", () => {
+    const css = readFileSync(new URL("../styles/tree-plates.css", import.meta.url), "utf8").replace(/\/\*[^]*?\*\//g, "");
+    const rules = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].map((m) => m[1].trim()).filter((s) => !/^(from|to|@keyframes)/.test(s));
+    expect(rules.filter((s) => !/\.is-plates |\.tree-lg/.test(s))).toEqual([]);
+    expect(TREE_PLATE_VARS.filter((n) => !css.includes(`var(--tree-${n})`))).toEqual([]);
   });
 });
 

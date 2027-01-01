@@ -207,7 +207,7 @@ COMPACTION and CRASHED, and shows no sign: the tab bar keeps its separator and t
 Never translated: repository, worktree, branch, commit, pull, push, clone, fetch, merge, diff, shell,
 terminal, tab, pane, model, token, context, permission mode, MCP, skill, hook, rule, SSH, API, CLI,
 Git, GitHub, Claude, Codex, Gemini, Copilot, Herdr, MAIN (deck-server's flag of an orchestrator
-chat, ADR 0011: MAKE MAIN / UNSET MAIN in a chat's menu, + NEW MAIN and the MAIN header in RUNS ›
+chat, ADR 0011: MAKE MAIN / UNSET MAIN in a chat's menu, ↩ MAIN in a worker's head, + NEW MAIN and the MAIN header in RUNS ›
 ORCHESTRATORS, the same in every set). The RUNS tab names ORCHESTRATORS and REPOSITORIES (short
 ORCH / REPOS on a narrow panel) are the same in every set too; STANDALONE takes the set's word for
 runs, and the ACTIVITY MATRIX legend and problem rows use the set's states (EXECUTING, STANDBY,

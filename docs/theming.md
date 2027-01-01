@@ -119,6 +119,12 @@ are one-colour masks filled with the text colour, one set for both modes;
 `frame: "chip"` puts each into a chip with contacts that `styles.css` draws. A
 family without its own set shows the default family's.
 
+Optional: `tree`, the run tree (RUNS › REPOSITORIES) as framed plates (#259): a bracketed frame for a
+repository, a slanted ledge on its line for a worktree, a frame and a state box for a run, and a line that
+makes one more under each list. The record has every value of `TREE_PLATE_VARS`; they are set as `--tree-<name>`
+on the tree alone, and `src/styles/tree-plates.css` draws from them over the very rows of `tree.css`. Netrunner
+has it; a family without it has the quiet rows.
+
 A family may have only one mode. It is then not offered for the other; a user
 who asked for that mode sees the family's own mode, and their choice is kept.
 

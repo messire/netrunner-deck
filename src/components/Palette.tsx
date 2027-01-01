@@ -1,6 +1,6 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { wording } from "../lexicon/copy";
-import { MenuRow, cursorAfter, cursorOn, digitPick, focusSoon, holdFocus, listenOutsidePress, RegionTitle, StateIcon } from "../ui";
+import { MenuRow, cursorAfter, cursorOn, digitPick, focusSoon, holdFocus, listenOutsidePress, RegionTitle, RunMark, StateIcon } from "../ui";
 import type { StateName } from "../theme/icons";
 import { Rows } from "../rows";
 
@@ -13,6 +13,8 @@ export interface PaletteItem {
   danger?: boolean;
   /** The sign before the label. */
   state?: StateName;
+  /** The sign is an identity's, not a run's. */
+  identity?: boolean;
   run: () => void;
 }
 
@@ -74,7 +76,7 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
           <Rows each={shown()}>
             {(it, i) => (
               <MenuRow list="filter" danger={it().danger} state={i() === cur() ? "cursor" : undefined} onPoint={() => { if (pointer) setAt(it().id); }} onPick={() => run(it())}
-                label={<>{p.digits ? <b class="num">{String(i() + 1).padStart(2, "0")}</b> : null}<Show when={it().state}>{(s) => <StateIcon state={s()} />}</Show>{it().label}</>} hint={it().hint} />
+                label={<>{p.digits ? <b class="num">{String(i() + 1).padStart(2, "0")}</b> : null}<Show when={it().state}>{(s) => (it().identity ? <StateIcon state={s()} /> : <RunMark state={s()} />)}</Show>{it().label}</>} hint={it().hint} />
             )}
           </Rows>
         </div>

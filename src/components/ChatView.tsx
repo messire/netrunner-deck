@@ -19,6 +19,7 @@ import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, echoesSince, unre
 import { NotConfirmed, heldBy, type NodeStatus } from "../node";
 import { nodes } from "../nodeStore";
 import type { NodeNote } from "./Orchestrators";
+import BackToMain from "./BackToMain";
 import AgentsPanel from "./AgentsPanel";
 import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
 import { bodyOf, type Pending, type SentFile } from "../pending";
@@ -33,7 +34,7 @@ import { lexicon, runState } from "../lexicon";
 import type { IconKey } from "../theme/icons";
 import { tokenValue } from "../theme/engine";
 import { wording } from "../lexicon/copy";
-import { ActionCard, Button, type ButtonVariant, CardActions, createTip, cursorAfter, Dialog, FoldIcon, focusSoon, Icon, iconPicture, KeyButton, listenWindowKeys, Notice, Option, RUN_STATE, StateIcon } from "../ui";
+import { ActionCard, Button, type ButtonVariant, CardActions, createTip, cursorAfter, Dialog, FoldIcon, focusSoon, Icon, iconPicture, KeyButton, listenWindowKeys, Notice, Option, RUN_STATE, RunMark, StateIcon } from "../ui";
 import { stateOf } from "../orchestra";
 
 /** A permission mode's colour says how much it lets through: the CLI's own names and the engine's. */
@@ -1103,11 +1104,12 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       <Reveal as="veil" when={dropping()}><div class="chat-drop">DROP TO ATTACH</div></Reveal>
       <Reveal as="veil" when={zoom()}>{(src) => <div class="veil zoom" onClick={() => setZoom(null)}><img src={src()} /></div>}</Reveal>
       <div class="th" ref={head}>
-        <span class="ch-t" title={header().title}><span class="ch-s" title={runState(status())}><StateIcon state={RUN_STATE[stateOf(status(), false)]} /></span><span class="ch-n">{header().title}</span></span>
+        <span class="ch-t" title={header().title}><span class="ch-s" title={runState(status())}><RunMark state={RUN_STATE[stateOf(status(), false)]} /></span><span class="ch-n">{header().title}</span></span>
         <span class="micro ch-w" title={header().where}>{header().where}</span>
+        <BackToMain tree={p.tree} paneId={p.paneId} onOpen={p.onOpenRun} />
         <Show when={!headless() && hint().status}><Button variant={MODE_VARIANT[mode().mode]} icon={<Icon name="action.mode" />} onClick={cycleMode} title="Claude Code permission mode · click = Shift+Tab (cycle)">{MODE_LABEL[mode().mode]}</Button></Show>
         <Show when={headless()}>
-          <Button variant={MODE_VARIANT[agentMode()] ?? "quiet"} icon={<Icon name="action.mode" />} aria-haspopup="menu" aria-expanded={modeMenu()}
+          <Button class="ch-mode" variant={MODE_VARIANT[agentMode()] ?? "quiet"} icon={<Icon name="action.mode" />} aria-haspopup="menu" aria-expanded={modeMenu()}
             onClick={() => { setModelMenu(false); setModeMenu(!modeMenu()); }} title={wording.comms.modeHint}>{MODE_TITLE[agentMode()] ?? agentMode().toUpperCase()} <FoldIcon open /></Button>
           <Button aria-haspopup="menu" aria-expanded={modelMenu()} onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title={`${wording.comms.modelHint}: ${live()?.model ?? "—"}`}>{modelName()} <FoldIcon open /></Button>
           <Show when={status() !== "idle"}><Button icon={<Icon name="state.stopped" />} onClick={interrupt} aria-label={wording.comms.abort} title={wording.comms.abortHint}><span class="ch-word">{wording.comms.abort}</span></Button></Show>
@@ -1228,7 +1230,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         </div>
         <Show when={!atBottom()}><button class="chat-down" title={wording.nav.latestHint} onClick={toEnd}><Icon name="action.down" /> {wording.nav.latest}</button></Show>
         <div class={`chat-state is-${status()}`}>
-          <span class="cs-st"><Show when={since() !== null} fallback={<><StateIcon state={RUN_STATE[stateOf(status(), false)]} /><b>{runState(status())}</b></>}>
+          <span class="cs-st"><Show when={since() !== null} fallback={<><RunMark state={RUN_STATE[stateOf(status(), false)]} /><b>{runState(status())}</b></>}>
             <Think size={18} /><b>{hint().activity || wording.comms.executing}</b><span class="cs-n">{elapsed()}{chat().pendingTools ? ` · ${wording.comms.toolsMicro(chat().pendingTools)}` : ""}</span>
           </Show></span>
           <Show when={!replyTo()}><span class="cs-to" title={here()}><Icon name="action.right" /><span>{here()}</span></span></Show>
