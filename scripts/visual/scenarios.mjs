@@ -115,7 +115,7 @@ export const scenarios = [
 
   // ---- LOADOUT / UPLINK / ARCHIVES ---------------------------------------
   { name: "loadout-catalogue", steps: [{ click: vtab("LOADOUT") }] },
-  { name: "loadout-catalogue-item", steps: [{ click: vtab("LOADOUT") }, { click: '.ss.hf:has-text("deploy")' }] },
+  { name: "loadout-catalogue-item", steps: [{ click: vtab("LOADOUT") }, { click: '.hf:has-text("deploy")' }] },
   { name: "loadout-catalogue-search", steps: [{ click: vtab("LOADOUT") }, { fill: ".arc-q", value: "release" }] },
   { name: "loadout-tag-selected", steps: [{ click: vtab("LOADOUT") }, { click: '.ui-tag:has-text("#ops") >> nth=0' }] },
   { name: "loadout-new-group", expect: ".veil .dlgbox", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("GROUP")' }] },
@@ -123,8 +123,8 @@ export const scenarios = [
   { name: "loadout-sync-xfer", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("SYNC")' }] },
   { name: "loadout-sync-pick-all", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("SYNC")' }, { click: 'button:has-text("SYNC ALL") >> nth=0' }] },
   { name: "loadout-sync-confirm", expect: ".veil .dlgbox", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("SYNC")' }, { click: 'button:has-text("SYNC ALL") >> nth=0' }, { click: '.arc-head button.v-primary' }] },
-  { name: "loadout-personal-menu", expect: ".menu", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { rightClick: '.ss.hf:has-text("deploy")' }] },
-  { name: "dialog-harness-transfer", expect: ".dlgbox.xfer", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { rightClick: '.ss.hf:has-text("deploy")' }, { hover: '.menu >> text="COPY TO"' }, { click: '.menu.sub .menu-item >> nth=0' }] },
+  { name: "loadout-personal-menu", expect: ".menu", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { rightClick: '.hf:has-text("deploy")' }] },
+  { name: "dialog-harness-transfer", expect: ".dlgbox.xfer", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { rightClick: '.hf:has-text("deploy")' }, { hover: '.menu >> text="COPY TO"' }, { click: '.menu.sub .menu-item >> nth=0' }] },
   { name: "uplink", steps: [{ click: vtab("UPLINK") }] },
   { name: "uplink-hover-row", steps: [{ click: vtab("UPLINK") }, { hover: '.uplink .upd-hd >> nth=0' }] },
   { name: "uplink-filtered-empty", steps: [{ click: vtab("UPLINK") }, { fill: ".arc-q", value: "nothing-matches-this" }] },

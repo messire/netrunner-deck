@@ -39,7 +39,8 @@ Sizes as the browser draws them (1440 × 900, 100 %); px, height unless said:
 | padding of a region, sides; of a row, left | 6; 10 | 6; 10 | 10; 10 | 8; 14 |
 | chat text, line height | 14.5, 22.475 | 14.5, 22.475 | 14.5, 23.2 | the same |
 
-Rows seen at 1440 × 900 on the same data, before → now: RUNS 16 → 22, LOADOUT 10 → 16.
+Rows seen at 1440 × 900 on the same data, before → now: RUNS 16 → 22, LOADOUT 10 → 16
+(since #240, `?loadout=many`: whole files 14 → 23, areas 1 → 21).
 
 ## The contour
 
@@ -112,6 +113,16 @@ is its small title. `MenuRow` and `Option` are rows in it.
 One rule for the contour of what opens over the page: a popup that is used and goes away (menus, lists,
 the palette, the settings, a tip) has the contour of interaction, `line-accent`; a dialog, which asks for an
 answer, has the theme's own, `dialog-frame` with its band. No screen colours either.
+
+## LOADOUT: the equipment of an area
+
+`HarnessView` has three parts (#240): the areas (PERSONAL first, then the repositories in their groups, a row each), the board with the
+chosen area's equipment (`Equipment.tsx`), the file. `equipment()` in `harness.ts` lays the kinds out: what the agent is told and how it is
+set up over the area's plate, what it can do under it; two columns, or one under another where one is much longer. The line from a heading
+to the plate means "these files are its". A search or a tag puts a board of every area that matches there, its plate one line. Under 1200px
+of the screen's own width (`@container lo`) the groups are a list and the file opens in the board's place; its first button leads back to
+the row. `.lo-hd` is the heading of a group, here and in LOADOUT SYNC. A JSON file is shown through `hideSecrets()`. Much data, long names,
+empty and lost nodes: `?loadout=many|long|empty|none|down|secrets` (`src/standin-loadout.ts`).
 
 ## The kit's page
 

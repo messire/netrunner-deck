@@ -7,7 +7,7 @@ import {
 } from "../harness-sync";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, Dialog, FoldIcon, Icon, IconButton, Notice, Outcome, RegionTitle, StateIcon, Tag } from "../ui";
+import { Badge, Button, Dialog, FoldIcon, Icon, IconButton, Notice, Outcome, RegionTitle, Tag } from "../ui";
 
 /**
  * HARNESS › SYNC: the personal harness (`~/.claude`, user MCP servers) and
@@ -231,22 +231,21 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     const flip = () => choose({ [q.r.id]: nextAction(q.r.status, act()) });
     const remembered = () => act() === "none" && !picked()[q.r.id] && !!got()?.skipped.includes(q.r.id);
     return (
-      <div class="ss-line">
-        <div class={`ss hf hs-row ui-row ${sel() === q.r.id ? "sel" : ""} ${q.r.status !== "same" && act() === "none" ? "dim" : ""}`} onClick={() => setSel(q.r.id)} onDblClick={() => flip()} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
+        <div class="hs-row ui-row" classList={{ sel: sel() === q.r.id, "is-skip": q.r.status !== "same" && act() === "none" }} onClick={() => setSel(q.r.id)} onDblClick={() => flip()} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
           title={`${q.r.name}${q.r.description ? ` — ${q.r.description}` : ""}${also() ? `\n${alsoText(also()!)}` : ""}${remembered() ? "\nSKIP remembered for these two machines" : ""}`}>
           <Pill s={q.r.status} />
-          <span class="nm">{q.r.name}<Show when={also()}>{(e) => <span class="hs-also" classList={{ same: e().same }}>{alsoText(e())}</span>}</Show></span>
+          <span class="hs-who"><button type="button" class="hs-open" aria-current={sel() === q.r.id ? "true" : undefined}>{q.r.name}</button><Show when={also()}>{(e) => <span class="hs-also" classList={{ same: e().same }}>{alsoText(e())}</span>}</Show></span>
           <Clients r={q.r} />
           <span class={`hs-h ${["here", "conflict", "newhere", "delthere"].includes(q.r.status) ? "on" : ""}`}>{short(q.r.here)}</span>
           <span class={`hs-h ${["there", "conflict", "newthere", "delhere"].includes(q.r.status) ? "on" : ""}`}>{short(q.r.there)}</span>
           <Show when={opts().length} fallback={<span class="hs-h">—</span>}>
-            <span class="hs-act" classList={{ on: act() !== "none" }} style={{ "--c": STATUS[q.r.status].color }}
-              title={`${opts().find((o) => o.value === act())?.label ?? "SKIP"}\ndouble-click to switch`} onDblClick={(e) => { e.stopPropagation(); flip(); }} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}>
+            <button type="button" class="hs-act" classList={{ on: act() !== "none" }} style={{ "--c": STATUS[q.r.status].color }}
+              title={`${opts().find((o) => o.value === act())?.label ?? "SKIP"}\ndouble-click to switch`} onDblClick={(e) => { e.stopPropagation(); flip(); }} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
+              onClick={(e) => { if (e.detail === 0) { e.stopPropagation(); flip(); } }}>
               {opts().find((o) => o.value === act())?.label ?? "SKIP"}
-            </span>
+            </button>
           </Show>
         </div>
-      </div>
     );
   };
 
@@ -254,7 +253,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
 
   return (
     <section class="archive harness hsync">
-      <div class="arc-head">
+      <div class="arc-head ui-bar">
         <RegionTitle>{lexicon.sections.loadout}</RegionTitle>
         {p.modeToggle}
         <Show when={p.machines.length > 1} fallback={<span class="micro">{wording.loadoutSync.needTwo}</span>}>
@@ -268,20 +267,21 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
             </select>
           </div>
         </Show>
-        <span class="micro">{lastSync()}</span>
         <input class="ui-field arc-q hs-q" placeholder="search: name, kind…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={notice()}>{(m) => <Outcome of={m()} />}</Show>
+        <span class="hs-do">
         <Button disabled={data.loading} onClick={() => { setPicked({}); refetch(); }} icon={<Icon name="action.refresh" />}>{wording.loadout.scan}</Button>
         <Button disabled={!got() || rendering() || applying()} onClick={regenerate}
           title={wording.loadoutSync.clientsHint} icon={rendering() ? undefined : <Icon name="nav.file" />}>{rendering() ? "MAKING…" : "CLIENT FILES"}</Button>
         <Button variant="primary" disabled={!planSize(plan()) || applying() || data.loading} onClick={() => setConfirm(true)}
           title={unresolved() ? `${unresolved()} conflict(s) skipped until you pick a side` : "run every row's action"}>{wording.loadoutSync.apply(planSize(plan()))}</Button>
+        </span>
       </div>
 
       <Show when={rows().length}>
         <div class="hs-sum">
-          <span class="micro">{plural(rows().length, "object")} · {leftName()} ⇄ {rightName()}</span>
+          <span class="micro">{plural(rows().length, "object")} · {leftName()} ⇄ {rightName()} · {lastSync()}</span>
           <Tag selected={!filter()} count={rows().length} onClick={() => setFilter(null)}>ALL</Tag>
           <For each={STATUS_ORDER.filter((s) => counts()[s])}>{(s) => (
             <Tag color={STATUS[s].color} selected={filter() === s} count={counts()[s]} onClick={() => setFilter(filter() === s ? null : s)}>{STATUS[s].label}</Tag>
@@ -289,50 +289,47 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
         </div>
       </Show>
 
+      <div class="hs-box">
       <div class="hsplit hs-split">
         <div class="hlist">
           <Show when={pair()} fallback={<div class="arc-empty">NEEDS TWO MACHINES</div>}>
-            <Show when={!data.error} fallback={<div class="arc-empty src-err"><StateIcon state="failed" /> {errorText()}</div>}>
+            <Show when={!data.error} fallback={<div class="src-err" role="alert"><Notice tone="danger">{errorText()}</Notice></div>}>
               <Show when={got()} fallback={<div class="arc-empty">COMPARING…</div>}>
                 <div class="hs-cols"><span>STATUS</span><span>OBJECT</span><span title="Claude · Codex · Copilot · Gemini">C X P G</span><span title={leftName()}>{leftName()}</span><span title={rightName()}>{rightName()}</span><span>ACTION</span></div>
                 <For each={scopes()}>{(sc) => (
-                  <div class="rp hrp-grp">
-                    <div class={`rp-hd hrp ui-row ${sc.scope ? "" : "personal"}`} onClick={() => setShut((s) => ({ ...s, [`@${sc.scope}`]: !s[`@${sc.scope}`] }))}>
-                      <span class="hrp-tx">
-                        <span class="nm">{sc.title}</span>
-                        <span class="hrp-path">{sc.repo ? `${sc.repo.left}  ⇄  ${sc.repo.right}` : "~/.claude · applies everywhere on that machine"}</span>
-                      </span>
+                  <div class="hs-scope">
+                    <div class="hs-hd ui-row" classList={{ personal: !sc.scope }} onClick={() => setShut((s) => ({ ...s, [`@${sc.scope}`]: !s[`@${sc.scope}`] }))}>
+                      <button type="button" class="nm" aria-expanded={!shut()[`@${sc.scope}`]}>{sc.title}</button>
+                      <span class="eq-path">{sc.repo ? `${sc.repo.left}  ⇄  ${sc.repo.right}` : "~/.claude · applies everywhere on that machine"}</span>
                       <Show when={sc.differ} fallback={<Badge tone="success">{wording.loadoutSync.inSync}</Badge>}>
                         {(n) => <Badge color="var(--status-sync-summary)">{n()} DIFFER</Badge>}
                       </Show>
-                      <span class="cnt">{sc.total}</span>
+                      <span class="lo-n">{sc.total}</span><FoldIcon open={!shut()[`@${sc.scope}`]} />
                     </div>
                     <Reveal when={!shut()[`@${sc.scope}`]}>
-                      <div class="rp-body">
+                      <div class="hs-body">
                         <For each={sc.groups}>{(g) => (
-                          <div class="wt-grp hcat">
-                            <div class="wt-hd ui-row" onClick={() => setShut((s) => ({ ...s, [`${sc.scope}/${g.kind}`]: !s[`${sc.scope}/${g.kind}`] }))}>
-                              <span class="wt-tab"><span class="wt-dia" /><span class="nm">{kindTitle(g.kind)}</span></span>
-                              <span class="wt-line" />
+                          <div class="hs-kind">
+                            <div class="lo-hd is-click" onClick={() => setShut((s) => ({ ...s, [`${sc.scope}/${g.kind}`]: !s[`${sc.scope}/${g.kind}`] }))}>
+                              <button type="button" class="nm" aria-expanded={!shut()[`${sc.scope}/${g.kind}`]}>{kindTitle(g.kind)}</button>
                               <Show when={g.rows.some((r) => r.status !== "same")}>
                                 <Button size="compact" title={`every ${kindTitle(g.kind)} row here: sync`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, true)); }}>SYNC ALL</Button>
                                 <Button size="compact" title={`every ${kindTitle(g.kind)} row here: skip`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, false)); }}>SKIP ALL</Button>
                               </Show>
-                              <span class="wt-cnt">{String(g.rows.length).padStart(2, "0")}</span>
-                              <button class="tg"><FoldIcon open={!shut()[`${sc.scope}/${g.kind}`]} /></button>
+                              <span class="lo-n">{g.rows.length}</span><FoldIcon open={!shut()[`${sc.scope}/${g.kind}`]} />
                             </div>
                             <Reveal when={!shut()[`${sc.scope}/${g.kind}`]}>
-                              <div class="wt-body"><For each={g.rows}>{(r) => <Row r={r} />}</For></div>
+                              <For each={g.rows}>{(r) => <Row r={r} />}</For>
                             </Reveal>
                           </div>
                         )}</For>
-                        <Show when={!sc.total}><div class="hs-same">{wording.loadoutSync.none}</div></Show>
+                        <Show when={!sc.total}><p class="hs-none">{wording.loadoutSync.none}</p></Show>
                       </div>
                     </Reveal>
                   </div>
                 )}</For>
                 <Show when={!filter() && !query() && counts().same}>
-                  <div class="hs-same" onClick={() => setShowSame(!showSame())}><FoldIcon open={showSame()} /> {showSame() ? "hide" : "show"} {counts().same} that match on both machines</div>
+                  <button type="button" class="hs-same" aria-expanded={showSame()} onClick={() => setShowSame(!showSame())}><FoldIcon open={showSame()} /> {showSame() ? "hide" : "show"} {counts().same} that match on both machines</button>
                 </Show>
                 <Show when={(got()?.onlyLeft.length ?? 0) + (got()?.onlyRight.length ?? 0)}>
                   <div class="hs-never">
@@ -363,11 +360,11 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                   </div>
                 </div>
                 <div class="hs-tri" style={{ "--c": STATUS[r().status].color }}>
-                  <div class={`m ${["here", "conflict", "newhere", "delthere"].includes(r().status) ? "ch" : ""}`}><div class="l">HERE</div><div class="n">{leftName()}</div><div class="h">{short(r().here)}</div><div class="w">{r().here ? when(r().here_mtime_ms) : "none"}</div></div>
+                  <div class={`m ${["here", "conflict", "newhere", "delthere"].includes(r().status) ? "ch" : ""}`}><div class="l">HERE</div><div class="n" title={leftName()}>{leftName()}</div><div class="h">{short(r().here)}</div><div class="w">{r().here ? when(r().here_mtime_ms) : "none"}</div></div>
                   <div class="ar">{r().status === "same" ? "=" : "≠"}</div>
                   <div class="m base"><div class="l">BASE</div><div class="n">LAST SYNC</div><div class="h">{short(r().base)}</div><div class="w">{r().base ? when(got()?.lastSync ?? 0) : "never synced"}</div></div>
                   <div class="ar">{r().status === "same" ? "=" : "≠"}</div>
-                  <div class={`m ${["there", "conflict", "newthere", "delhere"].includes(r().status) ? "ch" : ""}`}><div class="l">THERE</div><div class="n">{rightName()}</div><div class="h">{short(r().there)}</div><div class="w">{r().there ? when(r().there_mtime_ms) : "none"}</div></div>
+                  <div class={`m ${["there", "conflict", "newthere", "delhere"].includes(r().status) ? "ch" : ""}`}><div class="l">THERE</div><div class="n" title={rightName()}>{rightName()}</div><div class="h">{short(r().there)}</div><div class="w">{r().there ? when(r().there_mtime_ms) : "none"}</div></div>
                 </div>
                 <Show when={r().status === "conflict"}>
                   <div class="hs-sub" style="color:var(--status-sync-conflict)">RESOLVE</div>
@@ -382,13 +379,13 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                   <For each={CLIENTS}>{(c) => { const u = () => clientUse(r().scope ?? "", r().kind, r().name)[c.id]; return (
                     <div classList={{ off: !u() }}><b>{c.letter}</b><span class="n">{c.name}</span>
                       <span class="w">{!u() ? "cannot use this" : u() === "source" ? "the source" : u()}</span>
-                      <span class="micro">{c.id === "claude" || !u() ? "" : where(c.id) || "not installed"}</span>
+                      <span class="w is-at" title={where(c.id)}>{c.id === "claude" || !u() ? "" : where(c.id) || "not installed"}</span>
                     </div>
                   ); }}</For>
                 </div>
                 <div class="hs-sub">DIFF · {["there", "newthere", "delhere"].includes(r().status) ? `${leftName()} → ${rightName()}` : `${rightName()} → ${leftName()}`}</div>
                 <Show when={!both.loading} fallback={<div class="chat-note">loading…</div>}>
-                  <Show when={!both.error} fallback={<div class="chat-note err">{String(both.error)}</div>}>
+                  <Show when={!both.error} fallback={<Notice tone="danger"><span role="alert">{String(both.error)}</span></Notice>}>
                     <For each={diffs()}>{(d) => (
                       <>
                         <div class="hs-file">{d.name}</div>
@@ -405,6 +402,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
             )}
           </Show>
         </div>
+      </div>
       </div>
 
       {/* The heading as a list of parts, not plain text: its text and the space before the crumb stay two text nodes, as they always were here (Dialog's `title`). */}

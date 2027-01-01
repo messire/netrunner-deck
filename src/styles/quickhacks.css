@@ -7,10 +7,22 @@
 .hk-empty{color:var(--text-muted);text-align:center;letter-spacing:var(--tracking-label);font-size:var(--size-label);padding:24px 8px;line-height:var(--leading-loose)}
 /* Slots (#61). Compact and Text: a row each, its actions beside the button. Icons: a grid, the actions in the slot's menu. */
 .hk-set{display:flex;flex-direction:column;gap:var(--row-tree-gap)}
-.hk-set.as-icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;justify-items:center;padding-top:6px}
+.hk-set.as-icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;justify-items:center;padding:6px 6px 0}
 .hk{--pc:var(--command-card-line);position:relative;display:flex;align-items:center;min-width:0}
 .hk.personal{--pc:var(--command-card-line-personal)}
 .hk.ui-row{gap:0;padding:0}
+/* A slot's short inset at its side. */
+.hk-btn::before{content:"";position:absolute;left:0;top:calc(50% - 6px);width:2px;height:12px;background:var(--line-default)}
+.hk:hover .hk-btn::before{background:var(--pc)}
+.as-icons .hk-btn::before{content:none}
+.hk-list .view-sec .srv-body{display:flex;flex-direction:column;gap:var(--space-2)}
+.hk-list .src-fail{margin:var(--space-1) 6px}
+/* What it starts is not on this node: the contour is broken, the sign says so and the tip says why. */
+.hk.missing{--pc:var(--text-muted)}
+.hk.missing .hk-btn::after{content:"";position:absolute;inset:0;pointer-events:none;border:var(--border-hairline) solid color-mix(in srgb,var(--pc) 70%,transparent);clip-path:polygon(0 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%);mask:linear-gradient(90deg,var(--warning) 0 22%,transparent 22% 34%,var(--warning) 34% 70%,transparent 70% 78%,var(--warning) 78%)}
+.hk.missing :is(.hk-n,.hk-btn){color:var(--text-muted)}
+.hk-miss{margin-left:auto;flex:none;display:flex;color:var(--text-warning)}
+.as-icons .hk-miss{position:absolute;right:-5px;top:-5px;background:var(--surface-panel)}
 .hk:hover,.hk:focus-within{--pc:var(--accent-highlight)}
 .hk-btn{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:var(--row-tree);text-align:left;background:none;border:0;color:var(--text-accent);padding:0 10px;cursor:pointer;font:inherit}
 .hk-btn:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
@@ -24,15 +36,15 @@
 .hk-ico.tile{--s:44px}
 .hk-ico>i{width:100%;height:100%;background:currentColor;mask:var(--pic) center/contain no-repeat}
 .hk-ico.tile>i{width:72%;height:72%}
-.hk-ico.tile:not(.framed){border:var(--border-hairline) solid transparent;border-radius:var(--radius-block)}
+.hk-ico.tile:not(.framed){border:var(--border-hairline) solid var(--line-divider);border-radius:var(--radius-block)}
 .hk:hover .hk-ico.tile:not(.framed),.hk-pick:hover .hk-ico:not(.framed){background:var(--interactive-hover-bg)}
 .hk-ico.framed{--s:24px;--pin:3px;--pitch:5px;--cc:4px}
 .hk-ico.framed.tile{--s:44px;--pin:4px;--pitch:7px;--cc:7px}
 .hk-ico.framed>i{width:62%;height:62%}
 .hk-ico.framed:before{content:"";position:absolute;inset:0;z-index:-2;
   background:repeating-linear-gradient(90deg,var(--pc) 0 2px,transparent 2px var(--pitch)) center/calc(var(--pitch) * 3 + 2px) 100% no-repeat,repeating-linear-gradient(0deg,var(--pc) 0 2px,transparent 2px var(--pitch)) center/100% calc(var(--pitch) * 3 + 2px) no-repeat}
-.hk-ico.framed:after{content:"";position:absolute;inset:var(--pin);z-index:-1;border:1px solid var(--pc);background:linear-gradient(135deg,var(--pc) calc(var(--cc) * .7071 + 1px),transparent calc(var(--cc) * .7071 + 1.3px)) border-box,var(--surface-control);
-  clip-path:polygon(var(--cc) 0,100% 0,100% 100%,0 100%,0 var(--cc))}
+.hk-ico.framed:after{content:"";position:absolute;inset:var(--pin);z-index:-1;border:1px solid var(--pc);background:linear-gradient(315deg,var(--pc) calc(var(--cc) * .7071 + 1px),transparent calc(var(--cc) * .7071 + 1.3px)) border-box,var(--surface-control);
+  clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cc)),calc(100% - var(--cc)) 100%,0 100%)}
 .hk-vg{display:block}
 /* CHANGE ICON (#60) */
 .hk-icons-box{width:auto}

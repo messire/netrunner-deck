@@ -39,7 +39,7 @@ export const scenarios = [
   S("dialog-path", "", TERM, [{ click: ".side .tr-btn.repo >> nth=0" }, { type: "C:\\Workspace\\очень-длинный-путь\\к-папке-проекта\\with-a-very-long-name\\and-one-more-level" }], { expect: ".dlgbox" }),
   S("dialog-transfer", "?xfer=1", TERM, transfer(`${trial} >> .rp-hd >> nth=0`, 0), { expect: ".dlgbox.xfer" }),
   S("dialog-transfer-some", "?xfer=1", TERM, [...transfer(`${trial} >> .rp-hd >> nth=0`, 1), { click: ".xfer [role=radio] >> nth=1" }], { expect: ".dlgbox.xfer" }),
-  S("dialog-transfer-loadout", "?xfer=1", {}, [view(2), ...transfer(".ss.hf >> nth=2", 0)], { expect: ".dlgbox.xfer" }),
+  S("dialog-transfer-loadout", "?xfer=1", {}, [view(2), ...transfer(".hf >> nth=2", 0)], { expect: ".dlgbox.xfer" }),
   S("dialog-node-invalid", "", {}, node("dev", "-bad host")),
   S("dialog-node-error", "", {}, node("dev", "down-box")),
   S("dialog-node-found", "", {}, node("dev", "build-box")),

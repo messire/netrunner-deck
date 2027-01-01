@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArchiveEntry, HarnessRepo } from "./api";
-import { byKind, kindLabel, harnessRepos, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged } from "./harness";
+import { byKind, kindLabel, harnessRepos, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged, equipment, hideSecrets } from "./harness";
 
 const entry = (o: Partial<ArchiveEntry>): ArchiveEntry => ({
   id: "x", source: "herdr", label: "", repo_name: null, branch: null, cwd: "", repo_root: null, linked_worktree: false, sessions: [],
@@ -70,5 +70,37 @@ describe("splitFrontmatter", () => {
     expect(splitFrontmatter("# Title\n---\nx: 1\n---").fields).toEqual([]);
     expect(splitFrontmatter("---\nname: x\nno end").body).toBe("---\nname: x\nno end");
     expect(splitFrontmatter("---\r\nname: x\r\n---\r\nbody").body).toBe("body");
+  });
+});
+
+describe("equipment (#240)", () => {
+  const some = (kind: string, n: number) => Array.from({ length: n }, (_, i) => ({ kind, name: `${kind}${i}`, path: `${kind}/${i}`, size: 1, mtime_ms: 0, local: false, tags: [] }));
+  const kinds = (c: { kind: string }[][]) => c.map((x) => x.map((g) => g.kind));
+  it("what it is told and set up with over the area, what it can do under it; no empty column, nothing lost", () => {
+    const e = equipment([...some("hook", 1), ...some("skill", 2), ...some("claude_md", 1), ...some("mcp", 1), ...some("rule", 1), ...some("command", 1)]);
+    expect(kinds(e.setup.columns)).toEqual([["claude_md", "rule"], ["mcp"]]);
+    expect(kinds(e.skills.columns)).toEqual([["skill"], ["command", "hook"]]);
+    expect(kinds(equipment(some("agent", 1)).skills.columns)).toEqual([["agent"]]);
+    expect(equipment([]).setup.columns).toEqual([]);
+  });
+  it("one long column beside a short one: the groups share the width", () => {
+    expect(equipment([...some("skill", 40), ...some("agent", 2)]).skills.stacked).toBe(true);
+    expect(equipment([...some("skill", 6), ...some("agent", 2)]).skills.stacked).toBe(false);
+    expect(equipment(some("skill", 40)).skills.stacked).toBe(false);
+  });
+});
+
+describe("hideSecrets (#240)", () => {
+  it("values of env, headers and secret names; the rest as it is", () => {
+    const shown = hideSecrets(JSON.stringify({ model: "m", env: { A: "one", N: 7, E: "" }, apiKeyHelper: "two", mcpServers: { x: { command: "npx", args: ["x", "--token", "three", "--api-key=four", "https://me:five@example.com/?key=six&a=b"], headers: { X: "seven" } } } }));
+    expect(shown).not.toMatch(/one|two|three|four|five|six|seven|7/);
+    expect(JSON.parse(shown)).toMatchObject({ model: "m", env: { E: "" }, mcpServers: { x: { command: "npx" } } });
+    expect(shown).toContain("a=b");
+  });
+  it("a file without secrets keeps its text; one that is no JSON is searched too", () => {
+    const plain = '{ "model":  "m",\n  "permissions": { "allow": ["Bash(ls)"] } }';
+    expect(hideSecrets(plain)).toBe(plain);
+    const broken = '{ // note\n "env": { "SOME_VAR": "one", "x": "two" }, "token": "thr\\"ee" , "password": "four';
+    expect(hideSecrets(broken)).not.toMatch(/one|thr|four/);
   });
 });

@@ -19,6 +19,8 @@ export default function ServerSections<T>(p: {
   /** The number on a section's header (files, sessions, pulls, hacks). */
   count: (s: Source<T>) => number | string;
   children: (s: Source<T>) => JSX.Element;
+  /** In a narrow column: what a server runs is said by the tooltip, its name has the room. */
+  narrow?: boolean;
   /** Asks the servers again: a button beside the reason of a failure. */
   onRetry?: () => void;
 }) {
@@ -39,9 +41,9 @@ export default function ServerSections<T>(p: {
     )}</Show>}>
       <For each={p.sources}>{(s) => (
         <ServerSection variant="view" name={s.name} link={s.error || s.down ? "bad" : s.data === undefined ? "wait" : "ok"} down={!!(s.error || s.down)}
-          folded={!!folded()[s.id]} onFold={() => fold(s.id)} title={`${s.error ?? s.down ?? s.name} · click to ${folded()[s.id] ? "unfold" : "fold"}`}
+          folded={!!folded()[s.id]} onFold={() => fold(s.id)} title={`${s.error ?? s.down ?? `${s.name} · ${kindLabel(s.kind)}`} · click to ${folded()[s.id] ? "unfold" : "fold"}`}
           marks={<>
-            <Badge>{kindLabel(s.kind)}</Badge>
+            <Show when={!p.narrow}><Badge>{kindLabel(s.kind)}</Badge></Show>
             <Show when={s.error ?? s.down}><Badge tone="warning" title={s.error ?? s.down ?? ""}>UNAVAILABLE</Badge></Show>
           </>} count={p.count(s)}>
           <Show when={s.error} fallback={<><Show when={s.down}>{(m) => <Failed why={m()} />}</Show>{p.children(s)}</>}>{(m) => <Failed why={m()} />}</Show>

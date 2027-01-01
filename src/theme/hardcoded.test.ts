@@ -65,7 +65,6 @@ const TYPE_ALLOWED: [file: RegExp, line: RegExp, decl: RegExp, why: string][] = 
   [/^styles\/\w+\.css$/, /\.ss\.as \.ac-name\.none\{/, /^font:var\(--size-code\)\/20px var\(--font-mono\)$/,
     "the same 20px archive row cell as the name beside it"],
   [/^styles\/\w+\.css$/, /\.warn-tri\{/, /\/11px var\(--font-mono\)$/, "the \"!\" set on the warning triangle's 11px base line"],
-  [/^styles\/\w+\.css$/, /\.hrp-tx \.nm\{|\.hrp-path\{/, /^line-height:1\.15$/, "name over path packed into the 50px repository header"],
   [/^styles\/\w+\.css$/, /\.offline\{/, /^line-height:1\.2$/, "the offline banner's two-line wrap inside its frame"],
 ];
 const typeAllowed = (file: string, line: string, decl: string) => TYPE_ALLOWED.some(([f, l, d]) => f.test(file) && l.test(line) && d.test(decl));

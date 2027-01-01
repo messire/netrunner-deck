@@ -3,7 +3,8 @@ import Reveal from "./Reveal";
 import PromptBox from "./PromptBox";
 import { md } from "../markdown";
 import { api, type HarnessItem, type HarnessRepo, type RepoGroup } from "../api";
-import { byKind, kindLabel, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged } from "../harness";
+import { hideSecrets, kindLabel, matchHarness, sectionHarness, splitFrontmatter, tagCounts } from "../harness";
+import Equipment, { kb, when } from "./Equipment";
 import { groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup } from "../archive-tree";
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
@@ -15,7 +16,7 @@ import { orch } from "../orchPart";
 import type { RepoRef } from "../harness-sync";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, FoldIcon, Icon, Outcome, RegionTitle, StateIcon, Tag } from "../ui";
+import { Badge, Button, FoldIcon, Icon, Notice, Outcome, RegionTitle, Row, StateIcon, Tag } from "../ui";
 
 /**
  * HARNESS: Claude Code's configuration per repository — what the agent is
@@ -23,7 +24,9 @@ import { Badge, Button, FoldIcon, Icon, Outcome, RegionTitle, StateIcon, Tag } f
  * do (skills, agents, commands). Personal (`~/.claude`, applies everywhere)
  * is pinned first; the repositories are the archive's, in its groups.
  * It is the picked server's machine that is read (one section per server
- * under ALL); the viewer on the right shows one file at a time.
+ * under ALL). Left the areas, in the middle the equipment of the chosen one
+ * (a search shows every area that matches), right one file at a time; in a
+ * narrow window the file opens in the equipment's place, with a way back.
  */
 interface Props {
   sources: Source<HarnessRepo[]>[];
@@ -45,9 +48,6 @@ interface Props {
   /** The repositories Deck knows on a server's machine. */
   reposOf: (server: string) => RepoRef[];
 }
-
-const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`);
-const when = (ms: number) => (ms ? new Date(ms).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
 
 export default function HarnessView(p: Props) {
   // CATALOGUE (what is on a machine) or SYNC (two machines side by side), remembered.
@@ -75,12 +75,15 @@ export default function HarnessView(p: Props) {
   const [query, setQuery] = createSignal("");
   // Two servers have a PERSONAL each (and may share repositories): under ALL a fold is per server.
   const keyOf = (server: string, key: string) => (p.sources.length > 1 ? `${server}:${key}` : key);
-  // Folds the user changed; PERSONAL starts open, repositories closed.
-  const [open, setOpen] = createSignal<Record<string, boolean>>({});
-  const opened = (key: string, personal: boolean) => open()[key] ?? personal;
-  const toggle = (key: string, personal: boolean) => setOpen((s) => ({ ...s, [key]: !opened(key, personal) }));
+  // The area in the middle; until one is picked, the first PERSONAL (or whatever comes first).
+  const [areaKey, setAreaKey] = createSignal<string | null>(null);
+  const filtering = () => !!query().trim() || tags().size > 0;
   const [current, setCurrentRaw] = createSignal<{ server: string; item: HarnessItem } | null>(null);
-  const setCurrent = (server: string, item: HarnessItem) => setCurrentRaw({ server, item });
+  // Reading: in a narrow window the file stands where its area was; the way back returns to its row.
+  const [reading, setReading] = createSignal(false);
+  let back!: HTMLDivElement, board!: HTMLDivElement;
+  const setCurrent = (server: string, item: HarnessItem) => { setCurrentRaw({ server, item }); setReading(true); back.querySelector("button")?.focus(); };
+  const goBack = () => { setReading(false); const path = item()?.path; [...board.querySelectorAll<HTMLElement>(".hf")].find((x) => x.dataset.path === path)?.querySelector("button")?.focus(); };
   const item = () => current()?.item ?? null;
   const [ask, setAsk] = createSignal<{ title: string; value: string; ok: (v: string) => void } | null>(null);
 
@@ -88,12 +91,12 @@ export default function HarnessView(p: Props) {
   const [tags, setTags] = createSignal<Set<string>>(new Set());
   const toggleTag = (t: string) => setTags((s) => { const n = new Set(s); if (n.has(t)) n.delete(t); else n.add(t); return n; });
   const all = () => p.sources.flatMap((s) => s.data ?? []);
-  const shownCount = createMemo(() => p.sources.reduce((n, s) => n + matchHarness(s.data ?? [], query(), tags()).length, 0));
   // One tag cloud for the whole harness: counts across personal + every repository of every shown server.
   const allTags = createMemo(() => tagCounts(all().flatMap((r) => r.items)));
   const [text] = createResource(() => current() ?? null, (c) => api.harnessRead(c.server, c.item.path));
   /** Empty after a failure: reading a failed resource throws, and that would take the whole window down. */
   const got = () => (text.error ? "" : text() ?? "");
+  const isJson = () => /\.json[c5]?$/i.test(item()?.path ?? "");
   const isMd = () => /\.md$/i.test(item()?.path ?? "");
 
   // CLASSIFY in flight per repo key; `deck://harness` ends it and triggers a rescan.
@@ -120,90 +123,81 @@ export default function HarnessView(p: Props) {
 
   const newGroup = () => setAsk({ title: "NEW GROUP", value: "", ok: (name) => p.onGroups([...p.groups, { id: `g${Date.now().toString(36)}`, name, repos: [], hidden: false }]) });
 
-  // Kind groups inside a repository fold on their own (open by default), per repository.
+  // Kind groups of an area fold on their own (open by default), per area.
   const [kindShut, setKindShut] = createSignal<Record<string, boolean>>({});
-  const toggleKind = (key: string) => setKindShut((s) => ({ ...s, [key]: !s[key] }));
 
-  const Repo = (q: { r: HarnessRepo; group: RepoGroup | null; src: Source<HarnessRepo[]> }) => {
-    const k = () => keyOf(q.src.id, q.r.key);
-    const filtering = () => !!query() || tags().size > 0;
-    const isOpen = () => opened(k(), q.r.personal) || filtering();
-    const total = () => q.r.items.length;
-    // The full repo (before filtering) feeds the tag cloud and CLASSIFY.
-    const full = () => q.src.data?.find((x) => x.key === q.r.key) ?? q.r;
+  /** Every area on show: its server, the group it stands in, and its matching files. Groups hidden on this tab are out. */
+  const layouts = createMemo(() => p.sources.map((src) => ({ src, ...sectionHarness(matchHarness(src.data ?? [], query(), tags()), p.groups) })));
+  const layoutOf = (src: Source<HarnessRepo[]>) => layouts().find((l) => l.src.id === src.id);
+  const areas = createMemo(() => layouts().flatMap((l) => [
+    ...(l.personal ? [{ src: l.src, r: l.personal, group: null as RepoGroup | null }] : []),
+    ...l.sections.filter((s) => !(s.group && hidden().has(s.group.id))).flatMap((s) => s.repos.map((r) => ({ src: l.src, r, group: s.group }))),
+  ].map((a) => ({ ...a, key: keyOf(a.src.id, a.r.key) }))));
+  const area = createMemo(() => areas().find((a) => a.key === areaKey()) ?? areas().find((a) => a.r.personal) ?? areas()[0]);
+  /** The boards in the middle, by key, so a new answer redraws only what changed: the chosen area, or all that match. */
+  const boards = createMemo(() => (filtering() ? areas().map((a) => a.key) : area() ? [area()!.key] : []), undefined, { equals: (a, b) => a.join("\n") === b.join("\n") });
+  const showArea = (key: string) => {
+    setAreaKey(key); setReading(false);
+    if (filtering()) [...board.querySelectorAll<HTMLElement>(".eq")].find((x) => x.dataset.area === key)?.scrollIntoView({ block: "start" });
+    else board.scrollTop = 0;
+  };
+  const areaOf = (server: string, it: HarnessItem) => p.sources.find((s) => s.id === server)?.data?.find((r) => r.items.some((x) => x.path === it.path));
+  const nodeOf = (server: string) => (p.sources.find((s) => s.id === server)?.name ?? "").toUpperCase();
+
+  // A repository is put into a group from its plate, or dragged onto the group's name.
+  const [dragging, setDragging] = createSignal<string | null>(null), [over, setOver] = createSignal<string | null>(null);
+  const regroup = (repo: string, group: string | null) => p.onGroups(moveRepo(p.groups, repo, group));
+
+  const Area = (q: { r: HarnessRepo; src: Source<HarnessRepo[]> }) => {
+    const key = () => keyOf(q.src.id, q.r.key);
     return (
-      <div class="rp hrp-grp">
-        {/* Repository: the session tree's frame, name and path on two lines, controls at the right. */}
-        <div class={`rp-hd hrp ui-row ${q.r.personal ? "personal" : ""}`} onClick={() => toggle(k(), q.r.personal)} title={`${q.r.name}\n${q.r.root}`}
-          onContextMenu={(e) => { if (q.r.personal && p.onPersonalMenu) { e.preventDefault(); p.onPersonalMenu(q.src.id, e); } }}>
-          <span class="hrp-tx"><span class="nm">{q.r.name}</span><span class="hrp-path">{q.r.root}</span></span>
-          <Show when={!q.r.exists}><span class="micro hrp-miss">CHECKOUT MISSING</span></Show>
-          <Show when={!q.src.remote && untagged(full().items)}>{(n) => (
-            <Button disabled={classifying().has(q.r.key)} onClick={(e) => { e.stopPropagation(); classify(q.src.id, full()); }}
-              title={wording.loadout.classifyHint(n())}>
-              {classifying().has(q.r.key) ? "CLASSIFYING…" : `CLASSIFY ${n()}`}
-            </Button>
-          )}</Show>
-          <Show when={!q.r.personal}>
-            <select class="ui-field asel" title="move to a group" value={q.group?.id ?? ""} onClick={(e) => e.stopPropagation()} onChange={(e) => p.onGroups(moveRepo(p.groups, q.r.key, e.currentTarget.value || null))}>
-              <option value="">MAIN</option>
-              <For each={p.groups}>{(g) => <option value={g.id}>{g.name.toUpperCase()}</option>}</For>
-            </select>
-          </Show>
-          <span class="cnt" title="files">{q.r.exists ? total() : "—"}</span>
-          <button class="tg" title={isOpen() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggle(k(), q.r.personal); }}><FoldIcon open={isOpen()} /></button>
-        </div>
-        <Reveal when={isOpen()}>
-          <div class="rp-body">
-            <Show when={total()} fallback={<div class="hnone">no Claude Code configuration here</div>}>
-              <For each={byKind(q.r.items)}>{(g) => {
-                const kk = () => `${k()}::${g.kind}`;
-                const kindOpen = () => !kindShut()[kk()] || filtering();
-                return (
-                  <div class="wt-grp hcat">
-                    {/* Kind: the worktree tab of the session tree, a rule, the count and the arrow. */}
-                    <div class="wt-hd ui-row" onClick={() => toggleKind(kk())}>
-                      <span class="wt-tab"><span class="wt-dia" /><span class="nm">{kindLabel(g.kind)}</span></span>
-                      <span class="wt-line" />
-                      <span class="wt-cnt">{String(g.items.length).padStart(2, "0")}</span>
-                      <button class="tg" title={kindOpen() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggleKind(kk()); }}><FoldIcon open={kindOpen()} /></button>
-                    </div>
-                    <Reveal when={kindOpen()}>
-                      <div class="wt-body">
-                        <For each={g.items}>{(it) => (
-                          <div class="ss-line">
-                            <div class={`ss hf ui-row ${current()?.server === q.src.id && item()?.path === it.path ? "sel" : ""}`} onClick={() => setCurrent(q.src.id, it)}
-                              title={`${it.name}${it.description ? ` — ${it.description}` : ""}\n${it.path}`}
-                              onContextMenu={(e) => { if (q.r.personal && p.onPersonalMenu) { e.preventDefault(); p.onPersonalMenu(q.src.id, e, it); } }}>
-                              <span class="nm">{it.name}</span>
-                              <Show when={it.local}><Badge>LOCAL</Badge></Show>
-                              <Show when={it.tags.length}><span class="hf-tags"><For each={it.tags}>{(t) => <Tag selected={tags().has(t)} title={`#${t}`} onClick={(e) => { e.stopPropagation(); toggleTag(t); }}>#{t}</Tag>}</For></span></Show>
-                              <span class="hdesc">{it.description ?? ""}</span>
-                              <span class="hf-when">{when(it.mtime_ms)}</span>
-                              <span class="hf-size">{kb(it.size)}</span>
-                            </div>
-                          </div>
-                        )}</For>
-                      </div>
-                    </Reveal>
-                  </div>
-                );
-              }}</For>
-            </Show>
-          </div>
-        </Reveal>
+      <Row class={`lo-area${q.r.personal ? " personal" : ""}`} selected={area()?.key === key()} name={<span class="lo-an">{q.r.name}</span>} meta={q.r.exists ? q.r.items.length : "—"} title={`${q.r.name}\n${q.r.root}${q.r.exists ? "" : "\nCHECKOUT MISSING"}`}
+        mark={q.r.exists ? undefined : <span class="lo-miss"><StateIcon state="warning" /></span>} onClick={() => showArea(key())}
+        onContextMenu={(e) => { if (q.r.personal && p.onPersonalMenu) { e.preventDefault(); p.onPersonalMenu(q.src.id, e); } }}
+        draggable={!q.r.personal} onDragStart={(e) => { setDragging(q.r.key); e.dataTransfer?.setData("text/plain", q.r.key); }} onDragEnd={() => { setDragging(null); setOver(null); }} />
+    );
+  };
+  const Section = (q: { group: RepoGroup | null; repos: HarnessRepo[]; src: Source<HarnessRepo[]> }) => {
+    const id = () => `${q.src.id}|${q.group?.id ?? ""}`, hid = () => !!q.group && hidden().has(q.group.id);
+    return (
+      <div class="lo-group" classList={{ "is-over": over() === id() }} onDragOver={(e) => { if (dragging()) { e.preventDefault(); setOver(id()); } }} onDragLeave={() => { if (over() === id()) setOver(null); }}
+        onDrop={(e) => { e.preventDefault(); const r = dragging(); setDragging(null); setOver(null); if (r) regroup(r, q.group?.id ?? null); }}>
+        <Show when={q.group} fallback={<div class="lo-hd"><span class="nm">MAIN</span><span class="lo-n" title={plural(q.repos.length, "repo")}>{q.repos.length}</span></div>}>{(g) => (
+          <button type="button" class="lo-hd" aria-expanded={!hid()} onClick={() => toggleGroup(g().id)} title={`${g().name}\n${hid() ? "hidden on this tab · click to show" : "click to hide on this tab"}`}>
+            <span class="nm">{g().name.toUpperCase()}</span><span class="lo-n" title={plural(q.repos.length, "repo")}>{q.repos.length}</span><FoldIcon open={!hid()} />
+          </button>
+        )}</Show>
+        <Show when={!hid()}><For each={q.repos}>{(r) => <Area r={r} src={q.src} />}</For></Show>
       </div>
     );
   };
 
-  // Catalogue | viewer divider: dragged, remembered like the side panels' widths.
+  const Board = (q: { of: string }) => {
+    const a = createMemo<ReturnType<typeof areas>[number]>((was) => areas().find((x) => x.key === q.of) ?? was!);
+    const full = () => a().src.data?.find((x) => x.key === a().r.key) ?? a().r;
+    return (
+      <Equipment area={a().r} full={full()} node={a().src.name.toUpperCase()} id={q.of} hit={filtering()}
+        isOpen={(k) => filtering() || !kindShut()[`${q.of}::${k}`]} onFold={(k) => setKindShut((s) => ({ ...s, [`${q.of}::${k}`]: !s[`${q.of}::${k}`] }))}
+        isPicked={(it) => current()?.server === a().src.id && item()?.path === it.path} onPick={(it) => setCurrent(a().src.id, it)}
+        tags={tags()} onTag={toggleTag} onMenu={a().r.personal && p.onPersonalMenu ? (e, it) => p.onPersonalMenu!(a().src.id, e, it) : undefined}
+        classifying={classifying().has(a().r.key)} onClassify={a().src.remote ? undefined : () => classify(a().src.id, full())}
+        group={a().r.personal ? undefined : (
+          <select class="ui-field asel" title="move to a group" aria-label="move to a group" onChange={(e) => regroup(a().r.key, e.currentTarget.value || null)}>
+            <option value="" selected={!a().group}>MAIN</option>
+            <For each={p.groups}>{(g) => <option value={g.id} selected={g.id === a().group?.id}>{g.name.toUpperCase()}</option>}</For>
+          </select>
+        )} />
+    );
+  };
+
+  // Equipment | file divider: dragged, remembered like the side panels' widths.
   let split!: HTMLDivElement;
   const LIST_KEY = "deck.harness.listWidth";
   const [listWidth, setListWidth] = createSignal<number | null>((() => { try { return Number(localStorage.getItem(LIST_KEY)) || null; } catch { return null; } })());
-  const clampList = (px: number) => Math.round(Math.max(380, Math.min(px, split.clientWidth - 320)));
+  const clampList = (px: number) => Math.round(Math.max(380, Math.min(px, split.clientWidth - board.offsetLeft - 334)));
   const startSplitDrag = (e: PointerEvent) => {
     e.preventDefault();
-    const left = split.getBoundingClientRect().left;
+    const left = board.getBoundingClientRect().left;
     const move = (ev: PointerEvent) => setListWidth(clampList(ev.clientX - left - 7));
     const up = () => {
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
@@ -213,7 +207,7 @@ export default function HarnessView(p: Props) {
     window.addEventListener("pointerup", up);
   };
   const resetSplit = () => { setListWidth(null); try { localStorage.removeItem(LIST_KEY); } catch { /* storage unavailable */ } };
-  const doc = createMemo(() => (isMd() ? splitFrontmatter(got()) : { fields: [], body: got() }));
+  const doc = createMemo(() => (isMd() ? splitFrontmatter(got()) : { fields: [], body: isJson() ? hideSecrets(got()) : got() }));
   const ext = (path: string) => /\.([A-Za-z0-9]+)$/.exec(path)?.[1].toUpperCase() ?? "FILE";
 
   return (
@@ -223,51 +217,39 @@ export default function HarnessView(p: Props) {
       </Show>}>
     <section class="archive harness">
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="group name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
-      <div class="arc-head">
+      <div class="arc-head ui-bar">
         <RegionTitle>{lexicon.sections.loadout}</RegionTitle>
         <ModeToggle />
         <SourceTag sources={p.sources} />
-        <span class="micro">{wording.loadout.about}</span>
-        <input class="ui-field arc-q" placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+        <input class="ui-field arc-q" title={wording.loadout.about} placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setReading(false); }} />
         <span class="sp" />
-        <Show when={p.sources.length === 1 && p.sources[0].error}>{(m) => <span class="micro toast"><StateIcon state="failed" /> {m()}</span>}</Show>
         <Show when={notice()}>{(m) => <Outcome of={m()} />}</Show>
         <Button onClick={newGroup} title={wording.loadout.groupHint} icon={<Icon name="action.add" />}>GROUP</Button>
         <Button onClick={p.onRefresh} icon={<Icon name="action.refresh" />}>{wording.loadout.scan}</Button>
       </div>
       <Show when={allTags().length}>
-        <div class="htags global">
+        <div class="htags">
           <For each={allTags()}>{(t) => <Tag selected={tags().has(t.tag)} count={t.n} onClick={() => toggleTag(t.tag)} title={tags().has(t.tag) ? `#${t.tag} · click to deselect` : `show only #${t.tag}`}>#{t.tag}</Tag>}</For>
           <Show when={tags().size}><Button variant="quiet" size="compact" icon={<Icon name="action.close" />} onClick={() => setTags(new Set())} title="deselect all">clear</Button></Show>
         </div>
       </Show>
-      <div class="hsplit" ref={split} style={{ "grid-template-columns": listWidth() ? `${listWidth()}px 14px minmax(0,1fr)` : undefined }}>
-        <div class="hlist">
-          <ServerSections view="harness" sources={p.sources} count={(s) => (s.data ?? []).reduce((n, r) => n + r.items.length, 0)}>{(src) => {
-            const layout = createMemo(() => sectionHarness(matchHarness(src.data ?? [], query(), tags()), p.groups));
-            return (
-              <Show when={src.data} fallback={<div class="arc-empty">{src.error ? <><StateIcon state="failed" /> {src.error}</> : wording.common.scanning}</div>}>
-                <Show when={layout().personal}>{(r) => <Repo r={r()} group={null} src={src} />}</Show>
-                <For each={layout().sections}>{(sec) => (
-                  <Show when={sec.group ? groupShownHere(sec.group, sec.repos.length) : sec.repos.length}>
-                    <Show when={sec.group} fallback={<div class="hsec">MAIN <span class="mono">{plural(sec.repos.length, "repo")}</span></div>}>
-                      {(g) => (
-                        <div class="hsec click" classList={{ hid: hidden().has(g().id) }} onClick={() => toggleGroup(g().id)}
-                          title={hidden().has(g().id) ? "hidden on this tab · click to show" : "click to hide on this tab"}>
-                          {g().name.toUpperCase()} <span class="mono">{plural(sec.repos.length, "repo")}{hidden().has(g().id) ? " · hidden" : ""}</span>
-                        </div>
-                      )}
-                    </Show>
-                    <Reveal when={!(sec.group && hidden().has(sec.group.id))}><For each={sec.repos}>{(r) => <Repo r={r} group={sec.group} src={src} />}</For></Reveal>
-                  </Show>
-                )}</For>
-              </Show>
-            );
-          }}</ServerSections>
-          <Show when={p.sources.some((s) => s.data) && !shownCount()}><div class="arc-empty">{wording.common.nothingMatches}</div></Show>
+      <div class="lo">
+      <div class="lo-split" classList={{ "is-reading": reading() && !!item() }} ref={split} style={listWidth() ? { "--lo-board": `${listWidth()}px` } : undefined}>
+        <nav class="lo-areas" aria-label={lexicon.sections.loadout}>
+          <ServerSections view="harness" narrow sources={p.sources} count={(s) => (s.data ?? []).reduce((n, r) => n + r.items.length, 0)}>{(src) => (
+            <Show when={src.data} fallback={<div class="arc-empty">{src.error ? <Notice tone="danger">{src.error}</Notice> : wording.common.scanning}</div>}>
+              <Show when={layoutOf(src)?.personal}>{(r) => <Area r={r()} src={src} />}</Show>
+              <For each={layoutOf(src)?.sections}>{(sec) => <Show when={sec.group ? groupShownHere(sec.group, sec.repos.length) : sec.repos.length}><Section group={sec.group} repos={sec.repos} src={src} /></Show>}</For>
+            </Show>
+          )}</ServerSections>
+        </nav>
+        <div class="lo-board" ref={board}>
+          <For each={boards()}>{(key) => <Board of={key} />}</For>
+          <Show when={!boards().length}><div class="arc-empty">{p.sources.some((s) => s.data) ? wording.common.nothingMatches : p.sources.some((s) => !s.error && !s.down) ? wording.common.scanning : ""}</div></Show>
         </div>
         <div class="hgrip" title="drag to resize · double-click resets" onPointerDown={startSplitDrag} onDblClick={resetSplit} />
         <div class="hview">
+          <div class="lo-back" ref={back}><Button size="compact" icon={<Icon name="action.left" />} onClick={goBack}>{area()?.r.name ?? lexicon.sections.loadout}</Button></div>
           <Show when={item()} fallback={<div class="arc-empty">PICK A FILE</div>}>
             {(it) => (
               <>
@@ -276,16 +258,17 @@ export default function HarnessView(p: Props) {
                   <div class="hvh-l">
                     <div class="hvh-t"><span class="nm" title={it().name}>{it().name}</span><span class="hvh-k">{kindLabel(it().kind)}</span><Badge>{ext(it().path)}</Badge><Show when={it().local}><Badge>LOCAL</Badge></Show></div>
                     <div class="hvh-p" title={it().path}>{it().path}</div>
+                    <Show when={areaOf(current()!.server, it())}>{(r) => <div class="hvh-o">{r().name} · {nodeOf(current()!.server)}</div>}</Show>
                     <Show when={it().tags.length}><div class="hvh-tags"><For each={it().tags}>{(t) => <Tag title={`#${t}`}>#{t}</Tag>}</For></div></Show>
                   </div>
                   <div class="hvh-m"><span class="l">SIZE</span><span>{kb(it().size)}</span><span class="l">MODIFIED</span><span>{when(it().mtime_ms)}</span></div>
                 </div>
                 <Show when={!text.loading} fallback={<div class="chat-note">loading…</div>}>
-                  <Show when={!text.error} fallback={<div class="chat-note err">{String(text.error)}</div>}>
+                  <Show when={!text.error} fallback={<Notice tone="danger"><span role="alert">{String(text.error)}</span></Notice>}>
                     <Show when={doc().fields.length}>
                       <dl class="hfm"><For each={doc().fields}>{(f) => <><dt>{f.key}</dt><dd>{f.value}</dd></>}</For></dl>
                     </Show>
-                    <Show when={isMd()} fallback={<pre class="hraw">{got()}</pre>}>
+                    <Show when={isMd()} fallback={<pre class="hraw">{doc().body}</pre>}>
                       <div class="mdtext hmd" innerHTML={md(doc().body)} />
                     </Show>
                   </Show>
@@ -294,6 +277,7 @@ export default function HarnessView(p: Props) {
             )}
           </Show>
         </div>
+      </div>
       </div>
     </section>
     </Show>

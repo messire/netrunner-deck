@@ -35,10 +35,6 @@
 .view-sec .row.srv .nm{flex:0 1 auto}
 .view-sec .row.srv .cnt{margin-left:auto}
 .src-on{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.src-on b{color:var(--text-accent);font-weight:var(--weight-strong)}
-.hk-list .view-sec .srv-body{display:flex;flex-direction:column;gap:8px}
-.hk.missing .hk-ico,.hk.missing .hk-n{opacity:.5}
-.hk .hk-miss{margin-left:auto;flex:none;color:var(--text-warning);font:var(--weight-heavy) var(--size-name) var(--font-display)}
-.hk-set.as-icons .hk-miss{position:absolute;right:-3px;top:-5px;width:14px;text-align:center;font-size:var(--size-label);background:var(--surface-panel);border:var(--border-hairline) solid currentColor}
 .first-run{display:flex;flex-direction:column;gap:6px;padding:4px 0 10px}
 .first-run .row{cursor:pointer}
 .first-run > .ui-btn{align-self:flex-start}

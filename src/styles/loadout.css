@@ -1,5 +1,7 @@
 /* LOADOUT: catalogue and viewer. */
 /* ---- harness view ---------------------------------------------------------- */
+/* The head gives way in the search first, so its buttons stay on its line. */
+.harness .arc-head .arc-q{flex:99 1 140px;width:auto;max-width:340px;min-width:120px}
 .harness{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 /* Catalogue | divider (dragged, double-click resets) | viewer. */
 .hsplit{display:grid;grid-template-columns:minmax(380px,46%) 14px minmax(0,1fr);min-height:0;flex:1}
@@ -8,39 +10,112 @@
 .hview{min-height:0;overflow:auto;border:var(--border-hairline) solid var(--panel-line);background:var(--panel-fill);padding:var(--space-3) var(--space-4);scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent;user-select:text}
 .hraw{margin:0;white-space:pre-wrap;word-break:break-word;font-size:var(--size-text-dense);font-family:var(--font-mono);color:var(--text-default);line-height:var(--leading-code-dense)}
 .hmd{font-size:var(--size-document);line-height:var(--leading-body);color:var(--text-default)}
-.hsec{margin:12px 0 6px 2px;font-size:var(--size-label);letter-spacing:var(--tracking-label);color:var(--text-accent)}
-.hsec.click{cursor:pointer;user-select:none}
-.hsec.hid{color:var(--text-muted);text-decoration:line-through}
-.hsec .mono{color:var(--text-muted);margin-left:8px;font:inherit}
-/* Repository: the run tree's row (.rp-hd), name over path. */
-.rp-hd.hrp{min-height:40px;margin:6px 0 2px;padding:0 12px 0 10px}
-.hrp-tx{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px}
-.hrp-tx .nm{flex:none;line-height:1.15}
-.hrp-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-meta);line-height:1.15;font-family:var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-fine)}
-.hrp-miss{color:var(--text-warning);flex:none}
-.rp-hd.hrp .asel{flex:none;margin-left:0}
-.rp-hd.hrp .cnt{min-width:20px;text-align:right}
-.rp-hd.hrp.personal .nm,.rp-hd.hrp.personal .cnt,.rp-hd.hrp.personal .tg{color:var(--entity-personal)}
-.hrp-grp>.rp-body{margin:0 0 4px 8px}
-/* Kind: the worktree tab (.wt-hd), its rule, count and arrow. */
-.hcat .wt-tab{max-width:60%}
-/* File: a session row (.ss) without the state mark beside it;
-   name, tags, description, then date and size in fixed columns. */
-.ss.hf{gap:6px}
-.ss.hf .nm{flex:0 1 auto;max-width:48%;font-size:var(--size-name-small)}
+/* The heading of a group of areas, of a kind of files, of a kind of differences: its name, its count, the fold arrow. */
+.lo-hd{display:flex;align-items:center;gap:var(--space-2);width:100%;box-sizing:border-box;min-height:24px;padding:0 6px 0 10px;border:0;border-bottom:var(--border-hairline) solid var(--line-divider);background:none;color:var(--text-label);font:inherit;text-align:left}
+button.lo-hd,.lo-hd.is-click{cursor:pointer}
+:is(button.lo-hd,.lo-hd.is-click):hover{background:var(--row-fill-hover)}
+.lo-hd:focus-visible,.lo-hd .nm:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
+.lo-hd .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;background:none;color:var(--entity-worktree);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-align:left}
+.lo-n{flex:none;color:var(--text-muted);font:var(--size-meta) var(--font-mono);font-variant-numeric:tabular-nums}
+/* LOADOUT (#240): the areas, the equipment of the chosen one, the file. A narrow window has room for two: the file opens where the equipment was. */
+.lo{container:lo/inline-size;flex:1;min-height:0}
+.lo-split{--lo-board:47%;display:grid;grid-template-columns:clamp(200px,17%,260px) minmax(380px,var(--lo-board)) 14px minmax(0,1fr);height:100%}
+.lo-areas,.lo-board{min-width:0;min-height:0;overflow:hidden auto;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent;scrollbar-gutter:stable}
+/* A thin wash under what is read, so a picture behind it never takes a letter's contrast. */
+.lo-areas,.lo-board,.hs-split>.hlist{background:color-mix(in srgb,var(--panel-fill) 50%,transparent)}
+.lo-areas{padding-right:2px}
+.lo-board{padding:0 2px 0 var(--space-2)}
+.lo-back{display:none;margin-bottom:var(--space-2)}
+@container lo (max-width:1199px){
+  .lo-split{grid-template-columns:clamp(200px,21%,260px) minmax(0,1fr)}
+  .lo-split .hgrip,.lo-split:not(.is-reading)>.hview,.lo-split.is-reading>.lo-board{display:none}
+  .lo-split>.hview{margin-left:var(--space-2)}
+  .lo-back{display:block}
+}
+.lo-group{margin-top:6px}
+.lo-group.is-over>.lo-hd{background:var(--interactive-hover-bg);box-shadow:inset 0 0 0 1px var(--line-accent)}
+.lo-group .lo-hd .nm{color:var(--text-accent)}
+.lo-area.ui-row{width:100%;margin-top:var(--row-tree-gap)}
+.lo-an{color:var(--text-default);font:var(--weight-medium) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label)}
+.personal .lo-an{color:var(--entity-personal)}
+.sel .lo-an{color:inherit;font-weight:var(--weight-strong)}
+.lo-miss{display:flex;flex:none;color:var(--text-warning)}
+.lo-areas .row.srv .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.lo-areas .arc-empty{padding:4px 0;margin:0;text-align:left;font-size:var(--size-text-small);letter-spacing:0}
+
+/* One area with its equipment: what it is told and set up with over the plate, what it can do under it. */
+.eq{display:flex;flex-direction:column;scroll-margin-top:2px}
+.eq+.eq{margin-top:var(--space-4)}
+.eq-plate{border-block:var(--border-hairline) solid var(--panel-head-line);background:var(--panel-head-fill);display:flex;align-items:center;gap:var(--space-2) 10px;min-height:48px;box-sizing:border-box;padding:5px 12px 5px 14px;color:var(--text-accent)}
+.eq-plate>.ui-icon{flex:none}
+.eq-who{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.eq-t{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.eq-t .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:var(--leading-dense);color:var(--entity-repo);font-family:var(--font-display);font-weight:var(--weight-strong);font-size:var(--size-title);letter-spacing:var(--tracking-label)}
+.eq-t .ui-mark{flex:0 1 auto;min-width:0}
+.eq-plate.personal .nm{color:var(--entity-personal)}
+.eq-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--size-meta)/var(--leading-dense) var(--font-mono);color:var(--text-muted)}
+.eq-do{flex:none;display:flex;align-items:center;gap:6px}
+.eq-do .asel{max-width:130px;height:var(--control-height-compact);min-height:0;margin:0}
+.eq-plate>.lo-n{min-width:16px;text-align:right;color:var(--text-figure);font-size:var(--size-figure)}
+/* Found by a search: one line, its files under it. */
+.is-hit>.eq-plate{border:0;background:none;min-height:30px;padding:3px 10px;cursor:default}
+.is-hit>.eq-plate>.ui-icon{width:16px;height:16px}
+.is-hit .eq-who{flex-direction:row;align-items:center;gap:10px}
+.is-hit .eq-t{flex:0 1 auto}.is-hit .eq-path{flex:1 1 0}
+.is-hit .eq-t .nm{font-size:var(--size-name)}
+.is-hit .eq-half{padding-block:var(--space-1) 0}
+.is-hit>.eq-half::before,.is-hit .lo-hd::after{display:none}
+.eq.is-hit+.eq{margin-top:var(--space-3)}
+.eq-half{--eq-gap:20px;position:relative;display:flex;gap:0 var(--eq-gap);padding:var(--space-2) 0}
+.eq-half.is-stacked{flex-direction:column;gap:var(--space-2)}
+.eq-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:var(--space-2)}
+.is-stacked>.eq-col{flex:none}
+/* Two columns hang on one line that ends at the plate; every group is tied to it at its heading. */
+.eq-half.is-pair::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:var(--border-hairline) solid var(--line-default)}
+.eq-half.is-pair.is-over::before{top:calc(var(--space-2) + 12px)}
+.eq-half.is-pair.is-under::before{bottom:auto;height:calc(var(--space-2) + 12px)}
+.is-pair .eq-kind:first-child>.lo-hd::after{content:"";position:absolute;top:50%;left:100%;width:calc(var(--eq-gap) / 2);border-top:var(--border-hairline) solid var(--line-default)}
+.is-pair .eq-col+.eq-col .eq-kind:first-child>.lo-hd::after{left:auto;right:100%}
+.eq .lo-hd{position:relative}
+.eq-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));align-items:start;gap:var(--row-tree-gap) var(--space-2);padding-top:var(--row-tree-gap)}
+/* A file: its name (the button, as large as the row), tags, size; under them what it is and when it changed. */
+.eq .hf{flex-wrap:wrap;gap:0 6px;padding-right:6px;white-space:nowrap}
+.hf-open{flex:1 1 0;min-width:64px;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;background:none;color:var(--entity-session);font:var(--weight-medium) var(--size-name-small)/var(--leading-loose) var(--font-display);letter-spacing:var(--tracking-label);text-align:left;cursor:pointer;outline:none}
+.hf-open::after{content:"";position:absolute;inset:0}
+.hf-open:focus-visible::after{outline:1px solid var(--focus-ring);outline-offset:-2px}
+.ui-row.sel>.hf-open{color:inherit;font-weight:var(--weight-strong)}
 /* One line of whole tags: what does not fit wraps out of sight, never half a tag. The 3px around is the focus ring's. */
-.hf-tags{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px 4px;flex:0 1 auto;min-width:0;height:27px;padding:3px;margin:-3px;overflow:hidden}
-.ss.hf .hdesc{flex:1 1 0;margin-left:4px}
-.hf-when,.hf-size{flex:none;text-align:right;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-dim)}
-.hf-when{width:92px}.hf-size{width:52px}
-.hnone{margin:4px 0 10px 18px;color:var(--text-muted);font-style:italic}
+.hf-tags{position:relative;display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px 4px;flex:0 1 auto;min-width:0;max-width:50%;height:26px;box-sizing:border-box;padding:3px;margin:-3px;overflow:hidden}
+.hf-when,.hf-size{flex:none;text-align:right;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.hf-size{min-width:48px}
+.eq .hdesc{margin:0}
+.eq .hf:not(.has-about){flex-wrap:nowrap}
+.eq .hf.has-about{padding-block:3px}
+.eq .hf.has-about>.hf-size{order:1}
+.eq .hf.has-about>.hdesc{order:2;flex:1 0 calc(100% - 110px)}
+.eq .hf.has-about>.hf-when{order:3}
+.hnone{margin:10px 0;text-align:center;color:var(--text-muted);font-size:var(--size-text-small)}
+/* A narrow window: the groups are a list, a file is a line. */
+@container lo (max-width:1199px){
+  .eq-half:not(.is-stacked){flex-direction:column;gap:var(--space-2)}
+  .eq-half.is-pair::before,.is-pair .lo-hd::after{display:none}
+  .eq .eq-col{flex:none}
+  .eq-items{grid-template-columns:minmax(0,1fr)}
+  .eq .hf,.eq .hf.has-about{flex-wrap:nowrap;padding-block:0}
+  .eq .hf .hf-open{flex:0 1 auto;max-width:46%}
+  .eq .hf>.hf-tags{max-width:36%}
+  .eq .hf.has-about>.hdesc{order:0;flex:1 1 0}
+  .eq .hf.has-about>:is(.hf-when,.hf-size){order:0}
+  .eq .hf:not(.has-about)>.hf-when{margin-left:auto}
+}
 /* Viewer header: name and type, path, tags; size and date in a column at the right. */
 .hvh{display:flex;align-items:flex-start;gap:16px;padding-bottom:10px;margin-bottom:10px;border-bottom:var(--border-hairline) solid var(--line-default);color:var(--text-muted)}
 .hvh-l{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
 .hvh-t{display:flex;align-items:center;gap:8px;min-width:0}
-.hvh-t .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-accent);font-weight:var(--weight-strong);letter-spacing:var(--tracking-label);font-size:var(--size-title);text-transform:var(--case-display)}
+.hvh-t .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-accent);font-weight:var(--weight-strong);letter-spacing:var(--tracking-label);font-size:var(--size-title)}
 .hvh-k{flex:none;color:var(--entity-worktree);font-size:var(--size-meta)}
 .hvh-p{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-code-small);font-family:var(--font-mono)}
+.hvh-o{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-label)}
 .hvh-tags{display:flex;flex-wrap:wrap;gap:4px}
 .hvh-m{flex:none;display:grid;grid-template-columns:auto auto;gap:3px 10px;font-size:var(--size-code-small);font-family:var(--font-mono);color:var(--text-default);text-align:right}
 .hvh-m .l{color:var(--text-muted);font-size:var(--size-caption);align-self:center}
@@ -49,5 +124,4 @@
 .hfm dt{color:var(--entity-worktree);letter-spacing:var(--tracking-meta)}
 .hfm dd{margin:0;color:var(--text-default);white-space:pre-wrap;overflow-wrap:anywhere}
 .hdesc{color:var(--text-muted);font-size:var(--size-text-small);margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
-.htags{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 2px 66px}
-.htags.global{margin:0 0 10px 18px;padding:0}
+.htags{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 var(--space-2)}

@@ -549,12 +549,12 @@ await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
   const error = async (sel) => (await t.page.locator(sel).allTextContents()).join();
   await t.page.click('.vtab:has-text("LOADOUT")'); await t.settle();
   await refuse({ harness_read: "no such file" });
-  await t.page.click('.ss.hf:has-text("deploy") >> nth=0'); await t.settle();
-  check("a file that cannot be read: the reason in the viewer", (await error(".hview .chat-note.err")).includes("no such file"), await error(".hview .chat-note.err"));
+  await t.page.click('.hf:has-text("deploy") >> nth=0'); await t.settle();
+  check("a file that cannot be read: the reason in the viewer", (await error(".hview [role=alert]")).includes("no such file"), await error(".hview [role=alert]"));
   await stays("a file that cannot be read");
   await refuse({});
-  await t.page.click('.ss.hf:has-text("reviewer") >> nth=0'); await t.settle();
-  check("... another file opens", (await t.live(".hview .hmd")) === 1 && !(await t.live(".hview .err")));
+  await t.page.click('.hf:has-text("reviewer") >> nth=0'); await t.settle();
+  check("... another file opens", (await t.live(".hview .hmd")) === 1 && !(await t.live(".hview [role=alert]")));
 
   const rescan = async () => { await t.page.click('.arc-head button:has-text("SCAN")'); await t.settle(); };
   await refuse({ "deck.harness.sync.compare": "link down" });
@@ -566,11 +566,11 @@ await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
 
   await refuse({ "deck.harness.sync.get": "cannot read it" });
   await t.page.click('.hs-row:has-text("deploy")'); await t.settle();
-  check("a content that cannot be read: the reason in the viewer", (await error(".hsync .hview .err")).includes("cannot read it"), await error(".hsync .hview .err"));
+  check("a content that cannot be read: the reason in the viewer", (await error(".hsync .hview [role=alert]")).includes("cannot read it"), await error(".hsync .hview [role=alert]"));
   await stays("a content that cannot be read");
   await refuse({});
   await t.page.click('.hs-row:has-text("sql-pro")'); await t.settle();
-  check("... another row shows its content", (await t.live(".hsync .hview .hs-diff")) === 1 && !(await t.live(".hsync .hview .err")));
+  check("... another row shows its content", (await t.live(".hsync .hview .hs-diff")) === 1 && !(await t.live(".hsync .hview [role=alert]")));
 
   // APPLY over something that changed after the comparison: its name, the rows anew, no pick left (#188).
   await t.page.dblclick('.hs-row:has-text("sql-pro") .hs-act'); await t.settle();
@@ -579,7 +579,7 @@ await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
   const picks = () => t.page.locator(".hsync .hs-act.on").count();
   const picked = await picks();
   await t.page.click(".dlgbox.xfer button.v-primary"); await t.settle();
-  const notice = await error(".hsync .arc-head .micro");
+  const notice = await error(".hsync .arc-head .ui-outcome");
   check("a refused APPLY: the dialog closes, the name is shown", !(await t.live(".dlgbox.xfer")) && notice.includes("skill/deploy"), notice);
   await stays("a refused APPLY");
   check("... and the rows are compared again, without the picks", (await t.live(".hsync .hs-row")) > 0 && (await picks()) < picked, `${picked} → ${await picks()}`);
@@ -588,6 +588,33 @@ await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
   await t.page.evaluate(() => { window.__deckSameMachine = true; }); await rescan();
   check("two entries of one machine: said in the list", (await error(".hsync .src-err")).includes("on the same machine"), await error(".hsync .src-err"));
   await stays("two entries of one machine");
+});
+
+// LOADOUT (#240): the areas, the equipment of the chosen one, the file; everything by the keyboard, and the focus comes back.
+await run("loadout-equipment", { query: "?loadout=many,secrets" }, async (t) => {
+  const text = (sel) => t.page.locator(sel).first().innerText(), files = () => t.live(".eq .hf");
+  await t.page.click(".titlebar .vtab:nth-of-type(2)"); await t.settle();
+  check("loadout: PERSONAL stands first and is chosen", (await t.live(".lo-area >> nth=0")) === 1 && /personal/i.test(await text(".eq-t .nm")) && (await files()) === 37, String(await files()));
+  await t.page.locator(".lo-area", { hasText: "billing-service" }).first().focus(); await t.page.keyboard.press("Enter"); await t.settle();
+  check("... Enter on a repository puts it in the middle and keeps the focus", (await text(".eq-t .nm")) === "billing-service" && (await t.focusedIn(".lo-area.sel")) && (await t.live(".eq")) === 1);
+  await t.page.selectOption(".eq-do select", { label: "TOOLS" }); await t.settle();
+  check("... the group is changed from its plate", (await t.live('.lo-group:has(.lo-hd:has-text("TOOLS")) .lo-area:has-text("billing-service")')) === 2);
+  await t.page.locator(".lo-area", { hasText: "billing-service" }).first().dragTo(t.page.locator('.lo-hd:has-text("SERVICES")').first()); await t.settle();
+  check("... and by dragging it onto a group", (await t.live('.lo-group:has(.lo-hd:has-text("SERVICES")) .lo-area:has-text("billing-service")')) === 2);
+  await t.page.click(".lo-area >> nth=0"); await t.settle();
+  await t.page.click('.eq .hf-open:text-is("settings.json")'); await t.settle();
+  const shown = await text(".hview .hraw");
+  check("... a settings file is shown without its secrets", shown.includes("DEMO_TOKEN") && !/demo-value/.test(shown), shown);
+  await t.page.fill(".arc-head .arc-q", "review"); await t.settle();
+  check("... a search shows every area that matches", (await t.live(".eq")) > 10, String(await t.live(".eq")));
+  await t.page.fill(".arc-head .arc-q", ""); await t.settle();
+  await t.page.setViewportSize({ width: 1100, height: 700 }); await t.settle();
+  const row = t.page.locator('.eq .hf-open:text-is("deploy")').first(), seen = (sel) => t.page.locator(sel).first().isVisible();
+  if (!(await row.isVisible())) { await t.page.click(".lo-back button"); await t.settle(); }
+  await row.focus(); await t.page.keyboard.press("Enter"); await t.settle();
+  check("loadout, narrow: a file opens where its area was, the way back has the focus", (await seen(".hview")) && !(await seen(".lo-board")) && (await t.focusedIn(".lo-back")));
+  await t.page.keyboard.press("Enter"); await t.settle();
+  check("... and returns to its row", !(await seen(".hview")) && (await t.focusedIn('.hf[data-path$="skills/deploy/SKILL.md"]')));
 });
 
 // ARCHIVES: a run is shown whole by the pointer and by the keyboard, one at a time; an action in the row does not choose it.
@@ -1647,7 +1674,7 @@ await run("markdown-chat", talk([line("user", "u1", "show it", 0), line("assista
 const inLoadout = (text, look) => [{ storage: TERM, init: inPlace(`(cmd) => cmd === "harness_read" ? ${JSON.stringify(text)} : undefined`) }, async (t) => {
   const at = t.page.url();
   await t.page.click('.titlebar .vtab:has-text("LOADOUT")'); await t.settle();
-  await t.page.click('.ss.hf:has-text("deploy")'); await t.settle();
+  await t.page.click('.hf:has-text("deploy")'); await t.settle();
   await look(t, at);
 }];
 await run("markdown-loadout-ordinary", ...inLoadout(PLAIN, async (t) => { const got = await htmlOf(t, ".hmd"); check("markdown in LOADOUT: drawn as in the chat", got === PLAIN_HTML, got); }));
