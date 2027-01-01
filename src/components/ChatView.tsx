@@ -1365,11 +1365,12 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
   // A message's own actions are drawn when the pointer or the keyboard first comes to it: a long chat has one row of them per message.
   const [near, setNear] = createSignal(NO_HOVER);
   const come = () => setNear(true);
+  const pen = () => (near() ? [<Icon name="action.edit" />, " "] : null);
   switch (it.kind) {
     case "user":
       return (
         <div class={`msg user${p.editing ? " editing" : ""}${p.answering ? " answering" : ""}`} onPointerOver={come} onFocusIn={come}><div class="bub">
-          <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class={near() ? "msg-edit" : "msg-edit is-far"} title={wording.comms.editHint} onClick={f()}><Show when={near()}><Icon name="action.edit" /> </Show>{wording.comms.pendingEdit}</span>}</Show><ReplyButton it={it} act={p.reply} on={p.answering} near={near()} /></div>
+          <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class={near() ? "msg-edit" : "msg-edit is-far"} title={wording.comms.editHint} onClick={f()}>{pen()}{wording.comms.pendingEdit}</span>}</Show><ReplyButton it={it} act={p.reply} on={p.answering} near={near()} /></div>
           <Show when={it.reply}>{(r) => <Quote of={r()} when={clock} />}</Show>
           <Show when={it.text}><div class="utext"><UserText text={it.text} /></div></Show>
           <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (hasMarks(src) ? <SentPicture src={src} /> : src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
@@ -1435,13 +1436,21 @@ const logSigns = () => {
   const ink = tokenValue("text-dim");
   return { "--g-done": iconPicture("state.done", tokenValue("success")), ...Object.fromEntries(LOG_SIGNS.map((n) => [signVar(n), iconPicture(n, ink)])) };
 };
-const Sign = (p: { name: IconKey; class?: string }) => <i class={p.class ? `sign ${p.class}` : "sign"} data-icon={p.name} style={`--g:var(${signVar(p.name)})`} />;
+const Sign = (p: { name: IconKey; class?: string }) => {
+  const name = p.name, art = signVar(name); // a row's sign does not change
+  return <i class={p.class ? `sign ${p.class}` : "sign"} data-icon={name} style={`--g:var(${art})`} />;
+};
 type StepState = "running" | "failed" | "done";
 const stepOf = (c: ToolCall): StepState => (c.result === undefined ? "running" : c.isError ? "failed" : "done");
-/** The right end of a step's line: how long it took, what came of it, when. */
-const StepEnd = (p: { state: StepState; ms?: number; ts: number; open: boolean }) => (
-  <><Show when={p.ms !== undefined}><span class="took">{fmtStep(p.ms!)}</span></Show><Show when={p.state !== "done"} fallback={<i class="sign ui-state" data-icon="state.done" style="--g:var(--g-done)" />}><StateIcon state={p.state} /></Show><span class="when">{clock(p.ts)}</span><Sign name="nav.fold" class={p.open ? "ui-fold is-open" : "ui-fold"} /></>
-);
+/**
+ * The right end of a step's line: how long it took, what came of it, when. Calls that changed are a new
+ * object and a new row, so all but `open` is said once: nothing watches it, and a long chat has hundreds of them.
+ */
+const stepEnd = (state: StepState, ms: number | undefined, ts: number, open: () => boolean): JSX.Element => [
+  ms === undefined ? null : <span class="took">{fmtStep(ms)}</span>,
+  state === "done" ? <i class="sign ui-state" data-icon="state.done" style="--g:var(--g-done)" /> : <StateIcon state={state} />,
+  <span class="when">{clock(ts)}</span>, <Sign name="nav.fold" class={open() ? "ui-fold is-open" : "ui-fold"} />,
+];
 
 /** A run of tool calls: two or more fold into one line (`31 STEPS · Bash ×24 · Write ×7`), keeping the
  *  call still running, or the last one when it failed, visible; click to open the list. */
@@ -1459,12 +1468,13 @@ function ToolRun(p: { calls: ToolCall[]; enter?: boolean }) {
   /** In view while the rest is folded: the step that runs, or the failure the run ended on. */
   const standing = () => { const r = running().slice(-1), last = p.calls[p.calls.length - 1]; return r.length ? r : last.isError ? [last] : []; };
   const took = () => { const end = Math.max(...p.calls.map((c) => c.end ?? 0)); return running().length || !end ? undefined : end - p.calls[0].ts; };
+  const end = () => stepEnd(running().length ? "running" : errors() ? "failed" : "done", took(), p.calls[0].ts, open);
   return (
     <div class={`msg tools${p.enter ? " msg-enter" : ""}`}>
       <Show when={p.calls.length > FOLD_AT} fallback={<For each={p.calls}>{(c) => <Tool c={c} />}</For>}>
         <button class={`step fold ui-row${errors() ? " is-error" : ""}`} aria-expanded={open()} onClick={() => { setUnfolded(true); setOpen(!open()); }}>
           <Sign name="nav.tasks" /><b>{p.calls.length} STEPS</b><span class="sum">{counts()}</span><Show when={errors()}>{(n) => <span class="bad">{n()} failed</span>}</Show>
-          <StepEnd state={running().length ? "running" : errors() ? "failed" : "done"} ms={took()} ts={p.calls[0].ts} open={open()} />
+          {end()}
         </button>
         <Show when={!open()}><For each={standing()}>{(c) => <Tool c={c} />}</For></Show>
         <Show when={unfolded()}><Reveal when={open()}><div class="steps"><For each={p.calls}>{(c) => <Tool c={c} />}</For></div></Reveal></Show>
@@ -1479,16 +1489,17 @@ function Tool(p: { c: ToolCall }) {
   const [open, setOpen] = createSignal(false);
   const [asked, setAsked] = createSignal(false); // what it got and gave is made when it is first asked for
   const c = p.c;
-  const state = () => stepOf(c);
+  const end = stepEnd(stepOf(c), c.end === undefined ? undefined : c.end - c.ts, c.ts, open);
   const result = () => { const r = c.result ?? ""; return hasMarks(r) ? r : r.slice(0, 20_000); };
-  const cause = () => (c.isError ? withoutMarks(c.result ?? "").trim().slice(0, MOST_CAUSE) : "");
+  const cause = c.isError ? withoutMarks(c.result ?? "").trim().slice(0, MOST_CAUSE) : "";
+  const why = cause ? <Show when={!open()}><div class="tool-why">{cause}</div></Show> : null;
   return (
     <div class={`tool${c.isError ? " err" : ""}`}>
       <button class={`step tool-head ui-row${c.isError ? " is-error" : ""}`} aria-expanded={open()} title={c.summary} onClick={() => { setAsked(true); setOpen(!open()); }}>
         <Sign name={STEP_ICON[c.name] ?? "nav.quickhacks"} /><b>{c.name}</b><span class="sum">{c.summary}</span>
-        <StepEnd state={state()} ms={c.end === undefined ? undefined : c.end - c.ts} ts={c.ts} open={open()} />
+        {end}
       </button>
-      <Show when={!open() && cause()}>{(w) => <div class="tool-why">{w()}</div>}</Show>
+      {why}
       <Show when={asked()}><Reveal when={open()}>
         <pre class="tool-io"><Pieces text={JSON.stringify(c.input, null, 2) ?? ""} onZoom={setZoom} /></pre>
         <Show when={c.result !== undefined}><pre class="tool-io out"><Pieces text={result() || "(empty)"} onZoom={setZoom} /></pre></Show>

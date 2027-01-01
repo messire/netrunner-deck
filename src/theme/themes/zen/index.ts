@@ -298,6 +298,10 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     // chat: soft ink fills, no hard rims
     "chat-agent-rim": "transparent",
     "chat-agent-fill": a(dark ? "paper-1" : "paper-field", ".72"),
+    "chat-report-edge": p("indigo-ink"),
+    "chat-report-rim": "transparent",
+    "chat-report-fill": a(dark ? "paper-1" : "paper-field", ".72"),
+    "chat-report-task": p("ink"),
     "chat-user-rim": "transparent",
     "chat-user-fill": a("umber", dark ? ".14" : ".13"),
     "chat-tool-rim": a("rule-stroke", ".35"),

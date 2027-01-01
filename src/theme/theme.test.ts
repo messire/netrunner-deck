@@ -319,6 +319,7 @@ describe("contrast", () => {
       check("key-cap-ink", "key-cap-fill");
       check("panel-title-ink", "panel-head-fill");
       check("text-default", "chat-agent-fill");
+      for (const t of ["text-default", "chat-report-edge", "chat-report-task"] as const) check(t, "chat-report-fill");
       check("text-default", "chat-user-fill");
       check("line-field", "surface-field", 3);
       // Non-text marks against the panels they sit on (WCAG 1.4.11).

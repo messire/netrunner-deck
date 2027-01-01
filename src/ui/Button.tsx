@@ -27,13 +27,15 @@ const classes = (p: { variant?: ButtonVariant; size?: ControlSize; armed?: boole
 /** The app's button: a native one, so events, keys, title and aria pass through. `class` is for placement only. */
 export function Button(props: ButtonProps) {
   const [own, rest] = splitProps(props, ["variant", "size", "icon", "keyName", "confirm", "armed", "plain", "class", "children"]);
+  // One choice, not a `<Show>` in a `<Show>`: a long chat has hundreds of buttons, and each `<Show>` keeps its own computations (#247).
+  const label = () => (own.confirm
+    ? <span class="ui-arm"><span classList={{ "is-off": !!own.armed }}>{own.children}</span><span classList={{ "is-off": !own.armed }}>{own.confirm}</span></span>
+    : own.plain ? own.children : <span class="ui-tx">{own.children}</span>);
   return (
     <button type="button" aria-keyshortcuts={own.keyName?.replace("Esc", "Escape").replace("Ctrl+", "Control+")} {...rest} class={classes(own)}>
       <Show when={own.keyName}>{(k) => <kbd class="ui-kbd" aria-hidden="true">{k()}</kbd>}</Show>
       <Show when={own.icon}><span class="ui-ico" aria-hidden="true">{own.icon}</span></Show>
-      <Show when={own.confirm} fallback={<Show when={!own.plain} fallback={own.children}><span class="ui-tx">{own.children}</span></Show>}>
-        <span class="ui-arm"><span classList={{ "is-off": !!own.armed }}>{own.children}</span><span classList={{ "is-off": !own.armed }}>{own.confirm}</span></span>
-      </Show>
+      {label()}
     </button>
   );
 }
