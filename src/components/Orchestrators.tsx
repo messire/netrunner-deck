@@ -9,7 +9,7 @@ import {
 } from "../orchestra";
 import { chatState, lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, FoldIcon, Icon, Notice, RUN_STATE, ServerSection, StateIcon } from "../ui";
+import { Badge, Button, FoldIcon, Icon, Notice, RUN_STATE, RunMark, ServerSection, StateIcon } from "../ui";
 import { CellGrid, Legend, spoken, type About, type RunTip } from "./Cells";
 
 /** How far what is shown of a node can be trusted: a short mark and the whole of it. */
@@ -190,7 +190,7 @@ function ChatRow(q: { c: Chat; p: Props; chats: ReadonlyMap<string, Chat> }) {
            onClick={() => q.p.onSelectPane(q.c.id)} onContextMenu={(e) => { e.preventDefault(); q.p.onPaneMenu(e, q.c.pane); }}>
         <button type="button" class="nm rn" aria-label={spoken(about())} aria-current={q.c.id === q.p.selectedPane ? "true" : undefined} {...q.p.tip.handlers(about)}>{q.c.label}</button>
       </div>
-      <span class="ss-st" title={chatState(q.c.state)}><StateIcon state={RUN_STATE[q.c.state]} pulse={q.c.state === "input"} /></span>
+      <span class="ss-st" title={chatState(q.c.state)}><RunMark state={RUN_STATE[q.c.state]} pulse={q.c.state === "input"} /></span>
     </div>
   );
 }
@@ -221,12 +221,12 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
                   onClick={(e) => { if (q.k.chat) p.onSelectPane(q.k.chat.id); else toggle(e); }}>{name()}</button>
           <Show when={alarm() > 0}>
             <button class="oc-alarm" title={wording.sidebar.orchestra.attention(alarm())} aria-expanded={problemsOnly() || open()}
-                    onClick={(e) => { e.stopPropagation(); if (!open()) setProblemsOnly(!problemsOnly()); }}><StateIcon state={counts().input ? "input" : "failed"} /><b>{alarm()}</b></button>
+                    onClick={(e) => { e.stopPropagation(); if (!open()) setProblemsOnly(!problemsOnly()); }}><RunMark state={counts().input ? "input" : "failed"} /><b>{alarm()}</b></button>
           </Show>
           <span class="oc-cnt" title={wording.sidebar.orchestra.progress(counts().run, counts().total)}>{counts().run}/{counts().total}</span>
         </div>
         <Show when={q.k.chat} fallback={<span class="ss-st" aria-hidden="true" />}>
-          <span class="ss-st" title={chatState(q.k.chat!.state)}><StateIcon state={RUN_STATE[q.k.chat!.state]} pulse={q.k.chat!.state === "input"} /></span>
+          <span class="ss-st" title={chatState(q.k.chat!.state)}><RunMark state={RUN_STATE[q.k.chat!.state]} pulse={q.k.chat!.state === "input"} /></span>
         </Show>
       </div>
       <Reveal when={open()}>
@@ -283,7 +283,7 @@ function ProblemList(q: { tip: RunTip; items: Chat[]; chats: ReadonlyMap<string,
           const about = () => aboutChat(c(), q.chats);
           return (
             <button class={`oc-prob ui-row ${c().id === q.selected ? "sel" : ""}`} aria-label={spoken(about())} {...q.tip.handlers(about)} onClick={() => q.onSelect(c().id)}>
-              <StateIcon state={RUN_STATE[c().state]} />
+              <RunMark state={RUN_STATE[c().state]} />
               <span class="nm">{shortPath(c())}</span>
             </button>
           );

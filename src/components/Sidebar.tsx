@@ -11,7 +11,7 @@ import {
 } from "../tree";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, FoldIcon, Icon, InlineEdit, QuotaBar, QuotaEnso, RegionHead, RUN_STATE, ServerSection, StateIcon } from "../ui";
+import { Badge, FoldIcon, Icon, InlineEdit, QuotaBar, QuotaEnso, RegionHead, RUN_STATE, RunMark, ServerSection } from "../ui";
 import { effectOn, tokenValue } from "../theme/engine";
 import type { StateName } from "../theme/icons";
 import Orchestrators, { AddButton, ServerMark, type MainRetry, type NodeNote, type OrchestraSection } from "./Orchestrators";
@@ -270,7 +270,7 @@ export default function Sidebar(p: Props) {
           <button type="button" class={`nm rn ${shell() ? "sh" : ""}`} aria-label={spoken(about())} aria-current={q.s.id === p.selectedPane ? "true" : undefined} {...tip.handlers(about)}>{name()}</button>
           <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => p.onSplit(q.s.id))}><Icon name="action.add" /></button>
         </div>
-        <span class="ss-st" title={word()}><StateIcon state={mark()} pulse={q.s.status === "blocked"} /></span>
+        <span class="ss-st" title={word()}><RunMark state={mark()} pulse={q.s.status === "blocked"} /></span>
       </div>
     );
   };
@@ -289,7 +289,7 @@ export default function Sidebar(p: Props) {
           <span class="kd">{q.t.sessions.length}</span>
           <button class="tg" title={isOpen(q.t) ? "collapse" : "expand"} onClick={(e) => toggle(q.t, e)}><FoldIcon open={isOpen(q.t)} /></button>
         </div>
-        <span class="ss-st" title={word()}><StateIcon state={mark()} pulse={q.t.status === "blocked"} /></span>
+        <span class="ss-st" title={word()}><RunMark state={mark()} pulse={q.t.status === "blocked"} /></span>
       </div>
       <Reveal when={isOpen(q.t)}>
         <div class="ss-kids"><Rows each={q.t.sessions}>{(s) => <Reveal when={shows(q.m, s())}><SessionRow s={s()} level="pane" tab={q.t.tab} /></Reveal>}</Rows></div>
@@ -396,7 +396,7 @@ export default function Sidebar(p: Props) {
               return (
                 <div class={`row ui-row is-attention ${w().id === p.selectedPane ? "sel" : ""}`} onClick={() => p.onSelectPane(w().id)}
                      onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, w().session.pane); }}>
-                  <StateIcon state="input" />
+                  <RunMark state="input" />
                   <button type="button" class="nm rn" aria-label={spoken(about())} {...tip.handlers(about)}><span class="path">{w().path.slice(0, at())}</span>{w().path.slice(at())}</button>
                 </div>
               );

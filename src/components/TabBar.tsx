@@ -4,7 +4,7 @@ import Glitch from "./Glitch";
 import { kept } from "../kept";
 import { revealAt } from "../nav";
 import { stateOf } from "../orchestra";
-import { choiceAfter, focusSoon, Icon, RUN_STATE, StateIcon } from "../ui";
+import { choiceAfter, focusSoon, Icon, RUN_STATE, RunMark } from "../ui";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 
@@ -162,7 +162,7 @@ export default function TabBar(p: {
               onFocus={() => setFocused(t.tab_id)} onBlur={() => setFocused(null)}
               onClick={(e) => { if (e.detail > 0) letGo(e); if (t.pane) p.onSelectPane(t.pane); }}
               onContextMenu={(e) => menu(e, t.tab_id)}>
-              <i class="tab-seal" aria-hidden="true" /><Show when={t.on} fallback={<StateIcon state={markOf(t.status)} />}><Icon name={`state.${markOf(t.status)}`} /></Show><span class="tab-n"><Show when={t.agent}><span class="tab-a">{t.agent}</span><span class="tab-sep"> · </span></Show><span class="tab-w">{t.name.toUpperCase()}</span></span>
+              <i class="tab-seal" aria-hidden="true" /><RunMark state={markOf(t.status)} plain={t.on} /><span class="tab-n"><Show when={t.agent}><span class="tab-a">{t.agent}</span><span class="tab-sep"> · </span></Show><span class="tab-w">{t.name.toUpperCase()}</span></span>
             </button>
           );
         }}</For>
@@ -175,7 +175,7 @@ export default function TabBar(p: {
       <div class="tab-nav" ref={nav}>
         <Show when={p.offer}>{(o) => (
           <span class={`nav-offer ${o().kind}`}>
-            <button class="nav-b" title={wording.nav.offerHint(o().name)} aria-label={wording.nav.offerHint(o().name)} onClick={() => p.onOffer(o().pane)}><StateIcon state={o().kind === "request" ? "input" : "done"} /><span class="nm">{o().name}</span><Icon name="action.right" /></button>
+            <button class="nav-b" title={wording.nav.offerHint(o().name)} aria-label={wording.nav.offerHint(o().name)} onClick={() => p.onOffer(o().pane)}><RunMark state={o().kind === "request" ? "input" : "done"} /><span class="nm">{o().name}</span><Icon name="action.right" /></button>
             <button class="nav-b x" title={wording.nav.dropOffer} aria-label={wording.nav.dropOffer} onClick={(e) => { p.onDropOffer(); if (e.detail === 0) focusSoon(() => els.get(active() ?? "")); }}><Icon name="action.close" /></button>
           </span>
         )}</Show>
@@ -198,7 +198,7 @@ export function Pulse(p: { tree?: Tree }) {
   });
   return (
     <span class="pulse-strip r" title={`${wording.title.pulse} · ${pulse().each[0].n}/${pulse().all}`} data-tauri-drag-region>
-      <Index each={pulse().each}>{(x) => <Show when={x().n}><StateIcon state={x().state} />{x().n}</Show>}</Index>
+      <Index each={pulse().each}>{(x) => <Show when={x().n}><RunMark state={x().state} />{x().n}</Show>}</Index>
     </span>
   );
 }

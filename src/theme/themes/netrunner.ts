@@ -8,7 +8,7 @@
  * Chrome blends gradient stops of `rgb(r g b / a)` in another colour space,
  * which moves anti-aliased edges by one level.
  */
-import { iconSet } from "../icons";
+import { CHAMFERED, iconSet } from "../icons";
 import { quickhackArt } from "../quickhackIcons";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../contract";
 import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../shared";
@@ -334,6 +334,12 @@ const tokens: Tokens = {
   ...DECK_TYPE,
   ...DECK_PAGE,
   ...NO_BRUSH,
+  // a run's mark is a chamfered square in the tree's own colours; the map's ring runs close round it
+  "run-mark-working": p("red-500"),
+  "run-mark-idle": p("teal-500"),
+  "cell-frame-weight": "0",
+  "cell-ring": "16px",
+  "cell-ring-cut": "5.2px",
   // level 1: a thin ruby contour, one corner cut, a short thick piece at the top right, the title on a wine ledge with hatching after it
   "panel-inset": "6px",
   "panel-gap": "8px",
@@ -387,6 +393,6 @@ const dark: ThemeVariant = {
 const quickhacks = quickhackArt("chip", (name) => new URL(`../../assets/quickhacks/netrunner/${name}.svg`, import.meta.url).href);
 
 /** Square ends and sharp corners, the line of a display. */
-const icons = iconSet({ weight: 1.5, cap: "square", join: "miter" });
+const icons = { ...iconSet({ weight: 1.5, cap: "square", join: "miter" }), runs: CHAMFERED };
 
 export const netrunner: ThemeFamily = { id: "netrunner", name: "Netrunner", quickhacks, icons, variants: { dark } };

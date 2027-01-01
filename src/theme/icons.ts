@@ -137,7 +137,21 @@ export interface IconArt {
   cap: "butt" | "round" | "square";
   join: "miter" | "round";
   drawings: Readonly<Record<IconKey, Drawing>>;
+  /** Its own marks for the state of a run (`RunMark`), 1px lines whatever the pen; a state without one shows its `state.*` sign. */
+  runs?: Readonly<Partial<Record<StateName, Drawing>>>;
 }
+
+/** A square with its lower right corner cut at 45°, and what stands in it: a run's state as a discrete indicator of a display (#257). */
+const PLATE = "M2 2H14V10L10 14H2Z", CONTOUR = "M2.5 2.5H13.5V9.8L9.8 13.5H2.5Z";
+export const CHAMFERED: NonNullable<IconArt["runs"]> = {
+  running: { fill: PLATE },
+  recent: { line: CONTOUR, fill: "M5 5H10V10H5Z" },
+  idle: { line: CONTOUR },
+  input: { fill: `${PLATE}M7 4H9V9H7ZM7 10H9V12H7Z` },
+  failed: { line: CONTOUR, fill: "M5.5 4.25L7.5 6.25L9.5 4.25L10.75 5.5L8.75 7.5L10.75 9.5L9.5 10.75L7.5 8.75L5.5 10.75L4.25 9.5L6.25 7.5L4.25 5.5Z" },
+  shell: { line: `${CONTOUR}M5 5.5L7 7.5L5 9.5M8 9.5H10` },
+  unknown: { line: "M2.5 5.5V2.5H5.5M10.5 2.5H13.5V5.5M5.5 13.5H2.5V10.5M6 8H10" },
+};
 
 /** The common outlines in a family's pen; `brush` redraws each, `own` replaces some. */
 export const iconSet = (pen: Omit<IconArt, "drawings">, own: Partial<Record<IconKey, Drawing>> = {}, brush: (d: Drawing) => Drawing = (d) => d): IconArt => ({

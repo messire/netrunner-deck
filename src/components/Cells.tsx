@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { Rows } from "../rows";
-import { createTip, StateIcon } from "../ui";
+import { createTip, RunMark } from "../ui";
 import type { StateName } from "../theme/icons";
 
 /** What is said of a run where only its name and its state fit: its tip, and its name for a screen reader. */
@@ -14,7 +14,7 @@ export type RunTip = ReturnType<typeof createRunTip>;
 export const runTipView = (tip: RunTip) => tip.view("right", (about) => (
   <div class="run-tip">
     <b>{about().name}</b>
-    <Show when={about().word}><span class="st"><Show when={about().state}>{(s) => <StateIcon state={s()} />}</Show>{about().word}</span></Show>
+    <Show when={about().word}><span class="st"><Show when={about().state}>{(s) => <RunMark state={s()} />}</Show>{about().word}</span></Show>
     <For each={linesOf(about())}>{(l) => <span>{l}</span>}</For>
   </div>
 ), ".side");
@@ -61,7 +61,7 @@ export function CellGrid(p: { cells: readonly Cell[]; /** Of them all, whatever 
                     aria-label={spoken(about())} aria-selected={c().id === p.selected} {...p.tip.handlers(about)}
                     onFocus={() => setAt(c().id)} onClick={() => p.onSelect(c().id)}
                     onContextMenu={(e) => { p.tip.hide(); if (p.onMenu) { e.preventDefault(); p.onMenu(e, c().id); } }}>
-              <StateIcon state={c().state} pulse={c().state === "input" && !dense()} />
+              <RunMark state={c().state} pulse={c().state === "input" && !dense()} />
             </button>
           );
         }}</Rows>
@@ -79,7 +79,7 @@ export function Legend<S extends string>(p: { items: LegendItem<S>[]; hint?: str
     <div class="cells-lg" title={p.hint}>
       <For each={shown()}>{(key) => {
         const item = createMemo<LegendItem<S>>((was) => p.items.find((x) => x.key === key) ?? was, p.items.find((x) => x.key === key)!);
-        const text = () => <><StateIcon state={item().state} /><b>{item().count}</b> {item().word}</>;
+        const text = () => <><RunMark state={item().state} /><b>{item().count}</b> {item().word}</>;
         return (
           <Show when={p.onPick} fallback={<span>{text()}</span>}>
             <button type="button" aria-pressed={p.picked === key} onClick={() => p.onPick!(p.picked === key ? null : key)}>{text()}</button>

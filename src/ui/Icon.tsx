@@ -47,6 +47,25 @@ export function StateIcon(p: { state: StateName; size?: IconSize; pulse?: boolea
   return <Icon name={`state.${p.state}`} size={p.size} class={["ui-state", `is-${p.state}`, p.pulse && "is-pulse", p.past && "is-past", p.class].filter(Boolean).join(" ")} />;
 }
 
+/**
+ * The state of a run (a session, a chat, a tab of them): the theme's own mark for it where it has one (`IconArt.runs`),
+ * else the common sign. Bots, tasks and links keep `StateIcon`. `plain`: in the ink of what it stands on.
+ */
+export function RunMark(p: { state: StateName; size?: IconSize; pulse?: boolean; plain?: boolean; class?: string }) {
+  const own = () => iconArt().runs?.[p.state];
+  const cls = () => [!p.plain && `ui-state is-${p.state}`, p.pulse && "is-pulse", p.class].filter(Boolean).join(" ");
+  return (
+    <Show when={own()} fallback={<Icon name={`state.${p.state}`} size={p.size} class={`ui-run ${cls()}`} />}>
+      {(d) => (
+        <svg class={`ui-icon ui-run ${cls()}`} data-icon={`run.${p.state}`} width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 16 16" aria-hidden="true">
+          <Show when={d().fill}>{(x) => <path class="ui-icon-f" d={x()} />}</Show>
+          <Show when={d().line}>{(x) => <path class="ui-icon-l" d={x()} stroke-width="1" vector-effect="non-scaling-stroke" />}</Show>
+        </svg>
+      )}
+    </Show>
+  );
+}
+
 /** The fold's chevron: to the right when closed, turned down when open. */
 export function FoldIcon(p: { open: boolean }) {
   return <Icon name="nav.fold" class={p.open ? "ui-fold is-open" : "ui-fold"} />;

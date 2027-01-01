@@ -206,8 +206,9 @@ export const TOKEN_GROUPS = {
    * it was (a glyph in the text, a clip-path arrow, a 1px rule, overlapping tabs, a framed dialog) and lets another family paint the same element:
    *
    * - `seal-ink` the ink of a family's seals;
+   * - a run's mark (`RunMark`): `run-mark-*` its colour at work and at rest;
    * - session map: `cell-frame-weight*` the cell's frame
-   *   at rest and on hover, `status-run-idle-label` and `status-run-blocked-label` the ink of those words;
+   *   at rest and on hover, `cell-ring` its size (`100%`: the cell's own; else a contour close round the mark) and `cell-ring-cut` its cut corner, `status-run-idle-label` and `status-run-blocked-label` the ink of those words;
    * - tabs: `tab-overlap` (negative: slanted tabs lie over each other), `tab-fill*`, `rule-tab`
    *   the stroke between two tabs;
    * - dialogs and the notices over the page: `dialog-frame`, `dialog-band` the bar at the left in the tone's colour (0: the sign
@@ -218,7 +219,8 @@ export const TOKEN_GROUPS = {
   mark: {
     "seal-ink": "color",
     "text-accent-on-tint": "color", "text-danger-on-tint": "color", "text-success-on-tint": "color", "text-warning-on-tint": "color",
-    "cell-frame-weight": "number",
+    "run-mark-working": "color", "run-mark-idle": "color",
+    "cell-frame-weight": "number", "cell-ring": "any", "cell-ring-cut": "length",
     "cell-frame-weight-hover": "number", "status-run-idle-label": "color", "status-run-blocked-label": "color",
     "tab-overlap": "length", "tab-fill": "color", "tab-fill-hover": "color", "rule-tab": "image", "rule-tab-width": "length",
     "dialog-frame": "color", "dialog-band": "length", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",

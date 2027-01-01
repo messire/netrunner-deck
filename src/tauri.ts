@@ -13,6 +13,7 @@ import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow as tauriWindow } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { chatScene } from "./standin-chat";
+import { runsScene } from "./standin-runs";
 import { reportsScene } from "./standin-reports";
 import { constructsScene } from "./standin-constructs";
 import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
@@ -276,6 +277,8 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     for (const [label, st] of [["CLEANUP", "idle"], ["REFACTORING", "working"], ["SCRATCH", "idle"]] as const) roles.push({ pane_id: chat(label, st, "w1"), main: false });
     (trial as { roles?: unknown[] }).roles = roles;
   }
+  // ?orchestra=runs: a working day's RUNS (src/standin-runs.ts).
+  if (q.get("orchestra") === "runs") runsScene(trial);
   // ?orchestra=reports (#58, #59, #63): a MAIN chat with its runs' reports (src/standin-reports.ts).
   const addChat = (n: number, label: string, status: string) => {
     trial.tabs.push({ tab_id: `w1:t${n}`, workspace_id: "w1", number: n, label, focused: false, pane_count: 1, agent_status: status });

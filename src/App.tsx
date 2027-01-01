@@ -1065,7 +1065,7 @@ export default function App() {
     const server = accountsServer();
     // Getters: the words are read where the palette shows them, so a lexicon switch or a chat's status keeps these entries.
     // (Of every chat and its status: only while it is shown.)
-    return (overlay() !== "palette" ? [] : commands(tree(), accounts.list()?.accounts ?? [], currentPane())).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, get keys() { return c.keys; }, get state() { return c.state; }, danger: c.danger, run: () => perform(c, server) }));
+    return (overlay() !== "palette" ? [] : commands(tree(), accounts.list()?.accounts ?? [], currentPane())).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, get keys() { return c.keys; }, get state() { return c.state; }, danger: c.danger, identity: c.do.kind === "switch", run: () => perform(c, server) }));
   });
   const accountItems = createMemo((): PaletteItem[] => {
     const server = accountsServer();

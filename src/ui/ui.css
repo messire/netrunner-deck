@@ -354,6 +354,9 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .ui-state:is(.is-stopped,.is-queued,.is-unknown){color:var(--text-muted)}
 /* What is over, or what is no longer seen: the sign steps back. */
 .ui-state.is-past{color:var(--text-dim)}
+/* A run's mark may have colours of its own. */
+.ui-run.is-running{color:var(--run-mark-working)}
+.ui-run.is-idle{color:var(--run-mark-idle)}
 .ui-state.is-pulse{animation:ui-state-blink var(--motion-blink)}
 @keyframes ui-state-blink{50%{opacity:.35}}
 .ui-outcome{display:inline-flex;align-items:center;gap:var(--space-1);color:var(--text-success);font:var(--size-meta) var(--font-mono)}
