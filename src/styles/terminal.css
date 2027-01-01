@@ -43,8 +43,8 @@
 .xterm .dlg{box-sizing:border-box;pointer-events:none;overflow:visible;position:absolute}
 /* The fill lies on the terminal's own ground, so a translucent fill (Zen) tints the page and never the border colour under it. */
 .xterm .dlg:before{content:"";position:absolute;inset:0 1px;background:linear-gradient(var(--bub),var(--bub)),var(--term-background)}
-.xterm .dlg-agent{--bub:var(--xterm-bubble-agent-fill);--bubb:var(--entity-agent);background:var(--bubb)}
-.xterm .dlg-user{--bub:var(--xterm-bubble-user-fill);--bubb:var(--entity-user);background:var(--bubb)}
+.xterm .dlg-agent{--bub:var(--xterm-bubble-agent-fill);--bubb:var(--term-dialogue-agent);background:var(--bubb)}
+.xterm .dlg-user{--bub:var(--xterm-bubble-user-fill);--bubb:var(--term-dialogue-user);background:var(--bubb)}
 .xterm .dlg-top,.xterm .dlg-only{clip-path:polygon(0 0,calc(100% - var(--cut-row)) 0,100% var(--cut-row),100% 100%,0 100%)}
 .xterm .dlg-top:before,.xterm .dlg-only:before{top:1px;clip-path:polygon(0 0,calc(100% - var(--cut-row)) 0,100% var(--cut-row),100% 100%,0 100%)}
 .xterm .dlg-bottom{clip-path:polygon(0 0,100% 0,100% 100%,var(--cut-row) 100%,0 calc(100% - var(--cut-row)))}

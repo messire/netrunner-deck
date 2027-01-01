@@ -1663,6 +1663,21 @@ await run("reply-closed", { storage: { "deck.selectedPane": "deck-server/try|w1:
   check("MAIN: the run was closed meanwhile: nothing goes anywhere, the answer stays with the reason", (await sent(t)).length === 0 && (await t.page.evaluate(() => window.__deckReplies.length)) === 0 && (await t.live(`${BAR} .re`)) === 1 && (await t.page.inputValue(INPUT)) === "to the run");
 });
 
+// COMMS (#237): steps are rows for the keyboard too, a failure says why at once, the head is one line and nothing hides in a narrow window.
+await run("chat-steps", { storage: CHAT, query: "?chat=talk" }, async (t) => {
+  const p = t.page, ANY = ".chat-log .step.fold";
+  await p.locator(ANY).first().focus(); await p.keyboard.press("Enter"); await t.settle(700);
+  check("steps: Enter on a group shows its steps, each with its time", (await p.getAttribute(ANY, "aria-expanded")) === "true" && (await t.live(".chat-log .steps .tool .took")) === 4);
+  await p.locator(".chat-log .steps .tool-head").first().focus(); await p.keyboard.press("Enter"); await t.settle(700);
+  check("steps: Enter on a step shows its input and output", (await t.live(".chat-log .steps .tool-io")) === 2);
+  check("steps: a failed one says why while it is folded", (await p.locator(".chat-log .tool.err .tool-why").innerText()).includes("TS2345"));
+});
+for (const lexicon of ["netrunner", "zen", "classic"]) await run(`chat-head-${lexicon}`, { storage: { ...CHAT, "deck.appearance": JSON.stringify({ v: 1, theme: lexicon, mode: "dark", lexicon }) }, query: "?chat=talk,hold" }, async (t) => {
+  await t.page.setViewportSize({ width: 1100, height: 700 }); await t.settle(1500);
+  const h = await t.page.evaluate(() => { const th = document.querySelector(".chat .th"), b = th.getBoundingClientRect(), all = [...th.querySelectorAll("button")].map((x) => x.getBoundingClientRect()); return { height: b.height, out: all.filter((x) => x.right > b.right || x.left < b.left || x.width < 24).length, tops: new Set(all.map((x) => Math.round(x.top))).size, names: [...th.querySelectorAll("button")].every((x) => x.getAttribute("aria-label") || x.innerText.trim()) }; });
+  check(`chat head at 1100 with the dock open (${lexicon}): one line, every control inside it and named`, h.height <= 34 && !h.out && h.tops === 1 && h.names, JSON.stringify(h));
+});
+
 // What an agent wrote or a repository holds is drawn inside its block: it changes nothing around it and leads nowhere (#181).
 const PLAIN = "- [x] done\n- [ ] open\n\n| a | b |\n|:-:|--:|\n| 1 | 2 |\n\n```ts\nlet a = 1;\n```\n\n<details><summary>more</summary>words</details>\n\nline one\nline two [link](https://example.com/a \"t\")";
 const PLAIN_HTML = '<ul> <li><input checked="" disabled="" type="checkbox"> done</li> <li><input disabled="" type="checkbox"> open</li> </ul> <table> <thead> <tr> <th align="center">a</th> <th align="right">b</th> </tr> </thead> <tbody><tr> <td align="center">1</td> <td align="right">2</td> </tr> </tbody></table> <pre><code class="language-ts">let a = 1; </code></pre> <details><summary>more</summary>words</details> <p>line one<br>line two <a href="https://example.com/a" title="t">link</a></p>';

@@ -255,9 +255,10 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .cm-opt .lb{min-width:0;overflow-wrap:anywhere}
 /* chat text: as large as the chat's other small text, never a label's size */
 .cm-opt .hint{display:block;color:var(--text-muted);font-size:var(--size-code)}
-/* The options of a question in the chat (ActionCard): a contour each, the question's colour under the pointer. */
-.chat-menu .cm-opt{--ui-line:var(--line-divider)}
-.chat-menu .cm-opt:is(:hover,[data-force~=hover]):not(:disabled){--ui-line:var(--chat-question);--ui-fill:var(--chat-question-bg-hover)}
+/* The options of a question in the chat (ActionCard): rows of the card, the question's colour under the pointer; the hint goes on in the line. */
+.chat-menu .cm-opt:not(.cur){--ui-line:transparent;--ui-fill:transparent}
+.chat-menu .cm-opt .hint{display:inline;margin-left:var(--space-2)}
+.chat-menu .cm-opt:is(:hover,[data-force~=hover]):not(:disabled,.cur){--ui-line:var(--chat-question);--ui-fill:var(--chat-question-bg-hover)}
 .chat-menu .cm-opt.cur{--ui-line:var(--row-line-selected);--ui-edge:var(--row-edge)}
 .cm-opt:disabled{opacity:var(--opacity-disabled);cursor:default}
 

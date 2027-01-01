@@ -140,21 +140,21 @@ groups. The kind is `color` unless shown.
 | line | 11 | `line-default`, `line-subtle`, `line-field`, `line-accent`, `line-quiet`, `line-brand`, `line-highlight`, `line-muted`, `line-frame`, `line-frame-hover`, `line-selected` |
 | accent | 10 | `accent-primary`, `accent-brand`, `accent-highlight`, `danger`, `danger-bg`, `warning`, `warning-bg`, `success`, `info`, `attention` |
 | interactive | 18 | `interactive-hover-bg`, `interactive-hover-bg-soft`, `interactive-hover-bg-faint`, `interactive-hover-chrome`, `interactive-hover-mix`, `interactive-press-mix`, `focus-ring`, `focus-field`, `focus-field-attention`, `selected-marker`, `checked-on`, `checked-off`, `check-accent`, `invalid`, `selection-text-bg`, `scrollbar-thumb`, `scrollbar-thumb-hover`, `opacity-disabled` (number) |
-| status | 45 | `status-run-working`, `status-run-working-soft`, `status-run-blocked`, `status-run-blocked-emphasis`, `status-run-idle-soft`, `status-run-recent`, `status-run-shell`, `status-daemon-running`, `status-daemon-done`, `status-daemon-failed`, `status-daemon-stopped`, `status-daemon-default`, `status-link-online`, `status-link-connecting`, `status-link-degraded`, `status-link-offline`, `status-link-off`, `status-link-new`, `status-quota-q0`, `status-quota-q1`, `status-quota-q2`, `status-quota-q3`, `quota-segment-off`, `status-sync-conflict`, `status-sync-here`, `status-sync-there`, `status-sync-new`, `status-sync-deleted`, `status-sync-same`, `status-sync-summary`, `status-step-default`, `status-step-running`, `status-step-error`, `status-update-default`, `status-update-pending`, `status-update-restored`, `status-update-failed`, `status-git-behind`, `status-git-ahead`, `status-archive-active`, `status-archive-restored`, `status-archive-failed`, `status-archive-pending`, `status-file-uploading`, `status-file-error` |
+| status | 43 | `status-run-working`, `status-run-working-soft`, `status-run-blocked`, `status-run-blocked-emphasis`, `status-run-idle-soft`, `status-run-recent`, `status-run-shell`, `status-daemon-running`, `status-daemon-done`, `status-daemon-failed`, `status-daemon-stopped`, `status-daemon-default`, `status-link-online`, `status-link-connecting`, `status-link-degraded`, `status-link-offline`, `status-link-off`, `status-link-new`, `status-quota-q0`, `status-quota-q1`, `status-quota-q2`, `status-quota-q3`, `quota-segment-off`, `status-sync-conflict`, `status-sync-here`, `status-sync-there`, `status-sync-new`, `status-sync-deleted`, `status-sync-same`, `status-sync-summary`, `status-step-running`, `status-update-default`, `status-update-pending`, `status-update-restored`, `status-update-failed`, `status-git-behind`, `status-git-ahead`, `status-archive-active`, `status-archive-restored`, `status-archive-failed`, `status-archive-pending`, `status-file-uploading`, `status-file-error` |
 | entity | 11 | `entity-repo`, `entity-worktree`, `entity-session`, `entity-pane`, `entity-shell`, `entity-personal`, `entity-agent`, `entity-user`, `entity-branch`, `entity-skill`, `entity-command` |
 | typography | 19 | `font-display` (font), `font-text` (font), `font-mono` (font), `font-fault` (font), `weight-display` (number), `case-display` (keyword), `weight-medium` (number), `weight-strong` (number), `weight-control` (number), `weight-heavy` (number), `weight-extra` (number), `weight-black` (number), `tracking-fine` (length), `tracking-meta` (length), `tracking-control` (length), `tracking-label` (length), `tracking-heading` (length), `tracking-display` (length), `tracking-wide` (length) |
 | geometry | 7 | `border-hairline` (length), `border-marker` (length), `border-bar` (length), `radius-inline` (length), `radius-block` (length), `radius-tile` (length), `radius-media` (length) |
 | elevation | 7 | `shadow-menu` (shadow), `shadow-dialog` (shadow), `shadow-popover` (shadow), `shadow-badge` (shadow), `glow-accent-soft`, `glow-media`, `glow-brand` |
 | tree | 1 | `run-fill-selected` (paint) |
 | panels | 6 | `command-card-line`, `command-card-line-personal`, `drop-target-fill`, `tag-fill`, `tag-line`, `tag-count` |
-| chat | 26 | `chat-agent-rim`, `chat-agent-fill`, `chat-user-rim`, `chat-user-fill`, `chat-tool-rim`, `chat-tool-fill`, `chat-compact-fill`, `chat-question`, `chat-question-bg`, `chat-question-bg-hover`, `chat-blocked-bg`, `chat-prompt`, `chat-thumb-line`, `chat-chip-line`, `chat-badge-line`, `code-inline-bg`, `code-inline-line`, `composer-code-mark`, `composer-field` (any), `composer-code-ring`, `diff-add-text`, `diff-add-bg`, `diff-del-text`, `diff-del-bg`, `xterm-bubble-agent-fill`, `xterm-bubble-user-fill` |
+| chat | 25 | `chat-agent-rim`, `chat-agent-fill`, `chat-user-rim`, `chat-user-fill`, `chat-tool-rim`, `chat-tool-fill`, `chat-question`, `chat-question-bg`, `chat-question-bg-hover`, `chat-blocked-bg`, `chat-prompt`, `chat-thumb-line`, `chat-chip-line`, `chat-badge-line`, `code-inline-bg`, `code-inline-line`, `composer-code-mark`, `composer-field` (any), `composer-code-ring`, `diff-add-text`, `diff-add-bg`, `diff-del-text`, `diff-del-bg`, `xterm-bubble-agent-fill`, `xterm-bubble-user-fill` |
 | terminal | 27 | `term-background`, `term-foreground`, `term-cursor`, `term-cursor-accent`, `term-selection`, `term-black`, `term-red`, `term-green`, `term-yellow`, `term-blue`, `term-magenta`, `term-cyan`, `term-white`, `term-bright-black`, `term-bright-red`, `term-bright-green`, `term-bright-yellow`, `term-bright-blue`, `term-bright-magenta`, `term-bright-cyan`, `term-bright-white`, `term-dialogue-user`, `term-dialogue-agent`, `term-composition-bg`, `term-composition-fg`, `term-font` (font), `term-min-contrast` (number) |
 | effects | 16 | `fx-channel-a`, `fx-channel-b`, `fx-slice-title`, `fx-slice-a`, `fx-slice-b`, `fx-slice-c`, `fx-flash`, `fx-void`, `fx-scan-light`, `fx-reveal-sweep` (paint), `fx-title-fringe` (shadow), `fx-title-fringe-hot` (shadow), `fx-slice-fringe` (shadow), `fx-scanlines` (image), `fx-scanlines-hot` (image), `fx-badge-glow` |
 | shape | 8 | `cut-control` (length), `cut-control-small` (length), `cut-row` (length), `cut-message` (length), `cut-state` (length), `cut-panel` (length), `slant-tab` (length), `slant-segment` (length) |
 | decoration | 5 | `backdrop-pattern` (image), `backdrop-side` (image), `backdrop-main` (image), `backdrop-aside` (image), `glyph-working` (image) |
 | type | 49 | `size-*` (length, 41 roles: text, message, document, heading, title, name, label, control, badge, field, meta, caption, micro, code, figure, glyph, markdown heading and code), `leading-*` (number, 9: body, field, message, message-dense, code, code-dense, diff, dense, loose) |
 | control | 12 | `control-height`, `control-height-compact`, `control-pad`, `control-pad-compact`, `control-gap`, `control-gap-compact`, `mark-height`, `mark-height-compact`, `mark-pad`, `mark-pad-compact`, `mark-gap`, `mark-gap-compact` (all length) |
-| brush | 31 | `mask-message` (any), `mask-message-rim` (any), `mask-step` (any), `mask-step-rim` (any), `mask-mark` (image), `mask-mark-frame` (image), `mask-segment` (image), `mask-segment-2` (image), `mask-segment-3` (image), `rule-side` (image), `rule-side-width` (length), `rule-bar` (image), `rule-bar-width` (length), `stroke-heading` (image), `stroke-heading-height` (length), `stroke-active` (image), `stroke-active-height` (length), `stroke-active-width` (length), `tab-current-fill` (paint), `tab-current-ink`, `view-current-fill` (paint), `view-current-ink`, `dock-current-fill` (paint), `dock-current-ink`, `chat-question-line`, `backdrop-side-place` (any), `backdrop-main-place` (any), `backdrop-aside-place` (any), `backdrop-aside-mist` (image), `backdrop-aside-mist-height` (length), `motion-blink` (any) |
+| brush | 28 | `mask-message-rim` (any), `mask-mark` (image), `mask-mark-frame` (image), `mask-segment` (image), `mask-segment-2` (image), `mask-segment-3` (image), `rule-side` (image), `rule-side-width` (length), `rule-bar` (image), `rule-bar-width` (length), `stroke-heading` (image), `stroke-heading-height` (length), `stroke-active` (image), `stroke-active-height` (length), `stroke-active-width` (length), `tab-current-fill` (paint), `tab-current-ink`, `view-current-fill` (paint), `view-current-ink`, `dock-current-fill` (paint), `dock-current-ink`, `chat-question-line`, `backdrop-side-place` (any), `backdrop-main-place` (any), `backdrop-aside-place` (any), `backdrop-aside-mist` (image), `backdrop-aside-mist-height` (length), `motion-blink` (any) |
 | mark | 21 | `seal-ink`, `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint`, `cell-frame-weight` (number), `cell-frame-weight-hover` (number), `status-run-idle-label`, `status-run-blocked-label`, `tab-overlap` (length), `tab-fill`, `tab-fill-hover`, `rule-tab` (image), `rule-tab-width` (length), `dialog-frame`, `dialog-band` (length), `dialog-paper` (paint), `mask-dialog` (any), `dialog-seal` (image), `dialog-seal-size` (length), `scroll-edge` (shadow) |
 | page | 11 | `bar-title` (length), `bar-tabs` (length), `bar-keys` (length), `row-tree` (length), `row-tree-gap` (length), `row-table` (length), `row-menu` (length), `space-1` (length), `space-2` (length), `space-3` (length), `space-4` (length) |
 | region | 27 | `panel-inset` (length), `panel-gap` (length), `panel-pad-x` (length), `panel-pad-bottom` (length), `panel-fill` (paint), `panel-mask` (any), `panel-line`, `panel-frame` (any), `panel-head-height` (length), `panel-head-line`, `panel-head-fill` (paint), `panel-title-fill`, `panel-title-ink`, `panel-title-slant` (length), `panel-title-pad` (length), `panel-hatch` (any), `panel-title-mask` (any), `panel-title-tail-mask` (any), `panel-title-grow` (number), `panel-title-tail` (length), `panel-title-font` (font), `panel-title-size` (length), `panel-title-weight` (number), `panel-seal-runs` (image), `panel-seal-identities` (image), `panel-seal-map` (image), `panel-seal-size` (length) |
@@ -196,8 +196,8 @@ What the groups are for:
   Plus daemons, links, quota zones `q0–q3`, sync (with `status-sync-summary` for
   a count over many files), steps, updates, git, archives, files.
 - **entity**: the kinds of thing Deck shows (repository, worktree, session,
-  pane, shell, agent, …). Chat bubbles in the terminal use `entity-agent` /
-  `entity-user` for their line, like the chat's own bars.
+  pane, shell, agent, …). `entity-agent` / `entity-user` are the names and the edges
+  of the chat's messages; an agent is never in the colour of success.
 - **typography**: three families, the display weight and case, a weight scale
   and a tracking scale ([Type and geometry](#type-and-geometry)).
 - **geometry**: border widths and radii that shape the style.
@@ -320,7 +320,7 @@ are `shape` tokens named by what they shape, a small scale:
 | `cut-panel` | 12px | 0 | level 1: regions, popups, dialogs, the palette |
 | `cut-row` | 5px | 0 | level 2: rows, notices |
 | `cut-control` / `-small` | 6 / 4px | 0 | Button, ChoiceGroup; compact ones, Tag, Badge |
-| `cut-message` | 8px | 0 | chat messages and steps |
+| `cut-message` | 8px | 0 | chat messages, cards that ask |
 | `cut-state` | 7px | 0 | a cell of the session map |
 | `slant-tab` | 10px | 0 | terminal tabs, view tabs |
 | `panel-title-slant` | (region) | 0 | the right edge of a region's ledge |
@@ -330,8 +330,8 @@ One cut per element, at its lower right, and one rule draws it: the contour in
 `ui.css` (`--ui-line`, `--ui-fill`, `--ui-cut`; [ui.md](ui.md#the-contour)). Its
 straight edges are a real border, so they stay whole at 125 %, and only the
 diagonal is a gradient. A cut of 0 draws no diagonal. Cut by rules of their own,
-with the same tokens: the chat's messages and steps (`--cut`, they carry masks), the
-map's cells (`.cell`), the agents' frames in
+with the same tokens: the chat's messages and the cards that ask (`--cut`, their edge carries a mask), the
+map's cells (`.cells b`), the agents' frames in
 the terminal (`.dlg-*`), the slanted tabs and segments; and the chip round a slot's
 icon (`.hk-ico.framed`), whose cut is its own size. Everything else with an edge is a
 part of `ui.css`.
@@ -363,8 +363,7 @@ the fixture spread it.
 
 | Slot | Laid on | Without brushwork |
 | --- | --- | --- |
-| `mask-message`, `mask-step` | the fill (`:after`) of chat bubbles; of tool and fold steps, compact notes. Whole `mask` values: Zen lays an even centre and a dry band along each edge, so the wash under the text is even | `none` |
-| `mask-message-rim`, `mask-step-rim` | the rim and side bar (`:before`) of the same: Zen keeps it to a broken line along the edges | `none` |
+| `mask-message-rim` | the edge and contour (`:before`) of chat messages and of cards that ask, apart from their fill: Zen draws the edge with a brush and no contour | `none` |
 | `mask-mark`, `mask-mark-frame` | state marks (dots, diamonds, matrix cells) and their frames | `none` |
 | `mask-segment`, `-2`, `-3` | each QuotaBar segment, the three shapes in turn by position: a print per segment, still fully on or off | `none` |
 | `rule-side` / `-width`, `rule-bar` / `-width` | `border-image` of the side panels' edges, the title bar, tab strip, view headers, key bar and composer | `none` / `0px`: the hairline border draws |
@@ -679,7 +678,7 @@ properties: `src/theme/terminal.ts` is the adapter.
   wrote. The only colour Deck itself writes into the buffer is the dialogue
   tint before the user's and the agent's framed text (`term-dialogue-*`); the
   frames are xterm decorations styled by CSS (`xterm-bubble-*-fill`,
-  `entity-agent` / `entity-user`).
+  their line in the tint itself).
 - `term-min-contrast` is xterm's `minimumContrastRatio`: a floor applied when
   a glyph is painted, the buffer is untouched. Netrunner and the fixture's
   dark mode keep `1` (off). The fixture's light mode uses `3`: a CLI picks its

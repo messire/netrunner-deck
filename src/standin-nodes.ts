@@ -232,7 +232,7 @@ export function historyScene(kind: string | null, session: string, grew: (len: n
     read: (from: number) => (kind === "elided" ? page(0, 5000, 5000, from ? [] : elided)
       : !from ? page(100_000, 200_000, 200_000, [user(1, "before the gap"), text(2, "The last message of the first page.")])
       : page(from >= 900_000 ? from : 700_000, 900_000, 900_000, from >= 900_000 ? [] : [text(8, "Much was written meanwhile; this is the newest page."), text(9, "Scroll back to load what is before it.")])),
-    before: (end: number) => { const n = Math.max(0, end - 100_000); return page(n, end, 900_000, [text(100 + n / 1000, `An older page, from ${n}.`)]); },
+    before: (end: number) => { const n = Math.max(0, end - 100_000); return page(n, end, 900_000, [text(100 + n / 1000, `An older page, from ${n}.\n\nWith a second paragraph,\n\nand a third.`)]); },
     part: (offset: number) => { const p = parts.get(offset); if (p === undefined) throw new Error("the file has changed"); return p; },
   };
 }

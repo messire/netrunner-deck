@@ -35,8 +35,7 @@ export const DECK_PAGE = {
 } as const satisfies Part;
 
 export const NO_BRUSH = {
-  "mask-message": "none", "mask-message-rim": "none", "mask-step": "none",
-  "mask-step-rim": "none", "mask-mark": "none", "mask-mark-frame": "none", "mask-segment": "none",
+  "mask-message-rim": "none", "mask-mark": "none", "mask-mark-frame": "none", "mask-segment": "none",
   "mask-segment-2": "none", "mask-segment-3": "none",
   "rule-side": "none", "rule-side-width": "0px", "rule-bar": "none", "rule-bar-width": "0px",
   "stroke-heading": "none", "stroke-heading-height": "0px", "stroke-active": "none", "stroke-active-height": "0px", "stroke-active-width": "100%",

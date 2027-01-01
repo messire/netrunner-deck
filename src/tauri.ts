@@ -12,6 +12,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow as tauriWindow } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { chatScene } from "./standin-chat";
 import { reportsScene } from "./standin-reports";
 import { constructsScene } from "./standin-constructs";
 import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
@@ -273,11 +274,14 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     (trial as { roles?: unknown[] }).roles = roles;
   }
   // ?orchestra=reports (#58, #59, #63): a MAIN chat with its runs' reports (src/standin-reports.ts).
-  const scene = q.get("orchestra") !== "reports" ? null : reportsScene(trial, (n, label, status) => {
+  const addChat = (n: number, label: string, status: string) => {
     trial.tabs.push({ tab_id: `w1:t${n}`, workspace_id: "w1", number: n, label, focused: false, pane_count: 1, agent_status: status });
     trial.panes.push({ pane_id: `w1:p${n}`, terminal_id: `t${n}`, workspace_id: "w1", tab_id: `w1:t${n}`, focused: false, cwd: "C:\\Temp\\scratch", agent: "deck-claude", agent_status: status });
     trial.agents.push({ terminal_id: `t${n}`, agent: "deck-claude", agent_status: status, workspace_id: "w1", tab_id: `w1:t${n}`, pane_id: `w1:p${n}`, focused: false });
-  }, emit);
+  };
+  // ?chat=talk|feed,hold…: a conversation with every kind of message and step (src/standin-chat.ts).
+  const talkScene = q.has("chat") ? chatScene(q.get("chat")!.split(","), trial, addChat) : null;
+  const scene = q.get("orchestra") === "reports" ? reportsScene(trial, addChat, emit) : talkScene;
   const loadScene = q.has("loadout") ? loadoutScene(q.get("loadout")!.split(",")) : null;
   if (loadScene) standGroups = loadoutGroups;
   const botScene = q.has("constructs") ? constructsScene(q.get("constructs")!) : null;
@@ -330,9 +334,10 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       commands: [{ name: "compact", description: "Clear history but keep a summary", argumentHint: "" }, { name: "review", description: "Review a pull request", argumentHint: "<pr>" }, { name: "init", description: "Create a CLAUDE.md", argumentHint: "" }],
       models: [{ value: "default", displayName: "Default (recommended)", description: "Opus for complex tasks" }, { value: "sonnet", displayName: "Sonnet", description: "Fast for everyday work" }, { value: "haiku", displayName: "Haiku", description: "Fastest" }] } } });
     agentEmit({ type: "system", subtype: "init", session_id: "fake-session", model: "claude-opus-5-5", permissionMode: "default" });
-    agentEmit({ type: "user", message: { role: "user", content: "pick a file and write hi into it" } });
+    if (!talkScene) agentEmit({ type: "user", message: { role: "user", content: "pick a file and write hi into it" } });
     // `?replay=20000`: as many lines at once, what a long session replays to a new window.
     for (let i = Number(q.get("replay") ?? 0); i > 0; i--) agentEmit({ type: "system", subtype: "status", session_id: "fake-session" });
+    if (talkScene) { talkScene.start(agentEmit, agentAsk, agentSay); return; }
     void agentSay("I'll ask which file you want first. ").then(() => agentAsk("q1", "AskUserQuestion", { questions: [{ question: "Which file should I write into?", header: "File", multiSelect: false, options: [{ label: "a.txt", description: "next to the README" }, { label: "b.txt", description: "in the scratch folder" }] }] }));
   };
   const agentCall = async (method: string, params: Record<string, unknown>) => {

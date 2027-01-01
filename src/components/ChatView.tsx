@@ -5,7 +5,7 @@ import { api, type HarnessRepo, type Tree } from "../api";
 import { slashCurrent, slashItems, slashMatches, slashQuery } from "../slash";
 import Think from "./Think";
 import { codeBody, codeSpans } from "../codespans";
-import { maybeSilent, spoken, ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, LEFT_OUT, readAgent, readUser, withQuotes, written, type ChatItem, type ChatState, type ReplyHead, type ToolCall } from "../transcript";
+import { maybeSilent, spoken, ChatBuilder, fmtDuration, fmtStep, meterText, parseLine, turnFooters, type Block, LEFT_OUT, readAgent, readUser, withQuotes, written, type ChatItem, type ChatState, type ReplyHead, type ToolCall } from "../transcript";
 import { hasMarks, piecesOf, wholeText, withoutMarks, type Elided } from "../elided";
 import { blankOf, createReads, isCancelled, joinOf, newestOf, readsOn, type ReadEnd } from "../pages";
 import { LatePicture, MdText, PartsProvider, Pieces, blobUrl, type Parts } from "./LeftOut";
@@ -30,6 +30,7 @@ import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
 import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip, Quote, authorOf, SentFiles } from "./RunReport";
 import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, reasonOf, repliesUnder, runsSeen, stillFailed, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type RunDoing, type RunFailures, type ShownReply, headOfReply, isLocal, messageId, quotable, quoteLine, type LocalReply, type ReportReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
+import type { IconKey } from "../theme/icons";
 import { wording } from "../lexicon/copy";
 import { ActionCard, Button, type ButtonVariant, CardActions, createTip, cursorAfter, Dialog, FoldIcon, Icon, KeyButton, Notice, Option, RUN_STATE, StateIcon } from "../ui";
 import { stateOf } from "../orchestra";
@@ -479,7 +480,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const header = () => {
     const x = pane();
     if (!x) return { title: p.paneId, where: "" };
-    const who = `${headless() ? "CLAUDE" : (x.display_agent ?? x.agent ?? "CLAUDE").toUpperCase()} · ${chat().title ?? x.label ?? x.title ?? ""}`;
+    const who = [headless() ? "CLAUDE" : (x.display_agent ?? x.agent ?? "CLAUDE").toUpperCase(), chat().title ?? x.label ?? x.title].filter(Boolean).join(" · ");
     const ws = p.tree?.workspaces.find((w) => w.workspace_id === x.workspace_id)?.label ?? x.workspace_id;
     return { title: who, where: `${ws} · ${x.cwd ?? ""}` };
   };
@@ -993,6 +994,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const agentMode = () => live()?.permissionMode ?? "default";
   const [modelMenu, setModelMenu] = createSignal(false);
   const [modeMenu, setModeMenu] = createSignal(false);
+  /** Its maker's name is the first to go where the line is narrow. */
+  const modelName = () => { const [, maker, name] = /^(CLAUDE-)?(.*)$/.exec((live()?.model ?? "MODEL").toUpperCase())!; return <><Show when={maker}><span class="ch-word">{maker}</span></Show>{name}</>; };
   const interrupt = async () => {
     const wasWorking = status() !== "idle", pane = p.paneId;
     try { await api.command(pane, "interrupt"); } catch (e) { failIn(pane, why(e)); return; }
@@ -1079,34 +1082,34 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       <Reveal as="veil" when={dropping()}><div class="chat-drop">DROP TO ATTACH</div></Reveal>
       <Reveal as="veil" when={zoom()}>{(src) => <div class="veil zoom" onClick={() => setZoom(null)}><img src={src()} /></div>}</Reveal>
       <div class="th">
-        <span><StateIcon state={RUN_STATE[stateOf(status(), false)]} /> {header().title}</span><span class="micro">{header().where}</span>
-        <span class={`micro right stat-${status()}`}>{runState(status())}{chat().pendingTools ? ` · ${wording.comms.tools(chat().pendingTools)}` : ""}</span>
+        <span class="ch-t" title={header().title}><span class="ch-s" title={runState(status())}><StateIcon state={RUN_STATE[stateOf(status(), false)]} /></span><span class="ch-n">{header().title}</span></span>
+        <span class="micro ch-w" title={header().where}>{header().where}</span>
         <Show when={!headless() && hint().status}><Button variant={MODE_VARIANT[mode().mode]} icon={<Icon name="action.mode" />} onClick={cycleMode} title="Claude Code permission mode · click = Shift+Tab (cycle)">{MODE_LABEL[mode().mode]}</Button></Show>
         <Show when={headless()}>
           <Button variant={MODE_VARIANT[agentMode()] ?? "quiet"} icon={<Icon name="action.mode" />} aria-haspopup="menu" aria-expanded={modeMenu()}
             onClick={() => { setModelMenu(false); setModeMenu(!modeMenu()); }} title={wording.comms.modeHint}>{MODE_TITLE[agentMode()] ?? agentMode().toUpperCase()} <FoldIcon open /></Button>
-          <Button aria-haspopup="menu" aria-expanded={modelMenu()} onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title={wording.comms.modelHint}>{(live()?.model ?? "MODEL").toUpperCase()} <FoldIcon open /></Button>
-          <Show when={status() !== "idle"}><Button icon={<Icon name="state.stopped" />} onClick={interrupt} title={wording.comms.abortHint}>{wording.comms.abort}</Button></Show>
+          <Button aria-haspopup="menu" aria-expanded={modelMenu()} onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title={`${wording.comms.modelHint}: ${live()?.model ?? "—"}`}>{modelName()} <FoldIcon open /></Button>
+          <Show when={status() !== "idle"}><Button icon={<Icon name="state.stopped" />} onClick={interrupt} aria-label={wording.comms.abort} title={wording.comms.abortHint}><span class="ch-word">{wording.comms.abort}</span></Button></Show>
         </Show>
         <Button variant={agentsRunning() ? "secondary" : "quiet"} aria-pressed={agentsOpen()} onClick={() => showDaemons(p.paneId, !agentsOpen())}
-          title={wording.comms.daemonsHint} icon={<Icon name="nav.daemons" />}>{wording.comms.daemons(agentsRunning(), agents().length)}</Button>
+          aria-label={wording.comms.daemons(agentsRunning(), agents().length)} title={wording.comms.daemonsHint} icon={<Icon name="nav.daemons" />}><span class="ch-word">{lexicon.sections.daemons} </span>{agentsRunning() ? `${agentsRunning()}/` : ""}{agents().length}</Button>
         <Show when={p.onTerminal}>{(t) => <Button title="raw terminal (prompts, menus, the CLI itself)" onClick={t()}>TERM</Button>}</Show>
       </div>
       <Reveal as="menu" when={headless() && modeMenu()}>
         <div class="model-pop mode-pop ui-pop is-scroll" onMouseLeave={() => setModeMenu(false)}>
           <For each={PERMISSION_MODES}>{(m) => (
-            <div class={`slash-it ui-row ${m === agentMode() ? "cur" : ""}`} onClick={() => { setModeMenu(false); void setAgent({ permission_mode: m }); }}>
+            <button class={`slash-it ui-row ${m === agentMode() ? "cur" : ""}`} onClick={() => { setModeMenu(false); void setAgent({ permission_mode: m }); }}>
               <span class="sn">{MODE_TITLE[m]}</span><span class="sd">{MODE_HINT[m]}</span>
-            </div>
+            </button>
           )}</For>
         </div>
       </Reveal>
       <Reveal as="menu" when={headless() && modelMenu()}>
         <div class="model-pop ui-pop is-scroll" onMouseLeave={() => setModelMenu(false)}>
           <For each={live()?.models ?? []} fallback={<div class="micro">{wording.comms.noModels}</div>}>{(m) => (
-            <div class="slash-it ui-row" onClick={() => { setModelMenu(false); void setAgent({ model: m.value === "default" ? null : m.value }); }}>
+            <button class="slash-it ui-row" onClick={() => { setModelMenu(false); void setAgent({ model: m.value === "default" ? null : m.value }); }}>
               <span class="sn">{m.displayName}</span><span class="sd">{m.description}</span>
-            </div>
+            </button>
           )}</For>
         </div>
       </Reveal>
@@ -1115,9 +1118,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         <div class={`chat-log${feed() ? " feed" : ""}`} ref={(el) => { scroller = el; el.addEventListener("load", followEnd, true); }} onScroll={onScroll}>
           <Show when={truncated()}><div class="chat-note chat-older">
             <Show when={!older()} fallback={<span>· loading {older() === "all" ? "the whole history" : "earlier messages"}… ·</span>}>
-              <span class="lnk" title="load the messages above (scrolling up does it too)" onClick={() => void loadOlder()}>↑ earlier messages</span>
+              <button class="lnk" title="load the messages above (scrolling up does it too)" onClick={() => void loadOlder()}><Icon name="action.up" /> earlier messages</button>
               <span> · </span>
-              <span class="lnk" title="load the whole conversation, from its first message" onClick={() => void loadOlder(true)}>from the start</span>
+              <button class="lnk" title="load the whole conversation, from its first message" onClick={() => void loadOlder(true)}>from the start</button>
             </Show>
           </div></Show>
           <Show when={blank() && !shown().length && !pend().length && !error() && !readError() && !streaming() && !questionKeys().length}><div class="chat-note chat-start">
@@ -1138,7 +1141,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               )}</Show>
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>
-                  <div class="turn-foot">※ {fmtDuration(f().ms)} · {wording.comms.turnComplete} {clock(f().end)}<Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
+                  <div class="turn-foot"><StateIcon state="done" /> {fmtDuration(f().ms)} · {wording.comms.turnComplete} <span class="when">{clock(f().end)}</span><Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
                 </Show>
               )}</Show>
               <For each={given().get(it.key) ?? []}>{(r) => <GivenReplyCard reply={r} title={report(r.event)?.title} when={clock(r.at)} words={(text) => <UserText text={text} />} />}</For>
@@ -1165,9 +1168,6 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               </Show>
             </div></div>
           )}</For>
-          <Show when={since() !== null}>
-            <div class="chat-working"><Think size={28} /> {hint().activity || wording.comms.executing} <span class="mono">({elapsed()}{chat().pendingTools ? ` · ${wording.comms.toolsMicro(chat().pendingTools)}` : ""})</span></div>
-          </Show>
           <Show when={headless()}>
             {p.signIn?.()}
             <For each={questionKeys()}>{(key) => {
@@ -1181,10 +1181,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               );
             }}</For>
             <Show when={live()?.host.state === "exited"}>
-              <div class="chat-note err">{wording.comms.exited(live()?.host.detail ?? "no detail")}</div>
+              <Fault>{wording.comms.exited(live()?.host.detail ?? "no detail")}</Fault>
             </Show>
-            <For each={notes()}>{(n) => <div class={`chat-note ${n.kind === "error" ? "err" : ""}`}>{n.text}</div>}</For>
-            <Show when={live()?.linkError}>{(e) => <div class="chat-note err">{wording.comms.linkLost(e())}</div>}</Show>
+            <For each={notes()}>{(n) => <Show when={n.kind === "error"} fallback={<div class="chat-note">{n.text}</div>}><Fault>{n.text}</Fault></Show>}</For>
+            <Show when={live()?.linkError}>{(e) => <Fault>{wording.comms.linkLost(e())}</Fault>}</Show>
             <Show when={!live()}><div class="chat-note">{wording.comms.connecting}</div></Show>
             <Show when={["old", "syncing"].includes(p.mark?.()?.kind ?? "") && p.mark?.()}>{(m) => <div class="chat-note">· {m().title} ·</div>}</Show>
           </Show>
@@ -1202,10 +1202,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               </ActionCard>
             )}
           </Show>
-          <Show when={readError()}>{(e) => <div class="chat-note err">{e()}</div>}</Show>
-          <Show when={error()}>{(e) => <div class="chat-note err">{e()}</div>}</Show>
+          <Show when={readError()}>{(e) => <Fault>{e()}</Fault>}</Show>
+          <Show when={error()}>{(e) => <Fault>{e()}</Fault>}</Show>
         </div>
-        <Show when={!atBottom()}><button class="chat-down" title={wording.nav.latestHint} onClick={toEnd}>↓ {wording.nav.latest}</button></Show>
+        <Show when={!atBottom()}><button class="chat-down" title={wording.nav.latestHint} onClick={toEnd}><Icon name="action.down" /> {wording.nav.latest}</button></Show>
+        <div class={`chat-state is-${status()}`}>
+          <span class="cs-st"><Show when={since() !== null} fallback={<><StateIcon state={RUN_STATE[stateOf(status(), false)]} /><b>{runState(status())}</b></>}>
+            <Think size={18} /><b>{hint().activity || wording.comms.executing}</b><span class="cs-n">{elapsed()}{chat().pendingTools ? ` · ${wording.comms.toolsMicro(chat().pendingTools)}` : ""}</span>
+          </Show></span>
+          <Show when={!replyTo()}><span class="cs-to" title={here()}><Icon name="action.right" /><span>{here()}</span></span></Show>
+          <span class="cs-keys"><b>Shift+Enter</b> newline · <b>↑↓</b> history · <Show when={!headless()}><b>Tab</b> take suggestion · </Show><b>Esc</b> {wording.comms.abortKey} · <b>Ctrl+V</b> image<Show when={headless()}> · <b>+</b> or drop · files</Show></span>
+          <Show when={mode().rest}>{(st) => <span class="cli-status" title="the CLI's status line">{st()}</span>}</Show>
+        </div>
         <Reveal when={pasted().length}>
           <div class="chat-pending">
             <For each={pasted()}>{(src, i) => (
@@ -1236,14 +1244,14 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </Notice>
         )}</For>
         <Show when={editing()}>{(e) => (
-          <div class="chat-editing chat-edit" role="status"><span><Icon name="action.edit" /> {wording.comms.editing}</span><span class="sp" /><span class="lnk" onClick={cancelEdit}>{wording.comms.editCancel}</span>
+          <div class="chat-editing chat-edit" role="status"><span><Icon name="action.edit" /> {wording.comms.editing}</span><span class="sp" /><button class="lnk" onClick={cancelEdit}>{wording.comms.editCancel}</button>
             <Show when={e().reply}>{(r) => <div class="eq"><Icon name="action.reply" /> {quoteLine(r().quote)}</div>}</Show>
             <Show when={barNote()}>{(n) => <div class="re">{wording.comms[n() as "replyBusy" | "replyMoved"]}</div>}</Show>
           </div>
         )}</Show>
         <Show when={replyTo()}>{(d) => <ReplyBar draft={d()} report={report(eventOf(d()))} here={here()} when={clock} sending={replySending()} onDrop={dropReply} />}</Show>
         <div class="chat-input">
-          <span class="chat-prompt">❯</span>
+          <span class="chat-prompt"><Icon name="nav.fold" /></span>
           <Show when={headless()}>
             <button class="chat-attach" title={wording.comms.attach} onClick={() => picker.click()}><Icon name="action.add" /></button>
             <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ""; }} />
@@ -1276,11 +1284,6 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </div>
           <KeyButton class="chat-send" keyName={wording.comms.sendKey} label={wording.comms.send} shortcut="Enter" disabled={!canSend() || replySending()}
             onClick={() => { void send(); input.focus(); }} />
-        </div>
-        <div class="chat-hints">
-          <span><b>Shift+Enter</b> newline · <b>↑↓</b> history · <Show when={!headless()}><b>Tab</b> take suggestion · </Show><b>Esc</b> {wording.comms.abortKey} · <b>Ctrl+V</b> image<Show when={headless()}> · <b>+</b> or drop · files</Show></span>
-          <span class="sp" />
-          <Show when={mode().rest}>{(st) => <span class="cli-status" title="the CLI's status line">{st()}</span>}</Show>
         </div>
         <Show when={hint().below.length}>
           <div class="chat-panel" title="what the CLI shows below its input">
@@ -1351,7 +1354,7 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
       return (
         <div class={`msg agent${it.summary ? " summary" : ""}${p.enter ? " msg-enter" : ""}${p.answering ? " answering" : ""}`}><div class="bub">
           <Show when={p.feed} fallback={<div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show><ReplyButton it={it} act={p.reply} on={p.answering} /></div>}>
-            <Who title={p.title} when={clock(it.ts)} tip={p.tip}><Show when={it.summary}><span class="tag">· summary</span></Show><ReplyButton it={it} act={p.reply} on={p.answering} /></Who>
+            <Who title={p.title} task={!!it.handed} when={clock(it.ts)} tip={p.tip}><Show when={it.summary}><span class="tag">· summary</span></Show><ReplyButton it={it} act={p.reply} on={p.answering} /></Who>
           </Show>
           <Show when={p.brief && !it.summary} fallback={<MdText text={it.text} md={md} />}>
             <Brief short={shortOf(it, it.handed)} full={it.text} md={md} />
@@ -1376,24 +1379,38 @@ function SentPicture(p: { src: string }) {
   return <Show when={e()} keyed>{(x) => <LatePicture e={x} type={/^data:([^;,]+)/.exec(p.src)?.[1]} onZoom={setZoom} />}</Show>;
 }
 
+/** What went wrong in this chat, in words. */
+const Fault = (p: { children: JSX.Element }) => <div class="chat-note err chat-fault"><Notice tone="danger">{p.children}</Notice></div>;
+
 /** Context compaction: the injected summary, folded to one line until clicked. */
 function Compact(p: { text: string; ts: number }) {
   const [open, setOpen] = createSignal(false);
   return (
-    <div class={`compact ${open() ? "open" : ""}`}>
-      <div class="compact-head" onClick={() => setOpen(!open())}>
-        <b>{lexicon.flavor.memoryDefrag}</b>
-        <span class="sub">context compacted · continuation summary loaded</span>
-        <span class="when">{clock(p.ts)}</span>
-        <span class="caret"><FoldIcon open={open()} /></span>
-      </div>
-      <Reveal when={open()}><pre class="compact-body"><Pieces text={p.text} /></pre></Reveal>
+    <div class="msg tools">
+      <button class="step ui-row" aria-expanded={open()} onClick={() => setOpen(!open())}>
+        <Icon name="nav.file" /><b>{lexicon.flavor.memoryDefrag}</b>
+        <span class="sum">context compacted · continuation summary loaded</span>
+        <span class="when">{clock(p.ts)}</span><FoldIcon open={open()} />
+      </button>
+      <Reveal when={open()}><pre class="tool-io"><Pieces text={p.text} /></pre></Reveal>
     </div>
   );
 }
 
-/** A run of tool calls: two or more fold into one line (`▸ 31 STEPS · Bash ×24 · Write ×7`),
- *  keeping the call still running visible; click to open the list. */
+/** What kind of work a step is, by the tool's own name; the bolt stands for any other tool. */
+const STEP_ICON: Readonly<Record<string, IconKey>> = {
+  Bash: "state.shell", Read: "nav.file", Write: "action.edit", Edit: "action.edit", NotebookEdit: "action.edit", Glob: "nav.search", Grep: "nav.search", WebSearch: "nav.search",
+  WebFetch: "nav.search", Agent: "nav.daemons", Task: "nav.daemons", Skill: "nav.quickhacks", TodoWrite: "nav.tasks", AskUserQuestion: "state.input",
+};
+type StepState = "running" | "failed" | "done";
+const stepOf = (c: ToolCall): StepState => (c.result === undefined ? "running" : c.isError ? "failed" : "done");
+/** The right end of a step's line: how long it took, what came of it, when. */
+const StepEnd = (p: { state: StepState; ms?: number; ts: number; open: boolean }) => (
+  <span class="step-end"><Show when={p.ms !== undefined}><span class="took">{fmtStep(p.ms!)}</span></Show><StateIcon state={p.state} /><span class="when">{clock(p.ts)}</span><FoldIcon open={p.open} /></span>
+);
+
+/** A run of tool calls: two or more fold into one line (`31 STEPS · Bash ×24 · Write ×7`), keeping the
+ *  call still running, or the last one when it failed, visible; click to open the list. */
 const FOLD_AT = 1;
 function ToolRun(p: { calls: ToolCall[]; enter?: boolean }) {
   const [open, setOpen] = createSignal(false);
@@ -1406,31 +1423,38 @@ function ToolRun(p: { calls: ToolCall[]; enter?: boolean }) {
   };
   const running = () => p.calls.filter((c) => c.result === undefined);
   const errors = () => p.calls.filter((c) => c.isError).length;
+  /** In view while the rest is folded: the step that runs, or the failure the run ended on. */
+  const standing = () => { const r = running().slice(-1), last = p.calls[p.calls.length - 1]; return r.length ? r : last.isError ? [last] : []; };
+  const took = () => { const end = Math.max(...p.calls.map((c) => c.end ?? 0)); return running().length || !end ? undefined : end - p.calls[0].ts; };
   return (
     <div class={`msg tools${p.enter ? " msg-enter" : ""}`}>
       <Show when={p.calls.length > FOLD_AT}>
-        <div class={`fold ${running().length ? "run" : errors() ? "err" : "ok"}`} onClick={() => { clicked = true; setOpen(!open()); }}>
-          <span class="fd"><FoldIcon open={open()} /></span> <b>{p.calls.length} STEPS</b> <span class="sum">{counts()}{errors() ? ` · ${errors()} failed` : ""}</span><span class="when">{clock(p.calls[0].ts)}</span>
-        </div>
+        <button class={`step fold ui-row${errors() ? " is-error" : ""}`} aria-expanded={open()} onClick={() => { clicked = true; setOpen(!open()); }}>
+          <Icon name="nav.tasks" /><b>{p.calls.length} STEPS</b><span class="sum">{counts()}</span><Show when={errors()}>{(n) => <span class="bad">{n()} failed</span>}</Show>
+          <StepEnd state={running().length ? "running" : errors() ? "failed" : "done"} ms={took()} ts={p.calls[0].ts} open={open()} />
+        </button>
       </Show>
-      <Show when={folded()}><For each={running().slice(-1)}>{(c) => <Tool c={c} />}</For></Show>
-      <Reveal when={!folded()} still={() => !clicked}><For each={p.calls}>{(c) => <Tool c={c} />}</For></Reveal>
+      <Show when={folded()}><For each={standing()}>{(c) => <Tool c={c} />}</For></Show>
+      <Reveal when={!folded()} still={() => !clicked}><div class={p.calls.length > FOLD_AT ? "steps" : undefined}><For each={p.calls}>{(c) => <Tool c={c} />}</For></div></Reveal>
     </div>
   );
 }
 
+/** Of a long output, the words a failure begins with. */
+const MOST_CAUSE = 300;
 function Tool(p: { c: ToolCall }) {
   const [open, setOpen] = createSignal(false);
   const c = p.c;
-  const STEP = { run: "running", err: "failed", ok: "done" } as const;
-  const state = () => (c.result === undefined ? "run" : c.isError ? "err" : "ok");
+  const state = () => stepOf(c);
   const result = () => { const r = c.result ?? ""; return hasMarks(r) ? r : r.slice(0, 20_000); };
+  const cause = () => (c.isError ? withoutMarks(c.result ?? "").trim().slice(0, MOST_CAUSE) : "");
   return (
-    <div class={`tool ${state()}`}>
-      <div class="tool-head" onClick={() => setOpen(!open())}>
-        <StateIcon state={STEP[state()]} /> <b>{c.name}</b> <span class="sum">{c.summary}</span>
-        <span class="when">{clock(c.ts)}</span><span class="micro right"><FoldIcon open={open()} /></span>
-      </div>
+    <div class={`tool${c.isError ? " err" : ""}`}>
+      <button class={`step tool-head ui-row${c.isError ? " is-error" : ""}`} aria-expanded={open()} title={c.summary} onClick={() => setOpen(!open())}>
+        <Icon name={STEP_ICON[c.name] ?? "nav.quickhacks"} /><b>{c.name}</b><span class="sum">{c.summary}</span>
+        <StepEnd state={state()} ms={c.end === undefined ? undefined : c.end - c.ts} ts={c.ts} open={open()} />
+      </button>
+      <Show when={!open() && cause()}>{(w) => <div class="tool-why">{w()}</div>}</Show>
       <Reveal when={open()}>
         <pre class="tool-io"><Pieces text={JSON.stringify(c.input, null, 2) ?? ""} onZoom={setZoom} /></pre>
         <Show when={c.result !== undefined}><pre class="tool-io out"><Pieces text={result() || "(empty)"} onZoom={setZoom} /></pre></Show>

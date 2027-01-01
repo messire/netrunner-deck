@@ -303,7 +303,7 @@ function blocksOf(o: Record<string, unknown>, line: string): Block[] {
 
 // ---- chat model -------------------------------------------------------------
 
-export interface ToolCall { id: string; name: string; summary: string; input: unknown; result?: string; isError?: boolean; ts: number }
+export interface ToolCall { id: string; name: string; summary: string; input: unknown; result?: string; isError?: boolean; ts: number; /** When its result came. */ end?: number }
 export type ChatItem =
   | { kind: "user"; key: string; ts: number; text: string; images: string[]; files: string[]; at?: string | null; reply?: ReplyHead;
       /** The id it was sent with, when its line has another one. */
@@ -510,7 +510,7 @@ export class ChatBuilder {
         case "tool_result": {
           const call = this.byTool.get(b.toolUseId);
           if (call) {
-            call.result = b.text; call.isError = b.isError;
+            call.result = b.text; call.isError = b.isError; call.end = b.ts;
             this.pending.delete(b.toolUseId);
             const i = this.owner.get(b.toolUseId);
             if (i !== undefined) this.dirty.add(i);
@@ -586,6 +586,9 @@ export function meterText(ctx: number | undefined, window: number | null, fiveHo
 }
 
 /** `13s`, `2m 05s`, `1h 12m`. */
+/** How long one step took: to a tenth while it is short. */
+export const fmtStep = (ms: number): string => (ms < 9950 ? `${(Math.max(0, ms) / 1000).toFixed(1)}s` : fmtDuration(ms));
+
 export function fmtDuration(ms: number): string {
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s}s`;

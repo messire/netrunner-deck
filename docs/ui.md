@@ -359,6 +359,22 @@ Left as they are, on purpose:
 - plain words that only look like marks: kinds in waiting rows, question headers,
   account plan, the chat's `summary`.
 
+## COMMS (#237)
+
+- **A message** is neutral paper with its speaker's edge: the agent's at the left (`entity-agent`), the user's at the right
+  (`entity-user`). The name and the task's title stand over the words, the time is quiet. Green is never an author: it is
+  the check of a finished turn, step or report. A report that failed has a red edge, one that waits an amber paper and its
+  actions in view; elsewhere the actions lie over the lower edge under the pointer or the focus and take no room.
+- **A step** is a `.ui-row` button (`aria-expanded`): what kind of tool, its name, its argument; at the right how long it took
+  (`ToolCall.end`), what came of it (`StateIcon`) and when. A folded group keeps in view the step that runs, or the failure it
+  ended on. A failure says its first words while folded. All of it comes from the transcript's own fields (`result`, `isError`).
+- **The head** is one line at any width: the folder gives way first, then words that an icon can stand for (`.ch-word`; the
+  name stays in `aria-label`), then the title.
+- **Over the input**, `.chat-state`: what the run does, for how long, whom the next message goes to, the keys. It has one
+  height in every state, so the log never moves.
+- To look at it: `?chat=talk`, `feed`, `hold`, `question`, `plan`, `work` (src/standin-chat.ts), `scripts/visual/scenarios-chat.mjs`; what
+  it does: `chat-steps`, `chat-head-*`, `reply-*`, `late-*` in `behaviour.mjs`.
+
 ## The bots' panel (#121)
 
 `Constructs.tsx` has three views under one `ChoiceGroup`: the list, the decisions with their number, the archive (only when a node's `features` name `life`).
