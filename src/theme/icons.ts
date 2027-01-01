@@ -68,7 +68,7 @@ export const OUTLINES = {
   "nav.consumers": { line: "M1.5 6.5H4.5V9.5H1.5ZM4.5 8H11.5M7.5 8V3H11.5M7.5 8V13H11.5M11.5 1.5H14.5V4.5H11.5ZM11.5 6.5H14.5V9.5H11.5ZM11.5 11.5H14.5V14.5H11.5Z" },
   "nav.sources": { line: "M7.5 2.5H14.5V13.5H7.5M1.5 8H10.5M7.5 5L10.5 8L7.5 11" },
   "nav.search": { line: `${ring(6.5, 6.5, 5)}M10.5 10.5L14.5 14.5` },
-  "nav.folder": { line: "M1.5 3.5H6L7.5 5.5H14.5V13.5H1.5Z" },
+  "nav.folder": { line: "M1.5 3.5H6L7.5 5.5H14.5V12.5H1.5Z" },
   "nav.branch": { line: `${ring(4.5, 3.5, 2)}${ring(4.5, 12.5, 2)}${ring(11.5, 5.5, 2)}M4.5 5.5V10.5M11.5 7.5C11.5 9.5 8 9 4.5 10.5` },
   "nav.file": { line: "M3.5 1.5H9.5L12.5 4.5V14.5H3.5ZM6 8.5H10M6 11.5H10" },
   "nav.fold": { line: "M5.5 3.5L10 8L5.5 12.5" },

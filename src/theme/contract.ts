@@ -211,7 +211,8 @@ export const TOKEN_GROUPS = {
    * - tabs: `tab-overlap` (negative: slanted tabs lie over each other), `tab-fill*`, `rule-tab`
    *   the stroke between two tabs;
    * - dialogs and the notices over the page: `dialog-frame`, `dialog-band` the bar at the left in the tone's colour (0: the sign
-   *   alone says it), `dialog-tone` that of a neutral one, `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`, `dialog-rule`
+   *   alone says it), `dialog-tone` that of a neutral one's sign, `dialog-edge` that of a neutral dialog's bar,
+   *   `dialog-frame-tone` how much of the bar's colour the dialog's contour takes (0%: `dialog-frame` as it is, 100%: one colour, the state's too), `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`, `dialog-rule`
    *   the divider under the heading (a background layer), `dialog-head-fill`, `dialog-foot-fill` and `dialog-foot-line` the strips above and below,
    *   `scroll-edge` the shadow along a scroll's moving edges (the `scroll` effect).
    */
@@ -222,7 +223,7 @@ export const TOKEN_GROUPS = {
     "cell-frame-weight-hover": "number", "status-run-idle-label": "color", "status-run-blocked-label": "color",
     "tab-overlap": "length", "tab-fill": "color", "tab-fill-hover": "color", "rule-tab": "image", "rule-tab-width": "length",
     "dialog-frame": "color", "dialog-band": "length", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
-    "dialog-tone": "color", "dialog-rule": "any", "dialog-head-fill": "paint", "dialog-foot-fill": "paint", "dialog-foot-line": "color",
+    "dialog-tone": "color", "dialog-edge": "color", "dialog-frame-tone": "length", "dialog-rule": "any", "dialog-head-fill": "paint", "dialog-foot-fill": "paint", "dialog-foot-line": "color",
     "scroll-edge": "shadow"
   },
   /**

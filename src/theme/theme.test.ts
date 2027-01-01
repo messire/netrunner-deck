@@ -134,7 +134,7 @@ describe("theme contract", () => {
     v.tokens["shadow-menu"] = "0 8px 24px rgba(0,0,0,.6)";
     v.tokens["font-mono"] = '"JetBrains Mono Variable",monospace';
     // term-font reads font-mono, so the copied font shows up there too; the key button reads them.
-    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font", "dialog-tone", "key-line", "key-fill-hover", "key-fill-pressed", "key-cap-fill"]);
+    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font", "dialog-tone", "dialog-edge", "key-line", "key-fill-hover", "key-fill-pressed", "key-cap-fill"]);
   });
 
   /**

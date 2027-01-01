@@ -481,6 +481,8 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "panel-head-height": "26px",
     "dialog-band": "0px",
     "dialog-tone": p("ink-strong"),
+    "dialog-edge": p("ink-strong"),
+    "dialog-frame-tone": "0%",
     "dialog-head-fill": "transparent",
     "dialog-foot-fill": "transparent",
     "dialog-foot-line": "transparent",

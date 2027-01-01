@@ -263,6 +263,7 @@ roles too.
 
 - `normal` is 26px high; `compact` (22px) is for dense rows; its hit area is 24px at least.
 - A toggle is `aria-pressed`: it takes the look of a chosen segment.
+- The label, the key and its frame stand on one middle, that of the capitals (`text-box: trim-both cap alphabetic`), whatever the fonts: never nudge one of them.
 - `icon` puts a glyph before the label; in a narrow place the label ends in an ellipsis, the glyph stays.
 - `confirm` + `armed`: the second step of a destructive action. The width stays.
 - `IconButton` is square and needs `label`, its accessible name; its child is an `Icon`.
@@ -564,7 +565,7 @@ veil is the root and the box its first child, so mount it through
 | `size` | `auto` (default), `wide` | `wide` is the wizard form (`.wiz`) |
 | `class` | a layout class | the box's width and how its blocks stack (`xfer`, `newtab`, `rig-dlg`, `addhost`, `signin-box`); never colour or frame |
 | `layer` | `app` (default), `over-panel` | `over-panel` sits above Deck Config |
-| `tone` | `neutral` (default), `warning`, `danger` | the colour of the bar at the left and of the sign; `danger` is for what destroys: `role=alertdialog`, and without `initialFocus` the keyboard starts on the first button that does not destroy |
+| `tone` | `neutral` (default), `warning`, `danger` | the colour of the bar at the left and of the sign, and in Netrunner of the contour (`dialog-frame-tone`); `danger` is for what destroys: `role=alertdialog`, and without `initialFocus` the keyboard starts on the first button that does not destroy |
 | `icon` | an icon's key | the sign before the heading: what it is about; a tone without one has the triangle |
 | `label` | string | its name for assistive tech (always `role=dialog`, `aria-modal`); left out, the heading names it |
 | `busy` | boolean | holds off Esc and the backdrop (work that must not be left half done) |
