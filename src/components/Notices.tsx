@@ -22,7 +22,7 @@ function measure(right: number): Place {
  * The notices over the page (src/notices.ts says which, how long, and where by what is measured here). While there are any, what
  * moves the page under them measures again: a question that comes, a scroll, a size. The newest stands first; those that do
  * not fit beside it go into a column left of it, and wait out of sight where there is none.
- * The pointer, the focus, a dialog over them and a hidden window stop their clock. What is read out stands in a live region of its
+ * The pointer, the keyboard's focus, a dialog over them and a hidden window stop their clock. What is read out stands in a live region of its
  * own, one line a card: a count, a fold or a closing says nothing.
  */
 export default function Notices(p: {
@@ -37,6 +37,8 @@ export default function Notices(p: {
   let box!: HTMLDivElement;
   /** What had the focus before the cards. */
   let from: HTMLElement | null = null;
+  /** The focus goes from a closed card to the next: it did not come from outside. */
+  let moving = false;
   const inside = (t: EventTarget | null) => t instanceof Node && box.contains(t);
   onMount(() => {
     const seen = () => p.onHold("hidden", document.hidden);
@@ -71,20 +73,26 @@ export default function Notices(p: {
   createEffect(() => { const on = modalOpen(); untrack(() => p.onHold("modal", on)); });
   // A card that goes takes the pointer and the focus along without a word of it.
   createEffect(on(() => p.list.length, (n) => { if (!n) p.onHold("pointer", false); if (!inside(document.activeElement)) p.onHold("focus", false); }, { defer: true }));
-  const close = (id: number) => {
+  /** With the keyboard the focus goes on to the next card; a click gives it back, or the others would be held for good. */
+  const close = (id: number, keyboard: boolean) => {
     const had = inside(document.activeElement), back = from;
     p.onClose(id);
-    if (had) focusSoon(() => box.querySelector<HTMLElement>(".ui-note-x") ?? (back?.isConnected ? back : null));
+    if (!had) return;
+    focusSoon(() => {
+      const next = keyboard ? box.querySelector<HTMLElement>(".ui-note-x") : null;
+      moving = !!next;
+      return next ?? (back?.isConnected ? back : null);
+    });
   };
   return (
     <>
       <div ref={box} class="notices" classList={{ under: modalOpen(), low: at().low }} style={{ left: `${at().left}px`, top: `${at().top}px`, width: `${at().right - at().left}px`, height: `${at().bottom - at().top}px` }} onPointerEnter={() => p.onHold("pointer", true)} onPointerLeave={() => p.onHold("pointer", false)}
-        onFocusIn={(e) => { const was = e.relatedTarget; if (was instanceof HTMLElement && !inside(was)) from = was; p.onHold("focus", true); }}
+        onFocusIn={(e) => { const was = e.relatedTarget; if (moving) moving = false; else if (!inside(was)) from = was instanceof HTMLElement ? was : null; p.onHold("focus", e.target.matches(":focus-visible")); }}
         onFocusOut={(e) => { if (!inside(e.relatedTarget)) { p.onHold("focus", false); box.scrollLeft = 0; } }}>
         <For each={[...p.list].reverse()}>{(c) => (
           <NoticeCard tone={c.tone} sign={c.sign} source={c.source} count={c.count} text={c.text} detail={c.detail} open={c.open} onFold={(open) => p.onFold(c.id, open)}
             action={c.action && { label: c.action.label, run: () => { const { run } = c.action!; p.onClose(c.id); run(); } }}
-            words={{ details: wording.alerts.details, close: lexicon.verbs.close }} onClose={() => close(c.id)} />
+            words={{ details: wording.alerts.details, close: lexicon.verbs.close }} onClose={(e) => close(c.id, e.detail === 0)} />
         )}</For>
       </div>
       <div class="ui-read" role="status" aria-live="polite" aria-atomic="false" aria-relevant="additions">

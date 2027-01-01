@@ -296,7 +296,7 @@ function NewBox(p: { mains: MainChat[]; onSend: (pane: string, text: string) => 
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey) { void send(); return true; } }}
       actions={<><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button>
         <Show when={p.mains.length} fallback={<Button variant="primary" onClick={() => { p.onClose(); p.onNewMain(); }}>{w().startMain}</Button>}>
-          <Show when={!doubt()}><Button variant="primary" disabled={busy() || !text().trim() || !main()} onClick={() => void send()}>{w().send}</Button></Show>
+          <Show when={!doubt()}><Button keyName="Ctrl+Enter" variant="primary" disabled={busy() || !text().trim() || !main()} onClick={() => void send()}>{w().send}</Button></Show>
         </Show></>}>
       <textarea ref={box} class="ui-field arc-q wide ct-wish" rows={5} aria-label={w().wish} placeholder={`${w().wish}.\n\n${w().wishExample}`} value={text()} onInput={(e) => { setText(e.currentTarget.value); write(DRAFT, e.currentTarget.value || null); }} />
       <Show when={p.mains.length > 1}>

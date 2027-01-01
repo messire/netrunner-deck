@@ -36,4 +36,5 @@ export const scenarios = [
   S("sync-reboot", "?xfer=1", SYNC, [...sync, { click: ".dlgbox.xfer .v-primary", settle: 3000 }], { expect: ".rig-dlg" }),
   S("sync-rebooting", "?xfer=1", SYNC, [...sync, { click: ".dlgbox.xfer .v-primary", settle: 3000 }, { click: ".rig-dlg .v-primary" }], { expect: ".rig-dlg .rebooting" }),
   S("node-error", "", {}, [{ press: "Control+," }, { click: ".prefs .pnav a >> nth=0" }, { click: ".prefs .ui-btn.v-primary >> nth=-1" }, { fill: ".addhost input >> nth=0", value: "dev" }, { fill: ".addhost input >> nth=1", value: "down.example.com" }, { press: "Enter", settle: 1500 }], { expect: ".addhost .herr" }),
+  S("notice-runs", "", CHAT, [raise(...["tests @ herdr", "Индексирование очередей между узлами сборки @ build-server-staging", "review @ herdr"].map((source) => ({ tone: "danger", source, text: "pane.close: the remote refused it: the run is behind its counterpart by several commits, and a merge needs a decision of yours first" })))], { expect: ".ui-note" }),
 ];

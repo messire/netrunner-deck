@@ -380,6 +380,19 @@ export default function App() {
   // (Dev) every kind of notice for the scenarios and a look at it.
   if (import.meta.env.DEV) (window as unknown as { __deckNotice?: unknown }).__deckNotice = (e: NoticeEvent) => board.raise(e);
   const showError = (m: string, o: Partial<NoticeEvent> = {}) => board.raise({ tone: "danger", ...readError(nativeError(m), lexicon.sections.app), ...o });
+  /** What an action was about, as the user knows it: a run, a tab, a space, with its node. */
+  const nameOf = (id: string): string => {
+    const ix = fullIndex(), tree = fullTree(), agent = ix.agents.get(id), tab = tree?.tabs.find((x) => x.tab_id === id);
+    const space = tree?.workspaces.find((x) => x.workspace_id === (tab?.workspace_id ?? id)), place = space?.worktree?.branch ?? space?.label;
+    const name = agent ? agentName(tree, agent) : paneName(ix, id) || [place, tab?.label].filter(Boolean).join(" · ");
+    return name ? name + atNode(serverOf(id)) : id;
+  };
+  /** An action on `id` that failed: the card names `id`, and another one's same failure is another card. `named` beforehand: a closed one has no name any more. */
+  const showFailed = (action: string, id: string, named: string, e: unknown, o: Partial<NoticeEvent> = {}) => {
+    const { source, text, detail } = readError(nativeError(`${action}: ${String(e)}`), lexicon.sections.app);
+    board.raise({ tone: "danger", source: named, text: source === lexicon.sections.app ? text : `${source}: ${text}`, detail, key: JSON.stringify([action, id, String(e)]), ...o });
+  };
+  const focusIn = (kind: "workspace" | "tab" | "pane", id: string) => { const named = nameOf(id); return api.focus(kind, id).catch((e) => showFailed(`${kind}.focus`, id, named, e)); };
   const toConfig = () => ({ label: lexicon.sections.deckConfig, run: openPrefs });
   // M5: the signed release of the chosen channel (updates.ts), offered in DECK
   // CONFIG › UPDATES; nothing installs by itself. A dev build shows it but installs nothing.
@@ -399,18 +412,20 @@ export default function App() {
     setDeckUpdate((s) => ({ ...s, installing: true }));
     api.updateInstall(offer.version).catch((e) => { setDeckUpdate((s) => ({ ...s, installing: false })); showError(wording.updates.failed(e)); });
   };
-  const runAction = (action: TreeAction, id?: string | null, options?: ActionOptions) =>
-    api.action(action, id, options)
+  const runAction = (action: TreeAction, id?: string | null, options?: ActionOptions) => {
+    const named = id ? nameOf(id) : lexicon.sections.app;
+    return api.action(action, id, options)
       .then(() => { refetchTree(); if (action.endsWith(".close")) refetchArchive(); })
       .catch((e) => {
         const m = String(e);
         // A primary worktree workspace needs explicit group intent; ask once more with it.
         if (action === "workspace.close" && m.includes("workspace_group_close_required") && !options?.close_group) {
-          showError(wording.errors.groupHasWorktrees, { tone: "warning" });
+          showError(wording.errors.groupHasWorktrees, { tone: "warning", source: named, key: `group|${id}` });
           return;
         }
-        showError(`${action}: ${m}`);
+        showFailed(action, id ?? "", named, e);
       });
+  };
 
   // ---- ARCHIVE (cold storage): closed spaces that can be restored ----------
   // HARNESS, UPLINK, ARCHIVE and QUICKHACKS follow the deck tab's scope: the
@@ -440,17 +455,19 @@ export default function App() {
     setArchiveError(null);
     work.then(() => { after?.(); }).catch((e) => setArchiveError(String(e))).finally(() => { setArchiveBusy(null); refetchArchive(); });
   };
-  const archiveClose = (w: Workspace, closeGroup = false) =>
-    api.archiveClose(w.workspace_id, closeGroup)
+  const archiveClose = (w: Workspace, closeGroup = false) => {
+    const id = w.workspace_id, named = nameOf(id);
+    return api.archiveClose(w.workspace_id, closeGroup)
       .then(() => { refetchTree(); refetchArchive(); })
       .catch((e) => {
         const m = String(e);
         if (m.includes("workspace_group_close_required") && !closeGroup) {
-          showError(wording.errors.archiveHasWorktrees, { tone: "warning" });
+          showError(wording.errors.archiveHasWorktrees, { tone: "warning", source: named, key: `group|${id}` });
           return;
         }
-        showError(wording.errors.archive(m));
+        showFailed("archive", id, named, e);
       });
+  };
   // An entry comes back on the server whose archive it is in.
   const archiveRestore = (server: string, id: string) =>
     archiveRun(`${server}|${id}`, api.archiveRestore(id, server).then((r) => { setView("deck"); refetchTree(); return r; }));
@@ -613,7 +630,7 @@ export default function App() {
   const unseenUpdates = () => uplinkSources().reduce((n, s) => n + (s.data ?? []).filter((u) => !u.seen).length, 0);
   const pull = async (w: Workspace) => {
     const path = w.worktree?.checkout_path;
-    if (!path) { showError("not a git checkout"); return; }
+    if (!path) { showFailed("pull", w.workspace_id, nameOf(w.workspace_id), "not a git checkout"); return; }
     const repo = w.worktree?.repo_name ?? w.label;
     // One card from its start to its end.
     const step = { key: `pull|${serverOf(w.workspace_id)}|${path}`, next: true };
@@ -625,7 +642,7 @@ export default function App() {
       refreshSync(true);
       board.raise({ ...step, tone: "success", source: repo, text: u.commits.length ? wording.errors.pulled(u.commits.length, repo, u.branch) : `${u.branch}: ${wording.alerts.upToDate}`,
         action: u.commits.length ? { label: lexicon.sections.uplink, run: () => setView("uplink") } : undefined });
-    } catch (e) { setUplinkError(String(e)); showError(`pull: ${String(e)}`, step); }
+    } catch (e) { setUplinkError(String(e)); showFailed("pull", path, repo, e, step); }
   };
   onMount(() => { let un: (() => void) | undefined; api.onUplink(() => refetchUplink()).then((u) => (un = u)); onCleanup(() => un?.()); });
   // Opening UPLINK marks everything seen; what was new then keeps its NEW mark until the tab is left.
@@ -662,6 +679,7 @@ export default function App() {
   const createTab = createOnce();
   const openTab = async (target: { workspaceId: string; pane?: string; main?: boolean }, kind: TabKind | null) => {
     if (kind) remember("deck.newTabKind", kind.id === "custom" ? "claude" : kind.id);
+    const named = nameOf(target.workspaceId);
     try {
       let paneId = target.pane;
       if (!paneId) {
@@ -672,7 +690,7 @@ export default function App() {
       setSelectedPane(paneId);
       if (target.main) void assignMain(paneId);
       if (kind?.command) await startIn(paneId, kind.command);
-    } catch (e) { showError(`tab.create: ${String(e)}`); }
+    } catch (e) { showFailed("tab.create", target.workspaceId, named, e); }
   };
   // On deck-server every new pane is already a Claude chat: nothing to pick or type.
   const newTabOrPick = (workspaceId: string, pane?: string, main?: boolean) => {
@@ -778,14 +796,14 @@ export default function App() {
   const createFolder = (path: string) => api.folderCreate(repoTarget(), path);
   // "+" on a repository row: a new linked worktree, then ask what to run in it.
   const [wtBox, setWtBox] = createSignal<{ repo: string; root: string; server: string | null } | null>(null);
-  const createWorktree = async (root: string, branch: string, base: string, server: string | null) => {
+  const createWorktree = async (repo: string, root: string, branch: string, base: string, server: string | null) => {
     try {
       const target = server ?? targetServer();
       if (target === null) { showError(wording.errors.noLinks, { action: toConfig() }); return; }
       const r = await api.worktreeCreate(root, branch, base || undefined, target);
       refetchTree();
       newTabOrPick(r.workspace_id, r.pane_id);
-    } catch (e) { showError(`worktree.create: ${String(e)}`); }
+    } catch (e) { showFailed("worktree.create", JSON.stringify([server, root, branch]), `${repo} · ${branch}`, e); }
   };
   // ---- COPY TO / MOVE TO another server (a repository, a branch, a session) ----
   type Xfer = { mode: "copy" | "move"; scope: "repo" | "branch" | "session"; repo: TRepo; branch?: TBranch; session?: string; from: { id: string; name: string }; to: { id: string; name: string } };
@@ -945,7 +963,7 @@ export default function App() {
   const workspaceMenu = (e: MouseEvent, w: Workspace) => setMenu({
     x: e.clientX, y: e.clientY, title: w.label.toUpperCase(),
     items: [
-      { label: "FOCUS IN HERDR", hint: "workspace.focus", run: () => api.focus("workspace", w.workspace_id).catch((er) => showError(String(er))) },
+      { label: "FOCUS IN HERDR", hint: "workspace.focus", run: () => focusIn("workspace", w.workspace_id) },
       { label: "RENAME", hint: "workspace.rename", run: () => rename("workspace", w.workspace_id, w.label) },
       ...(w.worktree?.checkout_path ? [{ label: "PULL · UPDATE", get hint() { return wording.menu.pullHint; }, run: () => pull(w) }] : []),
       { label: "NEW TAB", hint: "tab.create", run: () => newTabOrPick(w.workspace_id) },
@@ -970,13 +988,13 @@ export default function App() {
     return [{
       get label() { return role.main ? wording.menu.unsetMain : wording.menu.makeMain; },
       get hint() { return wording.menu.mainHint; },
-      run: () => { api.agentCall(paneId, "main", { on: !role.main }).then(() => refetchTree()).catch((er) => showError(String(er))); },
+      run: () => { api.agentCall(paneId, "main", { on: !role.main }).then(() => refetchTree()).catch((er) => showFailed("main", paneId, nameOf(paneId), er)); },
     }];
   };
   const tabMenu = (e: MouseEvent, t: Tab) => setMenu({
     x: e.clientX, y: e.clientY, title: t.label.toUpperCase(),
     items: [
-      { label: "FOCUS IN HERDR", hint: "tab.focus", run: () => api.focus("tab", t.tab_id).catch((er) => showError(String(er))) },
+      { label: "FOCUS IN HERDR", hint: "tab.focus", run: () => focusIn("tab", t.tab_id) },
       { label: "RENAME", hint: "tab.rename", run: () => rename("tab", t.tab_id, t.label) },
       ...markItems(tabPane(t)?.pane_id),
       ...mainItems(tabPane(t)?.pane_id),
@@ -990,7 +1008,7 @@ export default function App() {
     x: e.clientX, y: e.clientY, title: (pane.label || pane.display_agent || pane.agent || pane.title || pane.pane_id).toUpperCase(),
     items: [
       { label: "OPEN", run: () => selectPane(pane.pane_id) },
-      { label: "FOCUS IN HERDR", hint: "pane.focus", run: () => api.focus("pane", pane.pane_id).catch((er) => showError(String(er))) },
+      { label: "FOCUS IN HERDR", hint: "pane.focus", run: () => focusIn("pane", pane.pane_id) },
       { label: "RENAME", hint: "pane.rename", run: () => rename("pane", pane.pane_id, pane.label ?? "") },
       ...markItems(pane.pane_id),
       ...mainItems(pane.pane_id),
@@ -1580,7 +1598,7 @@ export default function App() {
         <HarnessTransferDialog mode={x().mode} items={x().items} only={x().only} from={x().from} to={x().to}
           state={hxState()} onStart={startHarnessTransfer} onClose={() => setHx(null)} />
       )}</Reveal>
-      <Reveal as="window" when={wtBox()}>{(w) => { const t = w(); return <NewWorktreeBox repo={t.repo} onCreate={(b, base) => createWorktree(t.root, b, base, t.server)} onClose={() => setWtBox(null)} />; }}</Reveal>
+      <Reveal as="window" when={wtBox()}>{(w) => { const t = w(); return <NewWorktreeBox repo={t.repo} onCreate={(b, base) => createWorktree(t.repo, t.root, b, base, t.server)} onClose={() => setWtBox(null)} />; }}</Reveal>
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
       <Reveal as="window" when={iconHack()}>{(h) => {
         const id = h().id;

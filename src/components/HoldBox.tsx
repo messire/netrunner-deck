@@ -51,7 +51,7 @@ export function HoldBox(p: { hold: TaskHold; of: Pick<PlacedTask, "node" | "node
         <Button keyName="Esc" variant="quiet" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button><span class="sp" />
         <Button disabled={off()} onClick={() => setPutOff(true)}>{w().later}</Button>
         <Button variant="caution" disabled={off()} onClick={() => void send("decline")}>{w().decline}</Button>
-        <Button variant={call() ? "secondary" : "primary"} disabled={off() || !words()} title={words() ? "CTRL+ENTER" : w().needsWords} onClick={() => void send("reply")}>{w().answer}</Button>
+        <Button keyName="Ctrl+Enter" variant={call() ? "secondary" : "primary"} disabled={off() || !words()} title={words() ? undefined : w().needsWords} onClick={() => void send("reply")}>{w().answer}</Button>
         <Show when={call()}><Button variant="success" disabled={off() || !!words()} title={words() ? w().allowHasWords : undefined} onClick={() => void send("allow_once")}>{w().allowOnce}</Button></Show>
       </Show>}>
       <div class="ct-body">
