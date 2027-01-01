@@ -8,7 +8,6 @@
 .bm-it .from{flex:0 1000 auto;min-width:0;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim);font-size:var(--size-caption)}
 .bm-line.sel .nm{font-weight:var(--weight-strong)}
 /* A lone mark, not a cell in a grid: hollow needs the ink that stands out on the panel. */
-.bm-it .oc-mk.i{--c:var(--status-run-idle-soft)}
 .bm-it:focus-visible,.bm-x:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
 .bm-x{flex:none;width:26px;border:0;background:none;color:var(--text-muted);cursor:pointer;opacity:0}
 .bm-line:hover .bm-x,.bm-x:focus-visible{opacity:1}

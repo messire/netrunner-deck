@@ -9,7 +9,7 @@ Python 3 with numpy and Pillow (WebP support); no other dependency.
 | --- | --- |
 | `masks.py` | `src/assets/zen/mask-mark.svg` (the state mark) and `src/theme/themes/zen/strokes.ts` (broken vertical and horizontal rules, heading and active-tab strokes, coloured per variant by the theme) |
 | `paint.py` | `washi-{dark,light}.jpg` (512 px, tileable), `enso-{dark,light}.webp` (working glyph: 60 frames of 56 px, the same frame layout as Netrunner's sprite), `seal-{dark,light}.webp` (brand mark) |
-| `marks.py` | ZEN-FIX (#31–#36): `seal-{deck,loadout,uplink,archive,telemetry}.svg` (the views' seals, glyph carved out), `mask-arrow*.svg` (fold arrows), `mask-state-*.svg` (session map states), `mask-edge-*.svg` and `mask-rim-*.svg` (fill and rim of messages and steps), `mask-segment*.svg` (three QuotaBar prints), `mask-paper-*.svg` (a dialog's ragged sides), and `src/theme/themes/zen/lines.ts` (the worktree guide and the stroke between tabs) |
+| `marks.py` | ZEN-FIX (#31–#36): `seal-{deck,loadout,uplink,archive,telemetry}.svg` (the views' seals, glyph carved out), `mask-arrow*.svg` (fold arrows), `mask-edge-*.svg` and `mask-rim-*.svg` (fill and rim of messages and steps), `mask-segment*.svg` (three QuotaBar prints), `mask-paper-*.svg` (a dialog's ragged sides), and `src/theme/themes/zen/lines.ts` (the worktree guide and the stroke between tabs) |
 | `ronin.py` | Path of the Ronin (#54–#56): `mask-brush-{head,body,tail}.svg` (the three-part stroke of titles, the selected run and SEND), `seal-{runs,identities,map}.svg` (the sidebar panels' seals), `mask-enso.svg` (the quota ring) |
 | `brush.py` | the shared brush model: outlines with pressure, wobble and dry-brush gaps |
 

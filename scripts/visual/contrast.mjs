@@ -32,7 +32,7 @@ const HEIGHT = 3200;
 /** Selector and the property it is painted with; or the other element, or the pseudo-element, that holds its paint. */
 const GRAPHICS = [
   [".uc-fill", "backgroundColor"], [".uc-mark", "backgroundColor"], [".uc-col.none", "::before"], [".uc-lead polyline", "stroke"],
-  [".tm-open .arr", "backgroundColor"], [".sb-segs i.on", "backgroundColor"],
+  [".tm-open .ui-fold", "color"], [".share-bar .ui-scale i.on", "backgroundColor"],
   [".tw-item:not(:focus-visible)", "borderLeftColor"],
   [".hl-state", "stroke"], [".hl-station", "borderLeftColor"], [".hl-cols", "fill"], [".hl-peak", "stroke", "fill"], [".hl-line", "stroke"], [".hl-limit", "stroke"], [".hl-gap", ".hl-hatch"],
   [".hl-key.col", "backgroundColor"], [".hl-key.line", "backgroundColor"], [".hl-key.peak", "borderTopColor", "backgroundColor"], [".hl-key.limit", "borderTopColor"], [".hl-key.gap", "backgroundImage"],

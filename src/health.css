@@ -8,24 +8,21 @@
 .hl-cover .sp{flex:1}
 
 /* A state: its shape first */
-.hl-state{flex:none;fill:none;stroke:currentColor;stroke-width:2}
-.hl-state.ok,.hl-answer b.ok{color:var(--text-success)}
-.hl-state.slow,.hl-answer b.slow{color:var(--text-warning)}
-.hl-state.bad,.hl-answer b.bad{color:var(--text-danger)}
-.hl-state.unknown,.hl-answer b.unknown{color:var(--text-dim)}
+.hl-answer b.ok{color:var(--text-success)}
+.hl-answer b.slow{color:var(--text-warning)}
+.hl-answer b.bad{color:var(--text-danger)}
+.hl-answer b.unknown{color:var(--text-dim)}
 
 /* ---- the answer ---- */
 .hl-answer .tm-total{align-items:center;gap:10px;min-height:28px}
 .hl-answer .tm-total b{font:var(--weight-strong) var(--size-title)/var(--leading-dense) var(--font-display)}
-.hl-answer .tm-total .hl-state{width:17px;height:17px}
 .hl-answer ul{margin:0;padding:0;list-style:none}
 .hl-found{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:start;gap:4px 12px;padding:4px var(--space-2) 5px 10px;border-bottom:var(--border-hairline) solid var(--line-subtle)}
-.hl-found>.hl-state{margin-top:3px}
+.hl-found>.ui-state{margin-top:3px}
 .hl-found>.micro{margin-top:2px;white-space:nowrap}
 .hl-found p{margin:0;font:var(--weight-strong) var(--size-name-medium) var(--font-text);line-height:var(--leading-field);color:var(--text-default);overflow-wrap:anywhere}
 .hl-found small{display:block;margin-top:2px;font:var(--size-label-small) var(--font-mono);line-height:var(--leading-body);color:var(--text-dim);overflow-wrap:anywhere}
 .hl-found.over p{font-weight:var(--weight-medium);color:var(--text-dim)}
-.hl-found.over>.hl-state{color:var(--text-dim)}
 .hl-earlier{display:flex;align-items:center;gap:12px;padding:7px 12px 0}
 
 /* ---- the way of a request ---- */

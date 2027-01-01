@@ -15,7 +15,7 @@ import { orch } from "../orchPart";
 import type { RepoRef } from "../harness-sync";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, Tag, RegionTitle } from "../ui";
+import { Badge, Button, FoldIcon, Icon, Outcome, RegionTitle, StateIcon, Tag } from "../ui";
 
 /**
  * HARNESS: Claude Code's configuration per repository — what the agent is
@@ -98,19 +98,19 @@ export default function HarnessView(p: Props) {
 
   // CLASSIFY in flight per repo key; `deck://harness` ends it and triggers a rescan.
   const [classifying, setClassifying] = createSignal<Set<string>>(new Set());
-  const [notice, setNotice] = createSignal<string | null>(null);
+  const [notice, setNotice] = createSignal<{ text: string; bad?: boolean } | null>(null);
   onMount(() => {
     let un: (() => void) | undefined;
     api.onHarness((e) => {
       setClassifying((s) => { const n = new Set(s); n.delete(e.key); return n; });
-      setNotice(e.error ? `✕ ${e.key}: ${e.error}` : `${e.key}: ${e.written ?? 0} file${e.written === 1 ? "" : "s"} tagged`);
+      setNotice(e.error ? { bad: true, text: `${e.key}: ${e.error}` } : { text: `${e.key}: ${e.written ?? 0} file${e.written === 1 ? "" : "s"} tagged` });
       p.onRefresh();
     }).then((u) => (un = u));
     onCleanup(() => un?.());
   });
   const classify = (server: string, r: HarnessRepo) => {
     setNotice(null);
-    api.harnessClassify(server, r.key, r.items).then((started) => { if (started) setClassifying((s) => new Set(s).add(r.key)); }, (e) => setNotice(`✕ ${String(e)}`));
+    api.harnessClassify(server, r.key, r.items).then((started) => { if (started) setClassifying((s) => new Set(s).add(r.key)); }, (e) => setNotice({ bad: true, text: String(e) }));
   };
 
   // This tab's own hidden groups (ARCHIVE keeps its own).
@@ -151,7 +151,7 @@ export default function HarnessView(p: Props) {
             </select>
           </Show>
           <span class="cnt" title="files">{q.r.exists ? total() : "—"}</span>
-          <button class="tg" title={isOpen() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggle(k(), q.r.personal); }}><i class={isOpen() ? "arr on" : "arr"} /></button>
+          <button class="tg" title={isOpen() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggle(k(), q.r.personal); }}><FoldIcon open={isOpen()} /></button>
         </div>
         <Reveal when={isOpen()}>
           <div class="rp-body">
@@ -166,7 +166,7 @@ export default function HarnessView(p: Props) {
                       <span class="wt-tab"><span class="wt-dia" /><span class="nm">{kindLabel(g.kind)}</span></span>
                       <span class="wt-line" />
                       <span class="wt-cnt">{String(g.items.length).padStart(2, "0")}</span>
-                      <button class="tg" title={kindOpen() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggleKind(kk()); }}><i class={kindOpen() ? "arr on" : "arr"} /></button>
+                      <button class="tg" title={kindOpen() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggleKind(kk()); }}><FoldIcon open={kindOpen()} /></button>
                     </div>
                     <Reveal when={kindOpen()}>
                       <div class="wt-body">
@@ -230,15 +230,15 @@ export default function HarnessView(p: Props) {
         <span class="micro">{wording.loadout.about}</span>
         <input class="ui-field arc-q" placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
-        <Show when={p.sources.length === 1 && p.sources[0].error}>{(m) => <span class="micro toast">✕ {m()}</span>}</Show>
-        <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--text-danger)" : "color:var(--text-success)"}>{m()}</span>}</Show>
-        <Button onClick={newGroup} title={wording.loadout.groupHint} icon="+">GROUP</Button>
-        <Button onClick={p.onRefresh} icon="↻">{wording.loadout.scan}</Button>
+        <Show when={p.sources.length === 1 && p.sources[0].error}>{(m) => <span class="micro toast"><StateIcon state="failed" /> {m()}</span>}</Show>
+        <Show when={notice()}>{(m) => <Outcome of={m()} />}</Show>
+        <Button onClick={newGroup} title={wording.loadout.groupHint} icon={<Icon name="action.add" />}>GROUP</Button>
+        <Button onClick={p.onRefresh} icon={<Icon name="action.refresh" />}>{wording.loadout.scan}</Button>
       </div>
       <Show when={allTags().length}>
         <div class="htags global">
           <For each={allTags()}>{(t) => <Tag selected={tags().has(t.tag)} count={t.n} onClick={() => toggleTag(t.tag)} title={tags().has(t.tag) ? `#${t.tag} · click to deselect` : `show only #${t.tag}`}>#{t.tag}</Tag>}</For>
-          <Show when={tags().size}><Button variant="quiet" size="compact" icon="✕" onClick={() => setTags(new Set())} title="deselect all">clear</Button></Show>
+          <Show when={tags().size}><Button variant="quiet" size="compact" icon={<Icon name="action.close" />} onClick={() => setTags(new Set())} title="deselect all">clear</Button></Show>
         </div>
       </Show>
       <div class="hsplit" ref={split} style={{ "grid-template-columns": listWidth() ? `${listWidth()}px 14px minmax(0,1fr)` : undefined }}>
@@ -246,7 +246,7 @@ export default function HarnessView(p: Props) {
           <ServerSections view="harness" sources={p.sources} count={(s) => (s.data ?? []).reduce((n, r) => n + r.items.length, 0)}>{(src) => {
             const layout = createMemo(() => sectionHarness(matchHarness(src.data ?? [], query(), tags()), p.groups));
             return (
-              <Show when={src.data} fallback={<div class="arc-empty">{src.error ? `✕ ${src.error}` : wording.common.scanning}</div>}>
+              <Show when={src.data} fallback={<div class="arc-empty">{src.error ? <><StateIcon state="failed" /> {src.error}</> : wording.common.scanning}</div>}>
                 <Show when={layout().personal}>{(r) => <Repo r={r()} group={null} src={src} />}</Show>
                 <For each={layout().sections}>{(sec) => (
                   <Show when={sec.group ? groupShownHere(sec.group, sec.repos.length) : sec.repos.length}>
@@ -268,7 +268,7 @@ export default function HarnessView(p: Props) {
         </div>
         <div class="hgrip" title="drag to resize · double-click resets" onPointerDown={startSplitDrag} onDblClick={resetSplit} />
         <div class="hview">
-          <Show when={item()} fallback={<div class="arc-empty">▞ PICK A FILE</div>}>
+          <Show when={item()} fallback={<div class="arc-empty">PICK A FILE</div>}>
             {(it) => (
               <>
                 {/* Name and type, then path; tags; size and date in their own columns. */}

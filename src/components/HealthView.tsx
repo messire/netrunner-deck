@@ -3,7 +3,7 @@ import { inTauri, invoke } from "../tauri";
 import { labelOf, type ServerView } from "../servers";
 import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
-import { Badge, Button, ChoiceGroup, Notice, Region, Tag, RegionTitle } from "../ui";
+import { Badge, Button, ChoiceGroup, Icon, Notice, Region, RegionTitle, StateIcon, Tag } from "../ui";
 import {
   CALL_PARTS, DASH, LATE_MS, RANGES, RANGE_IDS, alternatives, callRows, clock, colAbout, colName, coverOf, coverText, eventText, failedText, factText, figure, freshFinding, groupName, ioOf, markOf, placeName, procName, seenUntil, sentence, span, stateOf, topRows, verdictOf, whyNone,
   type By, type CallRow, type NameOf, type Range,
@@ -23,12 +23,8 @@ const overTauri: HealthTransport = {
 const FEW = 2, EVENTS = 7;
 const TONE = { likely: "danger", possible: "warning", early: "info" } as const;
 
-/** A state by its shape; the colour only helps. */
-const StateMark = (p: { state: StationState }) => (
-  <svg class={`hl-state ${p.state}`} width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-    <path d={{ ok: "M2 7.5L5.5 11L12 3.5", slow: "M7 2L12.5 12H1.5Z", bad: "M3 3L11 11M11 3L3 11", unknown: "M4.5 5a2.5 2.5 0 1 1 3.6 2.2Q7 7.8 7 9M7 11.2V12" }[p.state]} />
-  </svg>
-);
+/** A measured state as the shared mark. */
+const MARK = { ok: "done", slow: "warning", bad: "failed", unknown: "unknown" } as const;
 
 /** System Health (#169): where Deck is slow, now and in the past days. Asks for one node, only while it is open. */
 export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element; node: string | null; onNode: (id: string) => void; range: Range; onRange: (r: Range) => void; /** An agent's chat by its pane. */ chatName: (server: string, pane: string) => string | null }) {
@@ -81,7 +77,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
     const fresh = () => q.f.ended !== null || freshFinding(q.v, q.f, late());
     return (
     <li class="hl-found" classList={{ over: q.f.ended !== null || !fresh() }}>
-      <StateMark state={!fresh() ? "unknown" : q.f.sure === "possible" ? "slow" : "bad"} />
+      <StateIcon state={MARK[!fresh() ? "unknown" : q.f.sure === "possible" ? "slow" : "bad"]} past={q.f.ended !== null || !fresh()} />
       <div>
         <p>{sentence(q.f, fresh() ? q.v.now : seenUntil(q.v, q.f.facts[0]?.side ?? q.f.side), nodeName(), nameOf)}</p>
         <small>{w().shownBy} <For each={q.f.facts}>{(f, i) => <><Show when={i()}> · </Show><span title={colAbout(f.col)}>{factText(f)}</span></>}</For><Show when={alternatives(q.f)}>{(x) => <> — {x()}</>}</Show></small>
@@ -100,7 +96,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
   const Answer = (q: { v: View }) => (
     <div class="hl-answer ui-region" role="status">
       <div class="tm-total">
-        <StateMark state={answerState()} /><b class={answerState()}>{answer()}</b>
+        <StateIcon state={MARK[answerState()]} /><b class={answerState()}>{answer()}</b>
         <small>{verdict()!.why.length ? verdict()!.why.join(" · ") : verdict()!.kind === "clear" ? w().clearNote : ""}</small>
       </div>
       <Show when={verdict()!.now.length}><ul><For each={verdict()!.now}>{(f) => <Found f={f} v={q.v} />}</For></ul></Show>
@@ -117,7 +113,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
         const state = () => stateOf(q.v, s.place, late());
         return (
           <li class={`hl-station ${state()}`} title={w().placeHint[s.place]}>
-            <div class="hl-st-head"><StateMark state={state()} /><b>{placeName(s.place)}</b><span>{w().state[state()]}</span></div>
+            <div class="hl-st-head"><StateIcon state={MARK[state()]} /><b>{placeName(s.place)}</b><span>{w().state[state()]}</span></div>
             <div class="hl-facts"><For each={s.facts.slice(0, 2)} fallback={<span class="hl-fact"><small>{w().noneYet}</small><b>{DASH}</b></span>}>{(f) => <Fig v={q.v} f={f} />}</For></div>
           </li>
         );
@@ -140,7 +136,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
         </div>
         <Show when={topRows(top(), sort()).length} fallback={<p class="micro">{w().noTop}</p>}>
           <div class="hl-table" role="table" aria-label={w().top}>
-            <div class="hl-tr hl-th" role="row"><span role="columnheader">{w().topWho}</span><For each={["cpu", "rss", "io"] as const}>{(id) => <span role="columnheader" aria-sort={sort() === id ? "descending" : undefined} title={w().topNote[id]}>{w().by[id]}{sort() === id ? " ↓" : ""}</span>}</For></div>
+            <div class="hl-tr hl-th" role="row"><span role="columnheader">{w().topWho}</span><For each={["cpu", "rss", "io"] as const}>{(id) => <span role="columnheader" aria-sort={sort() === id ? "descending" : undefined} title={w().topNote[id]}>{w().by[id]}{sort() === id ? <> <Icon name="action.down" /></> : ""}</span>}</For></div>
             <For each={topRows(top(), sort()).slice(0, 8)}>{(x) => (
               <div class="hl-tr" role="row">
                 <span role="cell" class="hl-who" title={`${procName(x, side(), nameOf)} · ${w().procs(x.procs)}`}><Show when={x.kind === "agent"}><small>{w().agent}</small></Show><span>{procName(x, side(), nameOf)}</span></span>
@@ -177,7 +173,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
         <Show when={rows().length} fallback={<p class="micro">{w().noCalls}</p>}>
           <div class="hl-table wide" role="table" aria-label={w().calls}>
             <div class="hl-tr hl-th" role="row">
-              <span role="columnheader">{w().heads.group}</span><span role="columnheader">{w().heads.n}</span><span role="columnheader" title={w().p95Hint} aria-sort="descending">{w().heads.p95} ↓</span>
+              <span role="columnheader">{w().heads.group}</span><span role="columnheader">{w().heads.n}</span><span role="columnheader" title={w().p95Hint} aria-sort="descending">{w().heads.p95} <Icon name="action.down" /></span>
               <For each={CALL_PARTS}>{(part) => <span role="columnheader" title={w().partHint[part]}>{w().part[part]}</span>}</For><span role="columnheader">{w().heads.bad}</span>
             </div>
             <For each={rows()}>{(r) => (

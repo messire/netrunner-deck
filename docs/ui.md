@@ -2,7 +2,8 @@
 
 One implementation per role. Areas: `Region` / `RegionHead`, `Row`, the table and
 toolbar classes. Controls: `Button` / `IconButton`, `Tag` / `Badge`,
-`Switch`, `ChoiceGroup`, `Option`, `MenuRow`, `InlineEdit`, `QuotaBar`, `TaskProgress`. Frames: `Dialog`,
+`Switch`, `ChoiceGroup`, `Option`, `MenuRow`, `InlineEdit`. Signs and scales: `Icon`, `StateIcon`, `FoldIcon`, `Scale`, `QuotaBar`, `ShareBar`,
+`TaskProgress`. Frames: `Dialog`,
 `ActionCard` / `CardActions`, `Notice`, `ServerSection`, `NodeSection`. Behaviour without a
 look: `createArmed` (with its `confirm` button props), the dialog key rules, `focusSoon`,
 `cursorAfter` / `digitPick` / `choiceAfter`, `listenOutsidePress`. Components: `src/ui/`. Look: `src/ui/ui.css`. The registry at the end
@@ -100,7 +101,7 @@ answer, has the theme's own, `dialog-frame` with its band. No screen colours eit
 ## The kit's page
 
 `npm run dev`, then `/?kit`: every part in every state, long Russian and English labels, regions, rows, a
-table, notices, a menu; `?kit=dialog` the dialog's frame. The development build only (`src/index.tsx`
+table, notices, a menu; `?kit=icons` every icon and the scales, `?kit=dialog` the dialog's frame. The development build only (`src/index.tsx`
 imports `src/kit/` behind `import.meta.env.DEV`). A state is forced by `data-force="hover"`, `"focus"` or
 `"active"`, a second selector on the very rule of the state. Pictures of it:
 `scripts/visual/capture.mjs --scenarios scripts/visual/scenarios-kit.mjs`. A part that is new or changed is
@@ -193,8 +194,8 @@ roles too.
 - A toggle is `aria-pressed`: it takes the look of a chosen segment.
 - `icon` puts a glyph before the label; in a narrow place the label ends in an ellipsis, the glyph stays.
 - `confirm` + `armed`: the second step of a destructive action. The width stays.
-- `IconButton` is square and needs `label`, its accessible name. ✕ that closes is
-  `quiet`; ✕ that removes is `danger`.
+- `IconButton` is square and needs `label`, its accessible name; its child is an `Icon`.
+  `action.close` is `quiet`; `action.remove` is `danger`.
 - Both are native buttons: events, `title`, `type`, `aria-*` pass through.
 
 ## KeyButton
@@ -248,15 +249,59 @@ buttons into an element `ui-seg` (`ui-sm` compact) and mark the chosen one `on`,
 - `color` keeps the colour a domain table gives its state (session and sync states).
 - The data's letter case is not changed, and a long name is cut with an ellipsis.
 
-## RunMark
+## Icon, StateIcon
 
-The state of a chat as a 12px mark: `RunMark` (`state`: a `CellState`, from `stateOf` in
-`src/orchestra.ts`) in the matrix's legend and in a bookmark. Its class is `RUN_MARK`, which the
-matrix's cells (buttons themselves) and the tree's state boxes take too; its word is `chatState` of
-the lexicon. States differ by shape as well as colour: executing filled, input required `!`, failed a
-cross, standby hollow, unknown dashed. The mark is `aria-hidden`; the control it stands in names the
-state. In a bookmark standby is drawn in `status-run-idle-soft`, which stands out on the panel by
-itself.
+`Icon` (`src/ui/Icon.tsx`) draws a pictogram by what it means. The keys and the common outlines are
+in `src/theme/icons.ts`, on a grid of 16; `size` is 16, 20 or 24. Screens are outlines, actions are
+plain silhouettes, states are closed shapes. A family gives its own hand through `ThemeFamily.icons`
+([theming.md](theming.md#icons)); a screen never asks which one. An icon takes the text's colour and is
+`aria-hidden`: the control has the name, a state has its word beside it or in the `title`.
+
+`StateIcon` is the one sign of what is known of a run, a bot, a task, a link or a finding; `pulse` when
+it waits for the user, `past` when it is over or no longer seen. `RUN_STATE`, `BOT_STATE` and
+`TASK_STATE` (`src/ui/states.ts`) say which sign a known state has. A state the data do not know is
+`unknown`, never a guess. `FoldIcon` is the one fold arrow; `Outcome` is the line that says what an
+action came to.
+
+| Key | Means | Was |
+| --- | --- | --- |
+| `state.running` | works now: a triangle | `◆`, filled `.ss-st`, `.oc-mk.w`, `▶` |
+| `state.input` | waits for a decision: a diamond with `!` | `▲`, `◈`, `.ss-st.b`, blinking box |
+| `state.paused` | two bars | `❚❚` |
+| `state.failed` | a cross | `✕`, `.ss-st.f` |
+| `state.done` | a check | `✓` |
+| `state.idle` | standby: a hollow ring | `◇`, hollow `.ss-st` |
+| `state.recent` | finished, not looked at yet | the cyan box of the session map |
+| `state.shell` | a terminal without an agent | the grey box |
+| `state.queued` | waits for its turn or for an answer | `◌`, `.dot.wait` |
+| `state.stopped` | stopped by someone | `■`, `○` |
+| `state.warning` | look at it | `⚠`, `.warn-tri` |
+| `state.linked`, `state.lost` | a server answers; its link is broken | `.dot`, `◇ OFFLINE` |
+| `state.unknown` | not known | dashed box, `?` |
+| `choice.on`, `choice.off` | a mark of a choice | `■`, `□`, `●` |
+| `nav.fold`, `nav.filter` | fold, filter | `▸`, `▾`, `.arr` |
+| `nav.deck`, `nav.loadout`, `nav.uplink`, `nav.archive`, `nav.telemetry` | the screens | `.vseal` |
+| `nav.settings`, `nav.search`, `nav.quickhacks`, `nav.constructs`, `nav.tasks`, `nav.daemons`, `nav.bookmark` | the other places | `⚙`, `⌕`, `⚡`, dock drawings, `★` |
+| `nav.folder`, `nav.branch`, `nav.file` | a main worktree, a worktree of a branch, a file | diamond, `⎇`, `▤` |
+| `action.close`, `action.remove` | close, take away | `✕`, `×` |
+| `action.add`, `action.less` | add, less | `+`, `−` |
+| `action.refresh`, `action.play`, `action.edit`, `action.reply`, `action.copy`, `action.check` | do that | `↻`, `▶`, `✎`, `↩`, `⧉`, `✓` |
+| `action.pin`, `action.hide`, `action.more`, `action.mode`, `action.bookmarked` | pin, hide a panel, more, permission mode, is a bookmark | pin drawing, `▶`, `⋯`, `⏵⏵`, `★` |
+| `action.up`, `action.down`, `action.left`, `action.right`, `action.swap` | there | `↑`, `↓`, `←`, `→`, `⇄` |
+| `action.show`, `action.conceal`, `action.enter` | show or hide a secret, the key Enter | `◉`, `◎`, `↵` |
+
+Signs that say nothing (`▞` before a title) are dropped, not redrawn. Still characters, until their
+screen is redone: the title bar, tabs, key bar and side dock (#235); Archives, Uplink, Deck Config, the
+command interface, menus and dialogs (#243), and with them `.arr`, `.vseal`, `.dot` and `.warn-tri`.
+
+## Scale
+
+`Scale` is how much of a whole, in whole segments: QuotaBar's arithmetic (`src/ui/quota.ts`) and
+geometry without its tiers and effects. As many segments as the width holds; 0 lights none and 100 all,
+any other figure lights at least one and leaves at least one dark. `pct` `null` is no data: a thin
+broken line, not an empty scale. It is `aria-hidden`; the exact figure stands beside it. One
+ResizeObserver serves all of them. `ShareBar` is a Scale with its figure, `TaskProgress` a `compact` one
+with the phase of a job (`percent` `null`: the job does not say). A chart over time is not a scale.
 
 ## Where they are used
 
@@ -369,8 +414,8 @@ in the running app across Netrunner → fixture → Netrunner.
 
 Both belong to TELEMETRY (#153); their looks are in `src/telemetry.css`.
 
-`ShareBar` (`src/ui`) is a share of a whole: 20 segments, lit by QuotaBar's rule
-(`litSegments`), and the figure beside them. It has none of QuotaBar's colours
+`ShareBar` (`src/ui`) is a share of a whole: a [`Scale`](#scale)
+and the figure beside it. It has none of QuotaBar's colours
 and effects: a share warns of nothing.
 
 `UsageChart` (`src/components`) is a column for each day or week. How a column
@@ -517,4 +562,4 @@ danger Notice holds a button), the base `.seg` / `.seg i` (only TaskProgress has
 and `.clone-progress` / `.xfer-progress`, merged into `.task-progress` with the same
 computed styles. The unread tokens `card-rule` and `card-separator` were removed in #18.
 Known but left for #18 (they change the look): the unstyled `.err` in ICE and
-Cyberware, and the missing `.ss-st.d` rule (a finished run is drawn as idle).
+Cyberware.

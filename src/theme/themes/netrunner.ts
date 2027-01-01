@@ -8,6 +8,7 @@
  * Chrome blends gradient stops of `rgb(r g b / a)` in another colour space,
  * which moves anti-aliased edges by one level.
  */
+import { iconSet } from "../icons";
 import { quickhackArt } from "../quickhackIcons";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../contract";
 import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../shared";
@@ -135,8 +136,6 @@ const tokens: Tokens = {
   "status-run-working-soft": p("green-400"),
   "status-run-blocked": p("orange-400"),
   "status-run-blocked-emphasis": p("yellow-400"),
-  "status-run-idle": p("teal-500"),
-  "status-run-idle-faint": p("crimson-850"),
   "status-run-idle-soft": p("mauve-350"),
   "status-run-recent": p("teal-500"),
   "status-run-shell": p("mauve-350"),
@@ -164,7 +163,6 @@ const tokens: Tokens = {
   "status-sync-same": p("mauve-350"),
   "status-sync-summary": p("yellow-400"),
   "status-step-default": p("cyan-400"),
-  "status-step-ok": p("green-400"),
   "status-step-running": p("yellow-400"),
   "status-step-error": p("red-500"),
   "status-update-default": p("cyan-400"),
@@ -231,7 +229,6 @@ const tokens: Tokens = {
   "command-card-line": a("cyan-400", ".55"),
   "command-card-line-personal": a("orange-400", ".6"),
   "drop-target-fill": p("yellow-870"),
-  "progress-track": a("cyan-400", ".12"),
   "tag-fill": p("teal-920"),
   "tag-line": p("teal-600"),
   "tag-count": p("grey-300"),
@@ -312,7 +309,6 @@ const tokens: Tokens = {
   "cut-control-small": "4px",
   "cut-message": "8px",
   "cut-state": "7px",
-  "cut-state-mark": "5px",
   "cut-row": "5px",
   "cut-panel": "12px",
   "slant-tab": "10px",
@@ -378,4 +374,7 @@ const dark: ThemeVariant = {
 /** #60: the icons are traced from the owner's drawings (branch assets/quickhack-icons-v1). */
 const quickhacks = quickhackArt("chip", (name) => new URL(`../../assets/quickhacks/netrunner/${name}.svg`, import.meta.url).href);
 
-export const netrunner: ThemeFamily = { id: "netrunner", name: "Netrunner", quickhacks, variants: { dark } };
+/** Square ends and sharp corners, the line of a display. */
+const icons = iconSet({ weight: 1.5, cap: "square", join: "miter" });
+
+export const netrunner: ThemeFamily = { id: "netrunner", name: "Netrunner", quickhacks, icons, variants: { dark } };

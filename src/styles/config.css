@@ -43,7 +43,6 @@
 .srv-sec+.srv-sec{margin-top:6px}
 .row.srv .nm{color:var(--text-accent);font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label)}
 .row.srv .car{display:grid;place-items:center;width:24px;height:24px;margin:0 -6px 0 -6px;flex:none;border:0;background:none;padding:0;color:var(--text-label);cursor:pointer}
-.row.srv .car .arr{width:10px;height:10px}
 .row.srv .cnt{font:var(--size-meta) var(--font-mono);color:var(--text-dim)}
 .srv-sec.down .row.srv .nm{color:var(--text-danger)}
 .srv-sec.down .srv-body{opacity:.45;pointer-events:none}
@@ -141,8 +140,6 @@
 .arc-q.clone-target{flex:1;min-width:200px;width:auto;font:var(--size-code-large) var(--font-mono)}
 /* TaskProgress: a running job (a clone, a transfer) */
 .task-progress{display:flex;align-items:center;gap:10px}
-.task-progress .seg{flex:1;height:5px;background:var(--progress-track);position:relative;clip-path:polygon(var(--slant-segment) 0,100% 0,calc(100% - var(--slant-segment)) 100%,0 100%)}
-.task-progress .seg i{position:absolute;inset:0 auto 0 0;background:var(--accent-primary);transition:width .3s}
 .gh-code{font:var(--weight-strong) var(--size-code-display) var(--font-mono);letter-spacing:calc(var(--tracking-wide) * 2);color:var(--text-highlight);padding:6px 0;cursor:copy;user-select:all}
 .chat-menu.signin.gh{max-width:none;margin:0}
 /* COPY TO / MOVE TO */

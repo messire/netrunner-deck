@@ -30,16 +30,7 @@
 .cells{display:grid;grid-template-columns:repeat(auto-fill,24px);grid-auto-rows:24px;justify-content:start;gap:3px;margin-top:6px}
 .cells b{--pc:var(--line-field);position:relative;display:block;width:24px;height:24px;cursor:pointer}
 .cells b:before{content:"";position:absolute;inset:0;box-sizing:border-box;border:1px solid var(--pc);background:linear-gradient(315deg,var(--pc) calc(var(--cut-state) * .7071 + 1px),transparent calc(var(--cut-state) * .7071 + 1.3px)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state) - 1px),calc(100% - var(--cut-state) - 1px) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--mask-mark-frame) 0 0/100% 100% no-repeat;opacity:var(--cell-frame-weight)}
-/* A state mark (map cells and legend, one renderer): a square with a cut corner in the state's
-   colour, or the theme's shape per state (mask-state-*) filled with it (state-ink). */
-.smk{--c:var(--status-run-shell);--f:transparent;--smk:var(--mask-state-shell);position:relative;display:inline-block;flex:none;width:9px;height:9px;box-sizing:border-box;border:var(--state-mark-border) solid var(--c);background:linear-gradient(315deg,transparent calc(var(--cut-state-mark) * 2.8 / 5),var(--c) calc(var(--cut-state-mark) * 2.8 / 5) calc(var(--cut-state-mark) * 4.3 / 5),var(--f) calc(var(--cut-state-mark) * 4.3 / 5)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state-mark)),calc(100% - var(--cut-state-mark)) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--smk) center/contain no-repeat}
-.smk:before{content:"";position:absolute;inset:0;background:var(--c);opacity:var(--state-ink)}
-.smk.w{--c:var(--status-run-working);--f:var(--status-run-working);--smk:var(--mask-state-working)}
-.smk.b{--c:var(--status-run-blocked-emphasis);--f:var(--status-run-blocked-emphasis);--smk:var(--mask-state-blocked)}
-.smk.a{--c:var(--status-run-recent);--f:var(--status-run-recent);--smk:var(--mask-state-recent)}
-.smk.i{--c:var(--status-run-idle-faint);--f:var(--status-run-idle-faint);--smk:var(--mask-state-idle)}
-.cells .smk{position:absolute;inset:0;margin:auto;width:13px;height:13px}
-.cells .smk.b{animation:ss-blink var(--motion-blink)}
+.cells .ui-state{position:absolute;inset:0;margin:auto}
 .cells b:hover{--pc:var(--line-accent)}
 .cells b:hover:before{opacity:var(--cell-frame-weight-hover)}
 /* The current session: its frame in the selection colour, and the active stroke under the cell

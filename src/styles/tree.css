@@ -10,7 +10,6 @@
 /* The fold arrow's button of any line */
 .tg{display:grid;place-items:center;width:24px;height:24px;margin:0 -6px 0 -4px;flex:none;border:0;background:none;padding:0;color:var(--text-label);cursor:pointer}
 .tg:hover{color:var(--text-accent)}
-.tg .arr{width:10px;height:10px}
 .tg:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
 .ui-row.sel .tg{color:inherit}
 /* A repository, then its worktrees, each with its sessions along a thin line */
@@ -21,8 +20,8 @@
 .ui-row.sel>.nm,.ui-row.sel .wt-tab .nm{color:inherit}
 .wt-hd{white-space:nowrap}
 .wt-tab{display:flex;align-items:center;gap:var(--space-2);min-width:0;max-width:72%;flex:none}
-.wt-dia{width:8px;height:8px;margin:0 2px;transform:rotate(45deg);background:var(--line-field);flex:none;mask:var(--mask-mark) 0 0/100% 100% no-repeat}
-.wt-dia.on{background:var(--accent-brand)}
+.wt-mk{display:flex;flex:none;color:var(--text-dim)}
+.wt-mk.on{color:var(--status-run-working)}
 .wt-tab .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--entity-worktree);font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label)}
 .wt-line{flex:1;min-width:8px;height:1px;background:var(--line-divider)}
 .wt-cnt{font:var(--size-meta) var(--font-mono);color:var(--text-dim)}
@@ -41,12 +40,10 @@
 .oc{margin:0}
 .oc-hd,.oc-sa{color:var(--text-label);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
 .oc-sa{margin-top:6px}
-.oc-pin{width:10px;height:10px;flex:none;background:currentColor;clip-path:polygon(35% 0,100% 65%,80% 70%,60% 55%,20% 100%,0 100%,0 80%,45% 40%,30% 20%)}
 .oc-n{color:var(--text-dim);font:var(--size-meta) var(--font-mono);letter-spacing:0}
 .oc-sp{flex:1}
 .oc-alarm,.oc-bang{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px;border:0;background:transparent;cursor:pointer;color:var(--status-run-blocked-label);font:var(--weight-strong) var(--size-caption) var(--font-mono)}
 .oc-alarm:hover,.oc-bang:hover{background:var(--interactive-hover-bg-soft)}
-.oc-warn{width:12px;height:11px;flex:none;background:currentColor;clip-path:polygon(50% 0,100% 100%,0 100%)}
 .oc-bang-sp{width:22px;flex:none}
 .oc-none{margin:4px 0 6px 10px;color:var(--text-dim)}
 .oc-row{padding:0 4px 0 2px;gap:4px}
@@ -54,26 +51,19 @@
 .oc-row .oc-name{flex:1;min-width:0;height:100%;border:0;background:none;padding:0;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .oc-cnt{flex:none;font:var(--size-meta) var(--font-mono);color:var(--text-dim);font-variant-numeric:tabular-nums;min-width:40px;text-align:right}
 .ss.sel :is(.oc-cnt,.oc-bang){color:inherit}
-.oc-nost:after{display:none}
 .oc :is(.oc-alarm,.oc-bang,.oc-name,.oc-more,.oc-lgi,.oc-sq):focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
 .ss.sel button:focus-visible{outline-color:var(--text-on-selected)}
 /* ACTIVITY MATRIX (#52): under its owner's row, along its line. */
 .oc-frame{margin:2px 0 6px 13px;padding:2px 0 4px 10px;border-left:var(--border-hairline) solid var(--line-divider)}
 .oc-mhd{display:flex;align-items:center;gap:6px;margin:0 0 2px;font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-label)}
-.oc-sq{position:relative;width:16px;height:16px;flex:none;padding:0;border:1px solid var(--line-field);background:transparent;color:var(--text-accent);font:var(--weight-strong) var(--size-caption) var(--font-mono);cursor:pointer;border-radius:var(--radius-inline);display:inline-flex;align-items:center;justify-content:center}
+.oc-sq{position:relative;display:grid;place-items:center;width:16px;height:16px;flex:none;padding:0;border:0;background:none;color:var(--text-label);cursor:pointer}
 .oc-sq:before{content:"";position:absolute;inset:-5px}
 .oc-find{width:100%;margin:2px 0 4px}
-.oc-grid{display:grid;grid-template-columns:repeat(auto-fill,12px);grid-auto-rows:12px;gap:3px;max-height:calc(8 * 12px + 7 * 3px);overflow:auto;padding:2px;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
-.oc-mk{--c:var(--status-run-idle);--f:transparent;display:inline-block;flex:none;width:12px;height:12px;box-sizing:border-box;border:1px solid var(--c);background:var(--f);border-radius:var(--radius-inline)}
-.oc-mk.w{--c:var(--status-run-working);--f:var(--status-run-working)}
-.oc-mk.i{--c:var(--status-run-idle);--f:transparent}
-.oc-mk.b{--c:var(--status-run-blocked-emphasis);--f:var(--status-run-blocked-emphasis);background:linear-gradient(var(--surface-panel),var(--surface-panel)) 50% 2px/2px 4px no-repeat,linear-gradient(var(--surface-panel),var(--surface-panel)) 50% 7px/2px 2px no-repeat,var(--f)}
-.oc-mk.f{--c:var(--danger);background:linear-gradient(45deg,transparent 40%,var(--c) 40% 60%,transparent 60%),linear-gradient(-45deg,transparent 40%,var(--c) 40% 60%,transparent 60%)}
-.oc-mk.u{--c:var(--text-muted);border-style:dashed}
-.oc-cell{padding:0;cursor:pointer}
+.oc-grid{display:grid;grid-template-columns:repeat(auto-fill,16px);grid-auto-rows:16px;max-height:calc(7 * 16px);overflow:auto;padding:2px;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+.oc-cell{display:block;width:16px;height:16px;padding:0;border:0;background:none;cursor:pointer}
 .oc-cell:hover{box-shadow:0 0 0 1px var(--line-frame-hover)}
-.oc-cell.cur{outline:1px solid var(--selected-marker);outline-offset:1px}
-.oc-cell:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.oc-cell.cur{outline:1px solid var(--selected-marker)}
+.oc-cell:focus-visible{outline:2px solid var(--focus-ring)}
 .oc-peek{min-height:1.4em;margin:2px 0;font:var(--size-caption-tiny) var(--font-mono);color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .oc-lg{display:flex;flex-wrap:wrap;gap:0 6px;margin:2px 0}
 .oc-lgi{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:0 4px;border:0;background:none;cursor:pointer;font:var(--size-caption) var(--font-mono);color:var(--text-dim)}
@@ -85,9 +75,6 @@
 .oc-probs.all{max-height:240px;overflow:auto}
 .oc-prob{width:100%;flex:none;cursor:pointer;font:var(--size-caption) var(--font-mono)}
 .oc-prob .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.oc-pi{width:12px;height:11px;flex:none}
-.oc-pi.input{background:var(--status-run-blocked-emphasis);clip-path:polygon(50% 0,100% 100%,0 100%)}
-.oc-pi.failed{background:linear-gradient(45deg,transparent 38%,var(--danger) 38% 62%,transparent 62%),linear-gradient(-45deg,transparent 38%,var(--danger) 38% 62%,transparent 62%)}
 .oc-tag{flex:none;font:var(--weight-strong) var(--size-caption-tiny) var(--font-mono)}
 .oc-tag.input{color:var(--status-run-blocked-label)}
 .oc-tag.failed{color:var(--text-danger)}
@@ -106,14 +93,8 @@
 .ui-row:hover>.add,.ui-row>.add:focus-visible{opacity:1}
 .ui-row.sel>.add{color:inherit}
 .ui-row>.add:focus-visible{outline:1px solid currentColor;outline-offset:-2px}
-/* Session state: one mark beside the row, its shape from the theme. */
-.ss-st{--c:var(--status-run-idle);--f:transparent;--tm:var(--tree-mark-idle);position:relative;width:20px;height:var(--row-tree);flex:none}
-.ss-st:after{content:"";position:absolute;inset:0;margin:auto;width:14px;height:14px;box-sizing:border-box;border:var(--tree-mark-border) solid var(--c);background:linear-gradient(315deg,transparent calc(var(--cut-state-mark) * 2.8 / 5),var(--c) calc(var(--cut-state-mark) * 2.8 / 5) calc(var(--cut-state-mark) * 4.3 / 5),var(--f) calc(var(--cut-state-mark) * 4.3 / 5)) border-box;box-shadow:inset 0 0 0 15px color-mix(in srgb,var(--c) calc(var(--tree-mark-ink) * 100%),transparent);clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state-mark)),calc(100% - var(--cut-state-mark)) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--tm) 0 0/100% 100% no-repeat}
-.ss-st.w{--c:var(--status-run-working);--f:var(--status-run-working);--tm:var(--tree-mark-working)}
-.ss-st.b{--c:var(--status-run-blocked);--f:var(--status-run-blocked);--tm:var(--tree-mark-blocked)}
-.ss-st.b:after{animation:ss-blink var(--motion-blink)}
-.ss-st.sh{--c:var(--status-run-shell);--tm:var(--tree-mark-shell)}
-@keyframes ss-blink{50%{opacity:.35}}
+/* A session's state: its mark beside the row. */
+.ss-st{display:grid;place-items:center;width:20px;height:var(--row-tree);flex:none}
 /* + NEW …: a quiet row at the end of what it adds to; its sign stands where a row's name begins. */
 .tr-btn{width:100%;text-transform:var(--case-display);color:var(--text-dim);font:var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
 .tr-btn:is(:hover,:focus-visible){color:var(--text-accent)}

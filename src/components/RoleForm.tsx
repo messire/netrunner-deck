@@ -37,7 +37,7 @@ export function RoleForm(p: { nodes: NodeRef[]; of?: RoleShow; roles: (node: str
   const name = () => (p.of ? w().editTitle(p.of.item.title) : w().newRole);
   const Area = (q: { k: "instructions" | "result" | "accept" | "needs" | "prefer"; rows: number }) => <textarea class="ui-field arc-q wide" rows={q.rows} value={f()[q.k]} disabled={busy()} onInput={put(q.k)} />;
   return (
-    <Dialog size="wide" class="ct-box cv-form" label={name()} title={`▞ ${name()}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => first}
+    <Dialog size="wide" class="ct-box cv-form" label={name()} title={`${name()}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => first}
       actions={<><span class="micro">{wrong()}</span><span class="sp" /><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" disabled={busy() || wrong() !== null} onClick={() => void send()}>{p.of ? w().saveVersion(p.of.item.last + 1) : w().create}</Button></>}>
       <div class="ct-body">
         <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
@@ -75,7 +75,7 @@ export function RoleImport(p: { nodes: NodeRef[]; onDone: (node: string, id: str
   };
   let first!: HTMLTextAreaElement;
   return (
-    <Dialog size="wide" class="ct-box cv-form" label={w().importTitle} title={`▞ ${w().importTitle}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => first}
+    <Dialog size="wide" class="ct-box cv-form" label={w().importTitle} title={`${w().importTitle}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => first}
       actions={<><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" disabled={off()} onClick={() => void send()}>{w().import}</Button></>}>
       <div class="ct-body">
         <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>

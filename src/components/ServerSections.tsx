@@ -1,6 +1,6 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
 import { kindLabel, type Source } from "../sources";
-import { Badge, ServerSection } from "../ui";
+import { Badge, ServerSection, StateIcon } from "../ui";
 
 /**
  * HARNESS, UPLINK, ARCHIVE and QUICKHACKS show the server picked on the
@@ -28,7 +28,7 @@ export default function ServerSections<T>(p: {
   return (
     <Show when={p.sources.length > 1} fallback={<Show when={p.sources[0]}>{(s) => (
       // One server: its failure stands in for its data (never an endless SCANNING…).
-      <Show when={!(s().error && s().data === undefined)} fallback={<div class="arc-empty src-err" title={s().error ?? ""}>✕ {s().error}</div>}>{p.children(s())}</Show>
+      <Show when={!(s().error && s().data === undefined)} fallback={<div class="arc-empty src-err" title={s().error ?? ""}><StateIcon state="failed" /> {s().error}</div>}>{p.children(s())}</Show>
     )}</Show>}>
       <For each={p.sources}>{(s) => (
         <ServerSection variant="view" name={s.name} link={s.error ? "bad" : s.data === undefined ? "wait" : "ok"} down={!!s.error}
@@ -37,7 +37,7 @@ export default function ServerSections<T>(p: {
             <Badge>{kindLabel(s.kind)}</Badge>
             <Show when={s.error}><Badge tone="warning" title={s.error ?? ""}>UNAVAILABLE</Badge></Show>
           </>} count={p.count(s)}>
-          <Show when={s.error} fallback={p.children(s)}>{(m) => <div class="arc-empty src-err" title={m()}>✕ {m()}</div>}</Show>
+          <Show when={s.error} fallback={p.children(s)}>{(m) => <div class="arc-empty src-err" title={m()}><StateIcon state="failed" /> {m()}</div>}</Show>
         </ServerSection>
       )}</For>
     </Show>

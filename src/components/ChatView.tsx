@@ -31,7 +31,8 @@ import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTi
 import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, reasonOf, repliesUnder, runsSeen, stillFailed, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type RunDoing, type RunFailures, type ShownReply, headOfReply, isLocal, messageId, quotable, quoteLine, type LocalReply, type ReportReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { ActionCard, Button, CardActions, Dialog, KeyButton, Notice, Option, createTip, cursorAfter, type ButtonVariant } from "../ui";
+import { ActionCard, Button, type ButtonVariant, CardActions, createTip, cursorAfter, Dialog, FoldIcon, Icon, KeyButton, Notice, Option, RUN_STATE, StateIcon } from "../ui";
+import { stateOf } from "../orchestra";
 
 /** A permission mode's colour says how much it lets through: the CLI's own names and the engine's. */
 const MODE_VARIANT: Record<string, ButtonVariant> = {
@@ -1078,17 +1079,17 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       <Reveal as="veil" when={dropping()}><div class="chat-drop">DROP TO ATTACH</div></Reveal>
       <Reveal as="veil" when={zoom()}>{(src) => <div class="veil zoom" onClick={() => setZoom(null)}><img src={src()} /></div>}</Reveal>
       <div class="th">
-        <span>◆ {header().title}</span><span class="micro">{header().where}</span>
+        <span><StateIcon state={RUN_STATE[stateOf(status(), false)]} /> {header().title}</span><span class="micro">{header().where}</span>
         <span class={`micro right stat-${status()}`}>{runState(status())}{chat().pendingTools ? ` · ${wording.comms.tools(chat().pendingTools)}` : ""}</span>
-        <Show when={!headless() && hint().status}><Button variant={MODE_VARIANT[mode().mode]} icon="⏵⏵" onClick={cycleMode} title="Claude Code permission mode · click = Shift+Tab (cycle)">{MODE_LABEL[mode().mode]}</Button></Show>
+        <Show when={!headless() && hint().status}><Button variant={MODE_VARIANT[mode().mode]} icon={<Icon name="action.mode" />} onClick={cycleMode} title="Claude Code permission mode · click = Shift+Tab (cycle)">{MODE_LABEL[mode().mode]}</Button></Show>
         <Show when={headless()}>
-          <Button variant={MODE_VARIANT[agentMode()] ?? "quiet"} icon="⏵⏵" aria-haspopup="menu" aria-expanded={modeMenu()}
-            onClick={() => { setModelMenu(false); setModeMenu(!modeMenu()); }} title={wording.comms.modeHint}>{MODE_TITLE[agentMode()] ?? agentMode().toUpperCase()} ▾</Button>
-          <Button aria-haspopup="menu" aria-expanded={modelMenu()} onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title={wording.comms.modelHint}>{(live()?.model ?? "MODEL").toUpperCase()} ▾</Button>
-          <Show when={status() !== "idle"}><Button onClick={interrupt} title={wording.comms.abortHint}>{wording.comms.abort}</Button></Show>
+          <Button variant={MODE_VARIANT[agentMode()] ?? "quiet"} icon={<Icon name="action.mode" />} aria-haspopup="menu" aria-expanded={modeMenu()}
+            onClick={() => { setModelMenu(false); setModeMenu(!modeMenu()); }} title={wording.comms.modeHint}>{MODE_TITLE[agentMode()] ?? agentMode().toUpperCase()} <FoldIcon open /></Button>
+          <Button aria-haspopup="menu" aria-expanded={modelMenu()} onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title={wording.comms.modelHint}>{(live()?.model ?? "MODEL").toUpperCase()} <FoldIcon open /></Button>
+          <Show when={status() !== "idle"}><Button icon={<Icon name="state.stopped" />} onClick={interrupt} title={wording.comms.abortHint}>{wording.comms.abort}</Button></Show>
         </Show>
         <Button variant={agentsRunning() ? "secondary" : "quiet"} aria-pressed={agentsOpen()} onClick={() => showDaemons(p.paneId, !agentsOpen())}
-          title={wording.comms.daemonsHint}>{wording.comms.daemons(agentsRunning(), agents().length)}</Button>
+          title={wording.comms.daemonsHint} icon={<Icon name="nav.daemons" />}>{wording.comms.daemons(agentsRunning(), agents().length)}</Button>
         <Show when={p.onTerminal}>{(t) => <Button title="raw terminal (prompts, menus, the CLI itself)" onClick={t()}>TERM</Button>}</Show>
       </div>
       <Reveal as="menu" when={headless() && modeMenu()}>
@@ -1157,7 +1158,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               <Show when={quoteIn(m)}>{(q) => <Quote of={q()} when={clock} />}</Show>
               <Show when={m.text}><div class="utext"><UserText text={m.text} /></div></Show>
               <Show when={m.images.length}><div class="chat-thumbs"><For each={m.images}>{(src) => <img class="thumb" src={src} />}</For></div></Show>
-              <Show when={m.files.length}><div class="chat-files sent"><For each={m.files}>{(name) => <div class="fchip ok"><span class="fn">{name}</span></div>}</For></div></Show>
+              <Show when={m.files.length}><div class="chat-files sent"><For each={m.files}>{(name) => <div class="fchip ok"><Icon name="nav.file" /><span class="fn">{name}</span></div>}</For></div></Show>
               <Show when={m.state === "failed"}>
                 <div class="pend-fail">{m.error}</div>
                 <CardActions align="end"><Button disabled={inputTaken(m)} title={inputTaken(m) ? wording.comms.replyHeld : undefined} onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button></CardActions>
@@ -1189,11 +1190,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </Show>
           <Show when={!headless() && menu()} fallback={
             <Show when={!headless() && status() === "blocked"}>
-              <div class="chat-blocked" onClick={() => p.onTerminal?.()}>{wording.comms.terminalInput}</div>
+              <div class="chat-blocked" onClick={() => p.onTerminal?.()}><StateIcon state="input" /> {wording.comms.terminalInput}</div>
             </Show>
           }>
             {(m) => (
-              <ActionCard kind="menu" heading={<>▲ {m().title || wording.comms.asks}</>}>
+              <ActionCard kind="menu" heading={<>{m().title || wording.comms.asks}</>}>
                 <For each={m().options}>{(o, i) => (
                   <Option mark={o.n} label={o.label} state={i() === m().current ? "selected" : undefined} disabled={choosing()} onPick={() => choose(i())} />
                 )}</For>
@@ -1210,7 +1211,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             <For each={pasted()}>{(src, i) => (
               <div class="pend">
                 <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" />
-                <Show when={i() === pasted().length - 1}><button class="x" title="remove (Backspace)" onClick={dropLastImage}>×</button></Show>
+                <Show when={i() === pasted().length - 1}><button class="x" title="remove (Backspace)" onClick={dropLastImage}><Icon name="action.close" /></button></Show>
               </div>
             )}</For>
           </div>
@@ -1221,22 +1222,22 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               <div class={`fchip${a.error ? " err" : a.path ? " ok" : ""}`} title={a.error ?? a.path ?? "uploading…"}>
                 <span class="fn">{a.name}</span>
                 <span class="fs">{a.error ? wording.comms.failed : a.path ? sizeLabel(a.size) : `${a.size ? Math.floor((a.sent / a.size) * 100) : 0}%`}</span>
-                <button class="x" title="remove" onClick={() => dropAttachment(p.paneId, a.id)}>×</button>
+                <button class="x" title="remove" onClick={() => dropAttachment(p.paneId, a.id)}><Icon name="action.close" /></button>
               </div>
             )}</For>
           </div>
         </Reveal>
         <For each={doubtful()}>{(m) => (
           <Notice tone="warning">
-            <div class="unsure"><b>{wording.comms.pending.unsure}</b> <span class="micro">{clock(m.at)}</span> {m.text || m.files.join(", ") || wording.comms.images(m.images.length)}<Show when={quoteIn(m)}>{(q) => <div class="micro">↩ {quoteLine(q().quote)}</div>}</Show></div>
+            <div class="unsure"><b>{wording.comms.pending.unsure}</b> <span class="micro">{clock(m.at)}</span> {m.text || m.files.join(", ") || wording.comms.images(m.images.length)}<Show when={quoteIn(m)}>{(q) => <div class="micro"><Icon name="action.reply" /> {quoteLine(q().quote)}</div>}</Show></div>
             <CardActions align="end" note={m.silent && !m.hint ? undefined : <span class="micro">{wording.comms.unsureHint}</span>}>
               <Button onClick={() => drop(m)}>{wording.comms.pendingDrop}</Button><Button disabled={inputTaken(m)} title={inputTaken(m) ? wording.comms.replyHeld : undefined} onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button>
             </CardActions>
           </Notice>
         )}</For>
         <Show when={editing()}>{(e) => (
-          <div class="chat-editing chat-edit" role="status"><span>✎ {wording.comms.editing}</span><span class="sp" /><span class="lnk" onClick={cancelEdit}>{wording.comms.editCancel}</span>
-            <Show when={e().reply}>{(r) => <div class="eq">↩ {quoteLine(r().quote)}</div>}</Show>
+          <div class="chat-editing chat-edit" role="status"><span><Icon name="action.edit" /> {wording.comms.editing}</span><span class="sp" /><span class="lnk" onClick={cancelEdit}>{wording.comms.editCancel}</span>
+            <Show when={e().reply}>{(r) => <div class="eq"><Icon name="action.reply" /> {quoteLine(r().quote)}</div>}</Show>
             <Show when={barNote()}>{(n) => <div class="re">{wording.comms[n() as "replyBusy" | "replyMoved"]}</div>}</Show>
           </div>
         )}</Show>
@@ -1244,7 +1245,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         <div class="chat-input">
           <span class="chat-prompt">❯</span>
           <Show when={headless()}>
-            <button class="chat-attach" title={wording.comms.attach} onClick={() => picker.click()}>+</button>
+            <button class="chat-attach" title={wording.comms.attach} onClick={() => picker.click()}><Icon name="action.add" /></button>
             <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ""; }} />
           </Show>
           <Show when={!headless() && pasted().length}><span class="chat-chip" title={headless() ? "sent with the message" : "in Claude's input; Enter sends"}>{pasted().map((_, i) => `[Image #${i + 1}]`).join(" ")}</span></Show>
@@ -1324,7 +1325,7 @@ function UserWords(p: { text: string }) {
 interface ReplyAct { label: string; /** Whom it goes to. */ to: string; on: () => void }
 const ReplyButton = (p: { it: ChatItem & { kind: "user" | "assistant" }; act?: ReplyAct; on?: boolean }) => (
   <Show when={p.act}>{(a) => (
-    <Button size="compact" variant="quiet" icon="↩" class="msg-reply" data-message={messageId(p.it)} aria-pressed={!!p.on} aria-label={`${a().label}: ${authorOf(p.it.kind)}, ${clock(p.it.ts)}`} title={wording.comms.replyHint(a().to)} onClick={() => a().on()}>{a().label}</Button>
+    <Button size="compact" variant="quiet" icon={<Icon name="action.reply" />} class="msg-reply" data-message={messageId(p.it)} aria-pressed={!!p.on} aria-label={`${a().label}: ${authorOf(p.it.kind)}, ${clock(p.it.ts)}`} title={wording.comms.replyHint(a().to)} onClick={() => a().on()}>{a().label}</Button>
   )}</Show>
 );
 
@@ -1339,7 +1340,7 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
     case "user":
       return (
         <div class={`msg user${p.editing ? " editing" : ""}${p.answering ? " answering" : ""}`}><div class="bub">
-          <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class="msg-edit" title={wording.comms.editHint} onClick={f()}>✎ {wording.comms.pendingEdit}</span>}</Show><ReplyButton it={it} act={p.reply} on={p.answering} /></div>
+          <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class="msg-edit" title={wording.comms.editHint} onClick={f()}><Icon name="action.edit" /> {wording.comms.pendingEdit}</span>}</Show><ReplyButton it={it} act={p.reply} on={p.answering} /></div>
           <Show when={it.reply}>{(r) => <Quote of={r()} when={clock} />}</Show>
           <Show when={it.text}><div class="utext"><UserText text={it.text} /></div></Show>
           <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (hasMarks(src) ? <SentPicture src={src} /> : src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
@@ -1381,11 +1382,10 @@ function Compact(p: { text: string; ts: number }) {
   return (
     <div class={`compact ${open() ? "open" : ""}`}>
       <div class="compact-head" onClick={() => setOpen(!open())}>
-        <span class="glyph">▞▚</span>
         <b>{lexicon.flavor.memoryDefrag}</b>
         <span class="sub">context compacted · continuation summary loaded</span>
         <span class="when">{clock(p.ts)}</span>
-        <span class="caret">{open() ? "▴" : "▾"}</span>
+        <span class="caret"><FoldIcon open={open()} /></span>
       </div>
       <Reveal when={open()}><pre class="compact-body"><Pieces text={p.text} /></pre></Reveal>
     </div>
@@ -1410,7 +1410,7 @@ function ToolRun(p: { calls: ToolCall[]; enter?: boolean }) {
     <div class={`msg tools${p.enter ? " msg-enter" : ""}`}>
       <Show when={p.calls.length > FOLD_AT}>
         <div class={`fold ${running().length ? "run" : errors() ? "err" : "ok"}`} onClick={() => { clicked = true; setOpen(!open()); }}>
-          <span class={`mk chev ${open() ? "open" : ""}`} /> <b>{p.calls.length} STEPS</b> <span class="sum">{counts()}{errors() ? ` · ${errors()} failed` : ""}</span><span class="when">{clock(p.calls[0].ts)}</span>
+          <span class="fd"><FoldIcon open={open()} /></span> <b>{p.calls.length} STEPS</b> <span class="sum">{counts()}{errors() ? ` · ${errors()} failed` : ""}</span><span class="when">{clock(p.calls[0].ts)}</span>
         </div>
       </Show>
       <Show when={folded()}><For each={running().slice(-1)}>{(c) => <Tool c={c} />}</For></Show>
@@ -1422,13 +1422,14 @@ function ToolRun(p: { calls: ToolCall[]; enter?: boolean }) {
 function Tool(p: { c: ToolCall }) {
   const [open, setOpen] = createSignal(false);
   const c = p.c;
+  const STEP = { run: "running", err: "failed", ok: "done" } as const;
   const state = () => (c.result === undefined ? "run" : c.isError ? "err" : "ok");
   const result = () => { const r = c.result ?? ""; return hasMarks(r) ? r : r.slice(0, 20_000); };
   return (
     <div class={`tool ${state()}`}>
       <div class="tool-head" onClick={() => setOpen(!open())}>
-        <span class="mk state" /> <b>{c.name}</b> <span class="sum">{c.summary}</span>
-        <span class="when">{clock(c.ts)}</span><span class="micro right">{open() ? "▴" : "▾"}</span>
+        <StateIcon state={STEP[state()]} /> <b>{c.name}</b> <span class="sum">{c.summary}</span>
+        <span class="when">{clock(c.ts)}</span><span class="micro right"><FoldIcon open={open()} /></span>
       </div>
       <Reveal when={open()}>
         <pre class="tool-io"><Pieces text={JSON.stringify(c.input, null, 2) ?? ""} onZoom={setZoom} /></pre>

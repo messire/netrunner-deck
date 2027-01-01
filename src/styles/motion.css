@@ -18,8 +18,8 @@
 :root[data-fx-breathe="off"] .ui-q-bar .ui-q-glow,:root[data-fx-breathe="off"] .ui-q-bar i.on,
 :root[data-fx-breathe="off"] .slash-hint .sa.want{animation:none}
 /* pulse: blinking states and busy marks become steady */
-:root[data-fx-pulse="off"] .ss-st.b:after,:root[data-fx-pulse="off"] .cells .smk.b,
-:root[data-fx-pulse="off"] .addhost .hbusy,:root[data-fx-pulse="off"] .ag-dot,
+:root[data-fx-pulse="off"] .ui-state.is-pulse,
+:root[data-fx-pulse="off"] .addhost .hbusy,
 :root[data-fx-pulse="off"] .warn-tri,:root[data-fx-pulse="off"] .rig-st.rebooting{animation:none}
 :root[data-fx-pulse="off"] .ag-init{animation:none;opacity:1}
 /* scan: the light that runs over a control on hover */
@@ -32,7 +32,7 @@
 /* glow: neon light round markers, hovered controls, badges and the working glyph (static,
    so reduced motion keeps it; a family without glow has none) */
 :root[data-fx-glow="off"] .ui-q-glow{display:none}
-:root[data-fx-glow="off"] :is(.ag-dot,.veil.zoom img){box-shadow:none}
+:root[data-fx-glow="off"] .veil.zoom img{box-shadow:none}
 :root[data-fx-glow="off"] .think{filter:none}
 /* ink: brushwork that moves, only in a family that has it (the rules match nothing while it is
    off). Hover lets the ink seep in, a selection and the active tab are drawn once, left to right,
@@ -51,7 +51,7 @@
 /* drift: the mist over a panel's picture clears once when the picture appears, then stands */
 :root[data-fx-drift="on"] .hacks:before{animation:mist-clear 7s ease-out both}
 /* ink (ZEN-FIX-03 #33): a working session's mark breathes softly; off, it stands */
-:root[data-fx-ink="on"] .cells .smk.w{animation:smk-breathe 3.4s ease-in-out infinite}
+:root[data-fx-ink="on"] .cells .ui-state.is-running{animation:smk-breathe 3.4s ease-in-out infinite}
 @keyframes smk-breathe{50%{opacity:.66}}
 @keyframes mist-clear{from{opacity:1;transform:translateX(-4%)}}
 .ask-from{display:flex;flex-direction:column;gap:4px}

@@ -40,7 +40,7 @@ export function HoldBox(p: { hold: TaskHold; of: Pick<PlacedTask, "node" | "node
   const call = () => p.hold.kind === "call";
   const asked = () => { const q = p.hold.call.question; return typeof q === "string" ? q : p.hold.risk || callText(p.hold); };
   return (
-    <Dialog size="wide" class="ct-box dc-box" label={`${w().kinds[p.hold.kind]} · ${p.of.title}`} title={`▞ ${w().kinds[p.hold.kind]}`} crumb={`${p.of.title} · ${p.of.nodeName} · ${p.hold.id}`} busy={busy()} dismiss="press"
+    <Dialog size="wide" class="ct-box dc-box" label={`${w().kinds[p.hold.kind]} · ${p.of.title}`} title={`${w().kinds[p.hold.kind]}`} crumb={`${p.of.title} · ${p.of.nodeName} · ${p.hold.id}`} busy={busy()} dismiss="press"
       onClose={() => p.onClose()} initialFocus={() => first}
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey && words()) { void send("reply"); return true; } }}
       actions={<Show when={!putOff()} fallback={<>

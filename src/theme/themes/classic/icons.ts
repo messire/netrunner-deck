@@ -10,7 +10,6 @@ const svg = (body: string, view = 24) =>
 /** Lines in black (a mask reads the alpha only). */
 const lines = (d: string, width = 1.75) =>
   svg(`<g fill='none' stroke='%23000' stroke-width='${width}' stroke-linecap='round' stroke-linejoin='round'>${d}</g>`);
-const solid = (d: string, view = 24) => svg(`<g fill='%23000'>${d}</g>`, view);
 
 /** `url("data:…")`: single quotes inside, `#` `<` `>` escaped, so the value never leaves its declaration. */
 export const dataUrl = (s: string) => `url("data:image/svg+xml,${s.replace(/</g, "%3C").replace(/>/g, "%3E")}")`;
@@ -28,14 +27,6 @@ export const ICONS = {
   telemetry: lines("<path d='M4 20h16M7 16v-4M12 16V5M17 16V9'/>"),
   /** A fold chevron pointing right (the CSS turns it down when open). */
   chevron: lines("<path d='M9 5l7 7-7 7'/>", 2.5),
-  /** The tree's "active only" mode: a funnel. */
-  filter: lines("<path d='M4 5h16l-6 7.5V19l-4-2v-4.5z'/>", 2.25),
-  /** Session states (Session Map, its legend, the tree): one shape each, so a state reads without its colour. */
-  "state-working": solid("<circle cx='6' cy='6' r='5.5'/>", 12),
-  "state-blocked": solid("<path d='M6 .5L11.7 11H.3z'/>", 12),
-  "state-recent": solid("<path d='M6 .3L11.7 6 6 11.7.3 6z'/>", 12),
-  "state-idle": svg("<circle cx='6' cy='6' r='4.4' fill='none' stroke='%23000' stroke-width='2.2'/>", 12),
-  "state-shell": svg("<rect x='1.1' y='1.1' width='9.8' height='9.8' rx='1.5' fill='none' stroke='%23000' stroke-width='2.2'/>", 12),
 } as const;
 
 /** The working glyph in a variant's colours: a still ring with a stronger arc (Classic does not animate it). */

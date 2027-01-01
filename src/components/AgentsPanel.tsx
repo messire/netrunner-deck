@@ -7,8 +7,7 @@ import { fmtTokens, type SubAgent } from "../subagents";
 import { fmtDuration } from "../transcript";
 import { lexicon, daemonState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { IconButton } from "../ui";
-import { PinGlyph } from "./SideDock";
+import { Icon, IconButton, StateIcon } from "../ui";
 
 /**
  * The chat's right-hand AGENTS panel: every sub-agent (and background shell)
@@ -58,7 +57,7 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; pinned
   const said = (a: SubAgent) => (/^Agent ".*" (finished|completed|failed|stopped|was stopped)\.?$/.test(a.summary.trim()) ? "" : a.summary.trim());
   /** The collapsed row's third line: what it is doing, or what it reported. */
   const third = (a: SubAgent) => {
-    if (a.state === "running") return [a.lastTool && `▸ ${a.lastTool}`, stats(a)].filter(Boolean).join(" · ") || said(a);
+    if (a.state === "running") return [a.lastTool, stats(a)].filter(Boolean).join(" · ") || said(a);
     return said(a).split("\n")[0] || stats(a);
   };
   const TABS: [Tab, () => string][] = [["working", () => wording.daemons.executing], ["done", () => wording.daemons.complete], ["fail", () => wording.daemons.failed]];
@@ -67,8 +66,8 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; pinned
     <aside class="agents-side">
       <div class="ag-head">
         <b>{lexicon.sections.daemons}</b><span class="micro">{p.agents.length} total</span>
-        <IconButton class="x" variant={p.pinned ? "secondary" : "quiet"} size="compact" aria-pressed={p.pinned} label={wording.dock.pin} title={wording.dock.pinDaemonsHint(p.pinned)} onClick={() => p.onPin()}><PinGlyph /></IconButton>
-        <IconButton variant="quiet" size="compact" label="hide the panel" title="hide the panel" onClick={() => p.onClose()}>»</IconButton>
+        <IconButton class="x" variant={p.pinned ? "secondary" : "quiet"} size="compact" aria-pressed={p.pinned} label={wording.dock.pin} title={wording.dock.pinDaemonsHint(p.pinned)} onClick={() => p.onPin()}><Icon name="action.pin" /></IconButton>
+        <IconButton variant="quiet" size="compact" label="hide the panel" title="hide the panel" onClick={() => p.onClose()}><Icon name="action.hide" /></IconButton>
       </div>
       <div class="ag-tabs">
         <For each={TABS}>{([t, name]) => (
@@ -82,7 +81,7 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; pinned
             <div class={`ag-row st-${a.state}${open() === a.key ? " open" : ""}${phase()[a.key] === "reveal" ? " ag-reveal" : ""}`} style={{ "margin-left": `${Math.min(a.depth, 4) * 10}px` }}
               onClick={() => setOpen(open() === a.key ? null : a.key)}>
               <div class="ag-top">
-                <span class="ag-st">{a.state === "running" ? <i class="ag-dot" /> : null}{daemonState(a.state)}</span>
+                <span class="ag-st"><StateIcon state={a.state} pulse={a.state === "running"} />{daemonState(a.state)}</span>
                 <span class="ag-type">{a.kind === "shell" ? "shell" : a.type}{a.background ? " · bg" : ""}</span>
                 <span class="ag-time">{took(a)}</span>
               </div>
@@ -90,7 +89,7 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; pinned
               <Show when={open() !== a.key && third(a)}>{(t) => <div class={`ag-line${a.state === "running" ? " now" : ""}`}>{t()}</div>}</Show>
               <Reveal when={open() === a.key}>
                 <div class="ag-detail" onClick={(e) => e.stopPropagation()}>
-                  <Show when={stats(a) || a.lastTool}><div class="micro">{[a.state === "running" && a.lastTool ? `▸ ${a.lastTool}` : "", stats(a)].filter(Boolean).join(" · ")}</div></Show>
+                  <Show when={stats(a) || a.lastTool}><div class="micro">{[a.state === "running" && a.lastTool ? a.lastTool : "", stats(a)].filter(Boolean).join(" · ")}</div></Show>
                   <Show when={a.prompt}><div class="ag-k">TASK</div><pre>{a.prompt.slice(0, 8000)}</pre></Show>
                   <Show when={said(a)}><div class="ag-k">{a.state === "running" ? "NOW" : "RESULT"}</div><pre>{said(a).slice(0, 8000)}</pre></Show>
                 </div>

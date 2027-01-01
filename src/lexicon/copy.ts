@@ -45,8 +45,8 @@ export function buildWording(t: Terms) {
       noLinks: empty.activeLinks,
       thisNode: `this ${node}`,
       connecting: `${linkStates.establishing.toLowerCase()}…`,
-      scanning: `▞ ${phrases.scanning}…`,
-      nothingMatches: "▞ NOTHING MATCHES",
+      scanning: `${phrases.scanning}…`,
+      nothingMatches: "NOTHING MATCHES",
     },
 
     title: {
@@ -279,7 +279,7 @@ export function buildWording(t: Terms) {
       neverTravel: `settings, credentials, ${identities} and transcripts never travel`,
       catalogueHint: "what is on each machine",
       syncHint: `compare and sync the personal ${loadout} of two machines`,
-      sync: `⇄ ${sections.loadoutSync}`,
+      sync: sections.loadoutSync,
       scan: actions.loadout.scan,
       about: `CLAUDE.md · settings · skills · ${agents} · commands · rules · MCP, per repository`,
       classifyHint: (n: number) => `shadow claude -p (haiku) tags the ${n} untagged skills/${agents}/commands/rules and writes tags: into their frontmatter`,
@@ -292,8 +292,8 @@ export function buildWording(t: Terms) {
     loadoutSync: {
       sameMachine: `both ${nodes} are on the same machine: pick another one`,
       older: "deck-server on one of these machines is older than this Deck: update it to sync here",
-      applied: (changes: number, extra: string) => `✓ ${messages.loadout.synced} · ${changes} applied${extra}`,
-      failed: (e: unknown) => `✕ ${messages.loadout.syncFailed}: ${String(e)}`,
+      applied: (changes: number, extra: string) => `${messages.loadout.synced} · ${changes} applied${extra}`,
+      failed: (e: unknown) => `${messages.loadout.syncFailed}: ${String(e)}`,
       needTwo: `${verbs.establish.toLowerCase()} a ${link} to a ${node} on another machine to sync with it`,
       clientsHint: `make the Codex, Copilot and Gemini files again from the Claude ${loadout}, on both machines`,
       apply: (changes: number) => `${actions.loadout.sync} · ${changes}`,
@@ -302,7 +302,7 @@ export function buildWording(t: Terms) {
       none: `no ${loadout} in this repository on either machine`,
       cloneHint: `Clone a repository to the other machine (same name) and its ${loadout} shows up here.`,
       neverIdentities: `${identities} & credentials`,
-      title: (changes: number) => `▞ ${actions.loadout.sync} · ${changes}`,
+      title: (changes: number) => `${actions.loadout.sync} · ${changes}`,
       neverTravel: `settings.local.json, CLAUDE.local.md, env, credentials, ${identities} and transcripts never travel · Codex, Copilot and Gemini files are made again afterwards`,
     },
 
@@ -316,7 +316,7 @@ export function buildWording(t: Terms) {
       deleteRunsHint: (n: number) => `all ${count(n, "run")}; the checkout stays`,
       deleteRepoHint: (name: string) => `every worktree and ${run} under ${name}; the repository's own checkout stays`,
       columnRuns: entities.run.many,
-      none: `▞ ${empty.archivedRuns}`,
+      none: empty.archivedRuns,
     },
 
     /** The usage report (#153). The names of its groups by the keys a node gives them. */
@@ -454,7 +454,7 @@ export function buildWording(t: Terms) {
       notIncluded: (names: string) => `not included: ${names}`,
       waiting: (names: string) => `… ${names}`,
       reasons: { old: "too old", offline: states.offline.toLowerCase(), failed: "no answer" },
-      noNodes: `▞ ${empty.activeLinks}`,
+      noNodes: empty.activeLinks,
       cut: (n: number) => `the first ${n} rows`,
     },
 
@@ -642,7 +642,7 @@ export function buildWording(t: Terms) {
       loadingView: "reading…",
       empty: "nothing was measured in this period",
       emptyHint: "The first figures come within a few seconds.",
-      noNodes: `▞ ${empty.activeLinks}`,
+      noNodes: empty.activeLinks,
       demo: "DEMO DATA",
     },
 
@@ -679,7 +679,7 @@ export function buildWording(t: Terms) {
 
     uplink: {
       summary: (n: number) => `what each PULL brought into a checkout · ${plural(n, "pull")} logged`,
-      none: `▞ NO PULLS YET — right-click a worktree in ${sections.runs} → PULL · UPDATE`,
+      none: `NO PULLS YET — right-click a worktree in ${sections.runs} → PULL · UPDATE`,
     },
 
     rig: {
@@ -857,10 +857,10 @@ export function buildWording(t: Terms) {
       editCancel: "cancel (Esc)",
       editStuck: `the ${run} did not stop; try again`,
       editHint: "change this message and send it again in its place; the replies after it are dropped",
-      abort: `■ ${actions.run.abort}`,
+      abort: actions.run.abort,
       abortHint: `${verbs.abort.toLowerCase()} the turn (Esc)`,
       abortKey: verbs.abort.toLowerCase(),
-      daemons: (executing: number, total: number) => `◇ ${sections.daemons} ${executing ? `${executing}/${total}` : total}`,
+      daemons: (executing: number, total: number) => `${sections.daemons} ${executing ? `${executing}/${total}` : total}`,
       daemonsHint: `${daemons} of this ${run}: show or hide the panel`,
       noModels: `the ${run} has not listed its models yet`,
       none: `· ${empty.messages} · new ${run} ·`,
@@ -869,7 +869,7 @@ export function buildWording(t: Terms) {
       exited: (detail: string) => `· Claude exited (${detail}) · resuming the ${run} ·`,
       linkLost: (e: string) => `· ${linkStates.lost}: ${e} · restoring the ${link} ·`,
       connecting: `· ${linkStates.establishing} ·`,
-      terminalInput: `▲ ${states.inputRequired} — a prompt or a question is on the terminal · click to open TERM`,
+      terminalInput: `${states.inputRequired} — a prompt or a question is on the terminal · click to open TERM`,
       asks: states.inputRequired,
       askFrom: (name: string) => `${states.inputRequired} · ${name}`,
       askFromHint: `asked by a ${run} this one started; your answer goes to that ${run}`,
@@ -901,8 +901,8 @@ export function buildWording(t: Terms) {
       report: {
         completed: "finished, with nothing to say", failed: "the turn ended on an error", blocked: "waits for your answer", closed: `the ${run} was closed`, handed: "the task was handed on",
       } as Record<"completed" | "failed" | "blocked" | "closed" | "handed", string>,
-      reportMore: "▸ DETAILS",
-      reportLess: "▾ HIDE DETAILS",
+      reportMore: "DETAILS",
+      reportLess: "HIDE DETAILS",
       attach: `${verbs.add.toLowerCase()} ${attachment} (or drop files here, or paste a copied file)`,
       failed: states.failed,
       back: `back to ${sections.comms}`,
@@ -1314,7 +1314,7 @@ export function buildWording(t: Terms) {
         prompt: messages.quickhack.executing.toLowerCase(),
       },
       failed: (name: string, e: unknown) => `${messages.quickhack.failed}: ${name}: ${String(e)}`,
-      none: `▞ ${empty.quickhacks}`,
+      none: empty.quickhacks,
       noneHint: `+ ${verbs.slot} picks a skill or command from the ${loadout}`,
       missingHint: `— not in this ${node}'s ${loadout}`,
       missing: `NOT IN THIS ${entities.loadout.one}`,
@@ -1365,7 +1365,7 @@ export function buildWording(t: Terms) {
       claude: `claude — a new ${run}`,
     },
     openRepo: {
-      asking: `▞ ASKING THE ${entities.node.one} FOR ITS FOLDERS…`,
+      asking: `ASKING THE ${entities.node.one} FOR ITS FOLDERS…`,
       abortClone: `${verbs.abort} CLONE`,
     },
 

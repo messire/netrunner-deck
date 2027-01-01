@@ -10,7 +10,7 @@ import { throttleLeading } from "../events";
 import type { MenuState } from "./ContextMenu";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button } from "../ui";
+import { Button, Icon } from "../ui";
 import { onThemeApplied, theme } from "../theme/engine";
 import { applyTerminalLook, dialogueLine, recolourDialogueLine, terminalLook, type TerminalLook } from "../theme/terminal";
 
@@ -860,7 +860,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
 
   return (
     <div class="term" onContextMenu={openMenu}>
-      <div class="th"><span>◆ {header().title}</span><span class="micro">{header().where}</span><span class="micro right" style={error() ? "color:var(--text-danger)" : held() !== null ? "color:var(--text-highlight)" : ""}>{error() ?? (held() !== null ? "NEW OUTPUT ↓ (scroll down)" : header().ctx)}</span><Show when={p.chat}>{(back) => <Button title={wording.comms.back} onClick={() => back()()}>{lexicon.sections.comms}</Button>}</Show></div>
+      <div class="th"><span><Icon name="nav.deck" /> {header().title}</span><span class="micro">{header().where}</span><span class="micro right" style={error() ? "color:var(--text-danger)" : held() !== null ? "color:var(--text-highlight)" : ""}>{error() ?? (held() !== null ? "NEW OUTPUT ↓ (scroll down)" : header().ctx)}</span><Show when={p.chat}>{(back) => <Button title={wording.comms.back} onClick={() => back()()}>{lexicon.sections.comms}</Button>}</Show></div>
       <div class="pane-body">
         <div class="xterm-host" ref={host} />
         <div class="xterm-input" ref={inputHost} />

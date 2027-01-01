@@ -3,7 +3,7 @@ import { sizeLabel } from "../attach";
 import { isAnswer } from "../transcript";
 import { hasMarks, pictureType, piecesOf, type Elided } from "../elided";
 import { wording } from "../lexicon/copy";
-import { Button } from "../ui";
+import { Button, FoldIcon } from "../ui";
 
 /**
  * What a page of the transcript left out (src/elided.ts), as the chat draws
@@ -52,7 +52,7 @@ function LongText(p: { e: Elided; draw?: (text: string) => JSX.Element }) {
     <Show when={text() === undefined} fallback={(p.draw ?? ((t) => t))(shown())}>
       <Show when={p.e.head}>{(head) => (p.draw ?? ((t) => t))(`${head()}…`)}</Show>
       <span ref={stub} class={`left-out${state() === "failed" ? " bad" : ""}`}>
-        <Button size="compact" variant="quiet" icon="▸" disabled={state() === "loading"} title={wording.comms.leftOut.hint} onClick={() => void load()}>{label()}</Button>
+        <Button size="compact" variant="quiet" icon={<FoldIcon open={false} />} disabled={state() === "loading"} title={wording.comms.leftOut.hint} onClick={() => void load()}>{label()}</Button>
         <Show when={state()}><span class="why" title={why()}>{state() === "loading" ? wording.comms.leftOut.loading : wording.comms.leftOut.failed(why())}</span></Show>
       </span>
     </Show>

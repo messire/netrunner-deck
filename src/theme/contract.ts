@@ -15,6 +15,7 @@
  * src/theme/engine.ts, so there is one source for CSS and JS.
  */
 
+import type { IconArt } from "./icons";
 import type { QuickhackArt } from "./quickhackIcons";
 
 /**
@@ -66,14 +67,14 @@ export const TOKEN_GROUPS = {
   },
   status: {
     "status-run-working": "color", "status-run-working-soft": "color", "status-run-blocked": "color", "status-run-blocked-emphasis": "color",
-    "status-run-idle": "color", "status-run-idle-faint": "color", "status-run-idle-soft": "color", "status-run-recent": "color",
+    "status-run-idle-soft": "color", "status-run-recent": "color",
     "status-run-shell": "color", "status-daemon-running": "color", "status-daemon-done": "color", "status-daemon-failed": "color",
     "status-daemon-stopped": "color", "status-daemon-default": "color", "status-link-online": "color", "status-link-connecting": "color",
     "status-link-degraded": "color", "status-link-offline": "color", "status-link-off": "color", "status-link-new": "color",
     "status-quota-q0": "color", "status-quota-q1": "color", "status-quota-q2": "color", "status-quota-q3": "color", "quota-segment-off": "color",
     "status-sync-conflict": "color", "status-sync-here": "color", "status-sync-there": "color", "status-sync-new": "color",
     "status-sync-deleted": "color", "status-sync-same": "color", "status-sync-summary": "color", "status-step-default": "color",
-    "status-step-ok": "color", "status-step-running": "color", "status-step-error": "color", "status-update-default": "color",
+    "status-step-running": "color", "status-step-error": "color", "status-update-default": "color",
     "status-update-pending": "color", "status-update-restored": "color", "status-update-failed": "color", "status-git-behind": "color",
     "status-git-ahead": "color", "status-archive-active": "color", "status-archive-restored": "color", "status-archive-failed": "color",
     "status-archive-pending": "color", "status-file-uploading": "color", "status-file-error": "color"
@@ -103,7 +104,7 @@ export const TOKEN_GROUPS = {
   },
   panels: {
     "command-card-line": "color", "command-card-line-personal": "color",
-    "drop-target-fill": "color", "progress-track": "color", "tag-fill": "color", "tag-line": "color", "tag-count": "color"
+    "drop-target-fill": "color", "tag-fill": "color", "tag-line": "color", "tag-count": "color"
   },
   chat: {
     "chat-agent-rim": "color", "chat-agent-fill": "color", "chat-user-rim": "color", "chat-user-fill": "color", "chat-tool-rim": "color",
@@ -140,7 +141,7 @@ export const TOKEN_GROUPS = {
    */
   shape: {
     "cut-control": "length", "cut-control-small": "length", "cut-row": "length", "cut-message": "length", "cut-state": "length",
-    "cut-state-mark": "length", "cut-panel": "length", "slant-tab": "length", "slant-segment": "length"
+    "cut-panel": "length", "slant-tab": "length", "slant-segment": "length"
   },
   /**
    * Decorative layers and pictures (TH-03 #19): backdrops, the backdrop pattern, frame
@@ -203,18 +204,13 @@ export const TOKEN_GROUPS = {
   },
   /**
    * Marks and outlines (ZEN-FIX #31-#36). Each slot keeps a family without brushwork exactly as
-   * it was (a glyph in the text, a clip-path arrow, a 1px rule, a dashed or solid frame, a square
-   * state mark, overlapping tabs, a framed dialog) and lets another family paint the same element:
+   * it was (a glyph in the text, a clip-path arrow, a 1px rule, overlapping tabs, a framed dialog) and lets another family paint the same element:
    *
    * - views: `view-glyph` is the text sign before a view's name (CSS `content`, a quoted string);
    *   `seal-<view>` a picture drawn in `seal-ink` in its place, `seal-size` wide, raised by `seal-lift`;
-   * - fold arrows: `arrow-clip*` the shape a plain family cuts, `mask-arrow*` the stroke another paints;
-   * - session map: `mask-state-*` a shape per state, `state-mark-border` the square's contour,
-   *   `state-ink` how much of the state colour fills the shape, `cell-frame-weight*` the cell's frame
+   * - fold arrows not yet drawn by `Icon`: `arrow-clip` the shape a plain family cuts, `mask-arrow` the stroke another paints;
+   * - session map: `cell-frame-weight*` the cell's frame
    *   at rest and on hover, `status-run-idle-label` and `status-run-blocked-label` the ink of those words;
-   * - session tree (#40): `tree-mark-*` the mask of the state mark beside a session row, per state,
-   *   `tree-mark-border` its contour, `tree-mark-ink` how much of the state colour fills it (a family
-   *   with shapes per state gives the session map's shapes here, so the tree matches the legend);
    * - tabs: `tab-overlap` (negative: slanted tabs lie over each other), `tab-fill*`, `rule-tab`
    *   the stroke between two tabs;
    * - dialogs: `dialog-frame`, `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`,
@@ -223,17 +219,10 @@ export const TOKEN_GROUPS = {
   mark: {
     "view-glyph": "any", "seal-deck": "image", "seal-loadout": "image", "seal-uplink": "image", "seal-archive": "image", "seal-telemetry": "image",
     "seal-size": "length", "seal-lift": "length", "seal-ink": "color",
-    "arrow-clip": "any", "arrow-clip-filter": "any", "mask-arrow": "image", "mask-arrow-filter": "image",
-   
-   
-   
-   
+    "arrow-clip": "any", "mask-arrow": "image",
     "text-accent-on-tint": "color", "text-danger-on-tint": "color", "text-success-on-tint": "color", "text-warning-on-tint": "color",
-    "mask-state-working": "image", "mask-state-blocked": "image", "mask-state-recent": "image", "mask-state-idle": "image",
-    "mask-state-shell": "image", "state-mark-border": "length", "state-ink": "number", "cell-frame-weight": "number",
+    "cell-frame-weight": "number",
     "cell-frame-weight-hover": "number", "status-run-idle-label": "color", "status-run-blocked-label": "color",
-    "tree-mark-working": "image", "tree-mark-blocked": "image", "tree-mark-idle": "image", "tree-mark-shell": "image",
-    "tree-mark-border": "length", "tree-mark-ink": "number",
     "tab-overlap": "length", "tab-fill": "color", "tab-fill-hover": "color", "rule-tab": "image", "rule-tab-width": "length",
     "dialog-frame": "color", "dialog-band": "length", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
     "scroll-edge": "shadow"
@@ -336,6 +325,8 @@ export interface ThemeFamily {
   lexicon?: string;
   /** Its drawing of the QUICKHACKS icons (#60), the same in both modes. A family without one shows the default family's. */
   quickhacks?: QuickhackArt;
+  /** Its hand for the interface's icons (#234), the same in both modes. A family without one shows the default family's. */
+  icons?: IconArt;
   /** A family may lack a mode; it is then not offered for that mode. */
   variants: Partial<Record<ColorMode, ThemeVariant>>;
 }

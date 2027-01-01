@@ -240,7 +240,7 @@ describe("motion policy", () => {
     expect(styles).toMatch(/:root\[data-fx-glow="off"\] \.ui-q-glow\{display:none\}/);
     expect(ui).toMatch(/@media \(prefers-reduced-motion: reduce\)\{\s*\.ui-q-glow,\.ui-q-bar i\.on,\.ui-q-scan\{animation:none!important\}/);
     // a segment switches whole (step-start), whatever the effects
-    expect(ui).toMatch(/\.ui-q-bar i\{[^}]*transition:background-color 1ms step-start\}/);
+    expect(ui).toMatch(/\.ui-scale i\{[^}]*transition:background-color 1ms step-start\}/);
   });
   it("the glow's strength is a token: 0 draws none", () => {
     expect(netrunner.variants.dark!.tokens["quota-glow"]).toBe("1");

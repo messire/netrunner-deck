@@ -140,22 +140,22 @@ groups. The kind is `color` unless shown.
 | line | 11 | `line-default`, `line-subtle`, `line-field`, `line-accent`, `line-quiet`, `line-brand`, `line-highlight`, `line-muted`, `line-frame`, `line-frame-hover`, `line-selected` |
 | accent | 10 | `accent-primary`, `accent-brand`, `accent-highlight`, `danger`, `danger-bg`, `warning`, `warning-bg`, `success`, `info`, `attention` |
 | interactive | 18 | `interactive-hover-bg`, `interactive-hover-bg-soft`, `interactive-hover-bg-faint`, `interactive-hover-chrome`, `interactive-hover-mix`, `interactive-press-mix`, `focus-ring`, `focus-field`, `focus-field-attention`, `selected-marker`, `checked-on`, `checked-off`, `check-accent`, `invalid`, `selection-text-bg`, `scrollbar-thumb`, `scrollbar-thumb-hover`, `opacity-disabled` (number) |
-| status | 48 | `status-run-working`, `status-run-working-soft`, `status-run-blocked`, `status-run-blocked-emphasis`, `status-run-idle`, `status-run-idle-faint`, `status-run-idle-soft`, `status-run-recent`, `status-run-shell`, `status-daemon-running`, `status-daemon-done`, `status-daemon-failed`, `status-daemon-stopped`, `status-daemon-default`, `status-link-online`, `status-link-connecting`, `status-link-degraded`, `status-link-offline`, `status-link-off`, `status-link-new`, `status-quota-q0`, `status-quota-q1`, `status-quota-q2`, `status-quota-q3`, `quota-segment-off`, `status-sync-conflict`, `status-sync-here`, `status-sync-there`, `status-sync-new`, `status-sync-deleted`, `status-sync-same`, `status-sync-summary`, `status-step-default`, `status-step-ok`, `status-step-running`, `status-step-error`, `status-update-default`, `status-update-pending`, `status-update-restored`, `status-update-failed`, `status-git-behind`, `status-git-ahead`, `status-archive-active`, `status-archive-restored`, `status-archive-failed`, `status-archive-pending`, `status-file-uploading`, `status-file-error` |
+| status | 45 | `status-run-working`, `status-run-working-soft`, `status-run-blocked`, `status-run-blocked-emphasis`, `status-run-idle-soft`, `status-run-recent`, `status-run-shell`, `status-daemon-running`, `status-daemon-done`, `status-daemon-failed`, `status-daemon-stopped`, `status-daemon-default`, `status-link-online`, `status-link-connecting`, `status-link-degraded`, `status-link-offline`, `status-link-off`, `status-link-new`, `status-quota-q0`, `status-quota-q1`, `status-quota-q2`, `status-quota-q3`, `quota-segment-off`, `status-sync-conflict`, `status-sync-here`, `status-sync-there`, `status-sync-new`, `status-sync-deleted`, `status-sync-same`, `status-sync-summary`, `status-step-default`, `status-step-running`, `status-step-error`, `status-update-default`, `status-update-pending`, `status-update-restored`, `status-update-failed`, `status-git-behind`, `status-git-ahead`, `status-archive-active`, `status-archive-restored`, `status-archive-failed`, `status-archive-pending`, `status-file-uploading`, `status-file-error` |
 | entity | 11 | `entity-repo`, `entity-worktree`, `entity-session`, `entity-pane`, `entity-shell`, `entity-personal`, `entity-agent`, `entity-user`, `entity-branch`, `entity-skill`, `entity-command` |
 | typography | 19 | `font-display` (font), `font-text` (font), `font-mono` (font), `font-fault` (font), `weight-display` (number), `case-display` (keyword), `weight-medium` (number), `weight-strong` (number), `weight-control` (number), `weight-heavy` (number), `weight-extra` (number), `weight-black` (number), `tracking-fine` (length), `tracking-meta` (length), `tracking-control` (length), `tracking-label` (length), `tracking-heading` (length), `tracking-display` (length), `tracking-wide` (length) |
 | geometry | 7 | `border-hairline` (length), `border-marker` (length), `border-bar` (length), `radius-inline` (length), `radius-block` (length), `radius-tile` (length), `radius-media` (length) |
 | elevation | 7 | `shadow-menu` (shadow), `shadow-dialog` (shadow), `shadow-popover` (shadow), `shadow-badge` (shadow), `glow-accent-soft`, `glow-media`, `glow-brand` |
 | tree | 1 | `run-fill-selected` (paint) |
-| panels | 7 | `command-card-line`, `command-card-line-personal`, `drop-target-fill`, `progress-track`, `tag-fill`, `tag-line`, `tag-count` |
+| panels | 6 | `command-card-line`, `command-card-line-personal`, `drop-target-fill`, `tag-fill`, `tag-line`, `tag-count` |
 | chat | 26 | `chat-agent-rim`, `chat-agent-fill`, `chat-user-rim`, `chat-user-fill`, `chat-tool-rim`, `chat-tool-fill`, `chat-compact-fill`, `chat-question`, `chat-question-bg`, `chat-question-bg-hover`, `chat-blocked-bg`, `chat-prompt`, `chat-thumb-line`, `chat-chip-line`, `chat-badge-line`, `code-inline-bg`, `code-inline-line`, `composer-code-mark`, `composer-field` (any), `composer-code-ring`, `diff-add-text`, `diff-add-bg`, `diff-del-text`, `diff-del-bg`, `xterm-bubble-agent-fill`, `xterm-bubble-user-fill` |
 | terminal | 27 | `term-background`, `term-foreground`, `term-cursor`, `term-cursor-accent`, `term-selection`, `term-black`, `term-red`, `term-green`, `term-yellow`, `term-blue`, `term-magenta`, `term-cyan`, `term-white`, `term-bright-black`, `term-bright-red`, `term-bright-green`, `term-bright-yellow`, `term-bright-blue`, `term-bright-magenta`, `term-bright-cyan`, `term-bright-white`, `term-dialogue-user`, `term-dialogue-agent`, `term-composition-bg`, `term-composition-fg`, `term-font` (font), `term-min-contrast` (number) |
 | effects | 16 | `fx-channel-a`, `fx-channel-b`, `fx-slice-title`, `fx-slice-a`, `fx-slice-b`, `fx-slice-c`, `fx-flash`, `fx-void`, `fx-scan-light`, `fx-reveal-sweep` (paint), `fx-title-fringe` (shadow), `fx-title-fringe-hot` (shadow), `fx-slice-fringe` (shadow), `fx-scanlines` (image), `fx-scanlines-hot` (image), `fx-badge-glow` |
-| shape | 9 | `cut-control` (length), `cut-control-small` (length), `cut-row` (length), `cut-message` (length), `cut-state` (length), `cut-state-mark` (length), `cut-panel` (length), `slant-tab` (length), `slant-segment` (length) |
+| shape | 8 | `cut-control` (length), `cut-control-small` (length), `cut-row` (length), `cut-message` (length), `cut-state` (length), `cut-panel` (length), `slant-tab` (length), `slant-segment` (length) |
 | decoration | 5 | `backdrop-pattern` (image), `backdrop-side` (image), `backdrop-main` (image), `backdrop-aside` (image), `glyph-working` (image) |
 | type | 49 | `size-*` (length, 41 roles: text, message, document, heading, title, name, label, control, badge, field, meta, caption, micro, code, figure, glyph, markdown heading and code), `leading-*` (number, 9: body, field, message, message-dense, code, code-dense, diff, dense, loose) |
 | control | 12 | `control-height`, `control-height-compact`, `control-pad`, `control-pad-compact`, `control-gap`, `control-gap-compact`, `mark-height`, `mark-height-compact`, `mark-pad`, `mark-pad-compact`, `mark-gap`, `mark-gap-compact` (all length) |
 | brush | 29 | `mask-message` (any), `mask-message-rim` (any), `mask-step` (any), `mask-step-rim` (any), `mask-mark` (image), `mask-mark-frame` (image), `mask-segment` (image), `mask-segment-2` (image), `mask-segment-3` (image), `rule-side` (image), `rule-side-width` (length), `rule-bar` (image), `rule-bar-width` (length), `stroke-heading` (image), `stroke-heading-height` (length), `stroke-active` (image), `stroke-active-height` (length), `stroke-active-width` (length), `tab-current-fill` (paint), `tab-current-ink`, `view-current-fill` (paint), `view-current-ink`, `chat-question-line`, `backdrop-side-place` (any), `backdrop-main-place` (any), `backdrop-aside-place` (any), `backdrop-aside-mist` (image), `backdrop-aside-mist-height` (length), `motion-blink` (any) |
-| mark | 46 | `view-glyph` (any), `seal-deck` (image), `seal-loadout` (image), `seal-uplink` (image), `seal-archive` (image), `seal-telemetry` (image), `seal-size` (length), `seal-lift` (length), `seal-ink`, `arrow-clip` (any), `arrow-clip-filter` (any), `mask-arrow` (image), `mask-arrow-filter` (image), `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint`, `mask-state-working` (image), `mask-state-blocked` (image), `mask-state-recent` (image), `mask-state-idle` (image), `mask-state-shell` (image), `state-mark-border` (length), `state-ink` (number), `cell-frame-weight` (number), `cell-frame-weight-hover` (number), `status-run-idle-label`, `status-run-blocked-label`, `tree-mark-working` (image), `tree-mark-blocked` (image), `tree-mark-idle` (image), `tree-mark-shell` (image), `tree-mark-border` (length), `tree-mark-ink` (number), `tab-overlap` (length), `tab-fill`, `tab-fill-hover`, `rule-tab` (image), `rule-tab-width` (length), `dialog-frame`, `dialog-band` (length), `dialog-paper` (paint), `mask-dialog` (any), `dialog-seal` (image), `dialog-seal-size` (length), `scroll-edge` (shadow) |
+| mark | 31 | `view-glyph` (any), `seal-deck` (image), `seal-loadout` (image), `seal-uplink` (image), `seal-archive` (image), `seal-telemetry` (image), `seal-size` (length), `seal-lift` (length), `seal-ink`, `arrow-clip` (any), `mask-arrow` (image), `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint`, `cell-frame-weight` (number), `cell-frame-weight-hover` (number), `status-run-idle-label`, `status-run-blocked-label`, `tab-overlap` (length), `tab-fill`, `tab-fill-hover`, `rule-tab` (image), `rule-tab-width` (length), `dialog-frame`, `dialog-band` (length), `dialog-paper` (paint), `mask-dialog` (any), `dialog-seal` (image), `dialog-seal-size` (length), `scroll-edge` (shadow) |
 | page | 11 | `bar-title` (length), `bar-tabs` (length), `bar-keys` (length), `row-tree` (length), `row-tree-gap` (length), `row-table` (length), `row-menu` (length), `space-1` (length), `space-2` (length), `space-3` (length), `space-4` (length) |
 | region | 27 | `panel-inset` (length), `panel-gap` (length), `panel-pad-x` (length), `panel-pad-bottom` (length), `panel-fill` (paint), `panel-mask` (any), `panel-line`, `panel-frame` (any), `panel-head-height` (length), `panel-head-line`, `panel-head-fill` (paint), `panel-title-fill`, `panel-title-ink`, `panel-title-slant` (length), `panel-title-pad` (length), `panel-hatch` (any), `panel-title-mask` (any), `panel-title-tail-mask` (any), `panel-title-grow` (number), `panel-title-tail` (length), `panel-title-font` (font), `panel-title-size` (length), `panel-title-weight` (number), `panel-seal-runs` (image), `panel-seal-identities` (image), `panel-seal-map` (image), `panel-seal-size` (length) |
 | row | 13 | `row-fill` (paint), `row-fill-hover` (paint), `row-fill-selected` (paint), `row-line`, `row-line-selected`, `row-edge`, `row-edge-width` (length), `row-edge-height` (length), `row-ink-selected`, `line-divider`, `choice-fill`, `choice-line`, `choice-ink` |
@@ -322,7 +322,7 @@ are `shape` tokens named by what they shape, a small scale:
 | `cut-row` | 5px | 0 | level 2: rows, notices |
 | `cut-control` / `-small` | 6 / 4px | 0 | Button, ChoiceGroup; compact ones, Tag, Badge |
 | `cut-message` | 8px | 0 | chat messages and steps |
-| `cut-state` / `cut-state-mark` | 7 / 5px | 0 | a session's state mark (tree and matrix) |
+| `cut-state` | 7px | 0 | a cell of the session map |
 | `slant-tab` | 10px | 0 | terminal tabs, view tabs |
 | `panel-title-slant` | (region) | 0 | the right edge of a region's ledge |
 | `slant-segment` | 2px | 0 | task progress and QuotaBar segments |
@@ -332,7 +332,7 @@ One cut per element, at its lower right, and one rule draws it: the contour in
 straight edges are a real border, so they stay whole at 125 %, and only the
 diagonal is a gradient. A cut of 0 draws no diagonal. Cut by rules of their own,
 with the same tokens: the chat's messages and steps (`--cut`, they carry masks), the
-state marks (`.ss-st`, `.cells b`), the agents' frames in
+map's cells (`.cells b`), the agents' frames in
 the terminal (`.dlg-*`), the slanted tabs and segments; and the chip round a slot's
 icon (`.hk-ico.framed`), whose cut is its own size. Everything else with an edge is a
 part of `ui.css`.
@@ -390,6 +390,17 @@ before the first render. Washes over the pictures are colours
 
 ### Marks and outlines
 
+### Icons
+
+What an icon means is its key (`nav.*`, `action.*`, `choice.*`, `state.*`, [ui.md](ui.md#icon-stateicon));
+how it is drawn is the family's: `ThemeFamily.icons`, made by `iconSet` in `src/theme/icons.ts` from the
+common outlines on a 16 grid. A family gives its pen (weight, ends, corners), a brush that redraws every
+outline, or drawings of its own for some keys, a mask file among them. Without one it shows the default
+family's. Netrunner: 1.5, square ends, mitred corners. Classic: 1.2, round. Zen: `ink()`, each line a
+stroke pressed at its start and lifted at its end, and the five screens by their seals. Lines stand on half
+pixels, silhouettes on whole ones: 16 px is crisp at 100 %. A shape keeps its meaning in every family
+(`src/theme/icons.test.ts`).
+
 The `mark` group (ZEN-FIX #31–#36) lets a family draw the remaining signs and
 frames its own way. `NO_BRUSH` gives the values under which the CSS draws what
 it drew before; no screen knows which family is on.
@@ -397,19 +408,15 @@ it drew before; no screen knows which family is on.
 | Slot | Laid on | Without brushwork |
 | --- | --- | --- |
 | `view-glyph`; `seal-deck`, `seal-loadout`, `seal-uplink`, `seal-archive`, `seal-telemetry`, `seal-size`, `seal-lift`, `seal-ink` | the sign before a view tab's name (`.vseal`, chosen by the view's id in `data-view`): text `content`, or a seal picture painted in `seal-ink` | `"▞"`, `none`, `0px`, `transparent` |
-| `arrow-clip`, `arrow-clip-filter`; `mask-arrow`, `mask-arrow-filter` | the fold arrows (`.arr`: closed, open = turned 90°, the "active only" filter) | the clip-path triangle and diamond, `none` |
+| `arrow-clip`; `mask-arrow` | the fold arrows a screen still draws as `.arr`; `FoldIcon` takes their place | the clip-path triangle, `none` |
 | `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint` | the label of a shared button or tag while its fill is tinted with its own hue (hover, pressed, checked, active) | the rest label |
-| `mask-state-working`, `-blocked`, `-recent`, `-idle`, `-shell`; `state-mark-border`, `state-ink` | the session map's state mark (`.smk`, one renderer for the cells and the legend): a shape per state, the square's contour, how much of the state colour fills the shape | `none`, `1.5px`, `0` |
-| `tree-mark-working`, `-blocked`, `-idle`, `-shell`; `tree-mark-border`, `tree-mark-ink` | the state mark beside a session row in the tree (`.ss-st:after`): its mask per state, its contour, how much of the state colour fills the mask (#40). A family with shapes per state gives the `mask-state-*` here, so the tree, the map and its legend agree | `mask-mark`, `1.5px`, `0` |
 | `cell-frame-weight`, `cell-frame-weight-hover`, `status-run-idle-label`, `status-run-blocked-label` | a map cell's frame at rest and on hover; the ink of the words "idle" and "input required" (the mark beside them keeps its own tone). The current session also gets `stroke-active` under its cell | `1`, `1`, `status-run-idle-soft`, `status-run-blocked-emphasis` |
 | `tab-overlap`, `tab-fill`, `tab-fill-hover`, `rule-tab`, `rule-tab-width` | the tab strip: how far tabs lie over each other, their ground, the stroke between two tabs | `-8px`, `transparent`, `none`, `0px` |
 | `dialog-frame`, `dialog-paper`, `mask-dialog`, `dialog-seal`, `dialog-seal-size` | a Dialog's box: frame colour, paper, the paper's mask (whole value), a small seal in its top right corner under the text | `line-brand`, `surface-panel`, `none`, `none`, `0px` |
 | `scroll-edge` | the shadow along the moving edges of the `scroll` effect | `none` |
 
 Zen: the four views carry seals (田 deck, 工 loadout, 上 pull log, 回 archive,
-carved out of vermilion stamps); arrows are two brush strokes; the map's states a moss print (working), a double vermilion ring
-(input required), an ochre half circle (active), an open grey ensō (idle) and
-an indigo smear (shell); tabs sit apart with a short stroke between them;
+carved out of vermilion stamps); arrows are two brush strokes; states and actions are the common icons in brush strokes ([Icons](#icons)); tabs sit apart with a short stroke between them;
 dialogs are paper with ragged sides and a seal.
 
 ### The three levels
@@ -575,12 +582,10 @@ working, amber `warning` and input required, violet recent, teal shell).
 - Type: the system UI face (`Segoe UI`, `system-ui`), `case-display: none`, no letter spacing;
   JetBrains Mono for code and the terminal.
 - Pictures (`classic/icons.ts`, `data:` SVG masks drawn in the element's own colour): outline
-  icons for the four views (terminal, sliders, download tray, archive box), a chevron for folding
-  and a funnel for "active only", a still ring as the working glyph. No backdrop, texture or brand
+  icons for the four views (terminal, sliders, download tray, archive box) and a still ring as the working glyph. No backdrop, texture or brand
   mark.
-- States: a shape each (working ●, input required ▲, recent ◆, idle ○, shell □) in the Session
-  Map, its legend and the session tree (`tree-mark-*`), so a state reads without its colour. The
-  current session is the blue selected row; its working state stays the green ● beside it.
+- Icons: the common outlines with a 1.2 line and round ends ([Icons](#icons)). The current session is the
+  blue selected row; its state stays the mark beside it.
 - Motion: every effect off (`glitch` … `scroll`), blocked marks do not blink (`motion-blink: 0s`);
   only the shared short transitions remain, and reduced motion stops those.
 - Terminal: its own opaque ANSI set per mode; Classic Light asks xterm for a 4.5 contrast floor.
@@ -869,7 +874,6 @@ v0.21 audit is in [theming-inventory.md](theming-inventory.md).
 
 Kept as they are, because Netrunner Dark must not change in this step:
 
-- `.ss-st.d` (run status "done") has no rule; it renders like idle.
 - `.err` has no style of its own.
 - `.wt{color}` is overridden by `.tr-btn.wt` and never shows.
 - The vector thinking glyph (`.thinkv`) is dormant. (The dead quota rules went in

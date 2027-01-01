@@ -40,23 +40,6 @@ def mask_file(name, paths, w, h):
 
 # ---- shapes ----------------------------------------------------------------------------
 
-def band(seed, cx, cy, r, w, a0, a1, n=64, rough=0.12, taper=0.6, squash=1.0):
-    """An arc of a brush ring from angle a0 to a1 (radians): thick in the middle, thinner at its ends."""
-    rng = random.Random(seed)
-    ro, ri = noise1d(rng, 4, 2.0), noise1d(rng, 4, 2.0)
-    thick = noise1d(rng, 3, 1.0)
-    out, inn = [], []
-    for k in range(n + 1):
-        t = k / n
-        a = a0 + (a1 - a0) * t
-        press = (1 - taper) + taper * math.sin(math.pi * min(1.0, max(0.0, t))) ** 0.5
-        hw = w / 2 * press * (1 + 0.15 * thick(t))
-        r1 = r + hw + rough * w * ro(t)
-        r2 = max(0.2, r - hw + rough * w * ri(t))
-        out.append((cx + r1 * math.cos(a), cy + r1 * math.sin(a) * squash))
-        inn.append((cx + r2 * math.cos(a), cy + r2 * math.sin(a) * squash))
-    return ring(out + inn[::-1])
-
 def disc(seed, cx, cy, r, n=48, rough=0.1, a0=0.0, a1=2 * math.pi, chord=False):
     """A filled blot; with a0..a1 and chord, the part of it on one side of a chord (a half disc)."""
     rng = random.Random(seed)
@@ -158,7 +141,7 @@ seal("seal-telemetry", 233, False, [
     R(46, 7.4, 7.3, 9.6, 8.7), R(47, 10.9, 6.9, 13.1, 8.3), R(48, 14.4, 7.3, 16.6, 8.7),
     R(49, 7.4, 12, 9.6, 13.5), R(50, 10.9, 12, 13.1, 13.5), R(51, 10.9, 14.4, 13.1, 15.9), R(52, 14.4, 15.1, 16.6, 16.6)])
 
-# ---- arrows (#31): two strokes of a brush, a chevron that turns open; the active filter a dot in it
+# ---- arrows (#31): two strokes of a brush, a chevron that turns open
 def along(paths, p0, p1, t):
     """Lays a horizontal stroke drawn in a (length × t) box along the segment p0 → p1."""
     (x0, y0), (x1, y1) = p0, p1
@@ -175,15 +158,6 @@ def chevron(seed, t=2.6):
 
 arrow = chevron(301)
 mask_file("mask-arrow", arrow, 12, 12)
-mask_file("mask-arrow-filter", chevron(311) + [(d, 1.0) for d, _ in blob(317, r=1.7, cx=3.2, cy=6, rough=0.18, lobes=0)], 12, 12)
-
-# ---- session map states (#33): one shape per state, readable without colour or motion
-mask_file("mask-state-working", [(d, 1.0) for d, _ in blob(501, r=7.4, cx=10, cy=10, rough=0.16, lobes=2)], 20, 20)
-mask_file("mask-state-blocked", [(band(511, 10, 10, 7.6, 2.2, 0, 2 * math.pi, taper=0.15) + band(513, 10, 10, 3.6, 2.0, 0, 2 * math.pi, taper=0.15), 1.0)], 20, 20)
-mask_file("mask-state-recent", [(disc(521, 10, 11.2, 7.6, a0=math.pi, a1=2 * math.pi, chord=True, rough=0.12), 1.0)], 20, 20)
-mask_file("mask-state-idle", [(band(531, 10, 10, 6.6, 2.4, math.radians(-60), math.radians(235), taper=0.8, rough=0.18), 1.0)], 20, 20)
-# shell: a short indigo smear, centred in the same 20×20 box
-mask_file("mask-state-shell", shift(stroke2(541, 17, 6.5, bend=0.15, rough=0.12, wobble=0.1, taper_in=0.35, taper_out=0.8, in_len=0.12, out_len=0.5, holes=2, edge_holes=1, hole_from=0.45), dx=1.5, dy=6.8), 20, 20)
 
 # ---- soft edges of messages and steps (#34) --------------------------------------------
 # A fill's edge: solid towards the inside (y = h), dry and ragged towards the outside (y = 0).

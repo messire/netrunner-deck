@@ -8,7 +8,7 @@ import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { dataOf } from "../orch";
 import { createPart, orch } from "../orchPart";
-import { Badge, Button, Notice, Switch, RegionTitle } from "../ui";
+import { Badge, Button, Icon, Notice, RegionTitle, Switch } from "../ui";
 import LearnedDetail from "./LearnedDetail";
 import { Lost } from "./OrchParts";
 import RoleDetail from "./RoleDetail";
@@ -78,7 +78,7 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
         <Show when={p.mode === "roles"}><select class="ui-field asel" aria-label={w().origin} onChange={(e) => setOrigin(e.currentTarget.value as OriginKind | "")}><option value="">{w().anyOrigin}</option><For each={ORIGINS}>{(o) => <option value={o} selected={o === origin()}>{w().origins[o]}</option>}</For></select></Show>
         <Show when={p.mode !== "index"}><span class="cv-sw"><Switch checked={away()} label={w().showAway} onChange={setAway} /><span class="micro">{w().showAway}</span></span></Show>
         <span class="sp" />
-        <Show when={p.mode === "roles" && nodes().length > 0}><Button icon="+" onClick={() => setMaking("new")}>{w().newRole}</Button><Button onClick={() => setMaking("import")}>{w().import}</Button></Show>
+        <Show when={p.mode === "roles" && nodes().length > 0}><Button icon={<Icon name="action.add" />} onClick={() => setMaking("new")}>{w().newRole}</Button><Button onClick={() => setMaking("import")}>{w().import}</Button></Show>
       </div>
       <For each={lost()}>{(l) => <Notice tone="warning"><span role="alert">{l.name}: {wording.work.noAnswer(l.why)}</span></Notice>}</For>
       <div class="hsplit">
@@ -103,7 +103,7 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
         </div>
         <div />
         <div class="hview">
-          <Show when={picked()} keyed fallback={<div class="arc-empty">▞ {w().pick}</div>}>{(x) => (
+          <Show when={picked()} keyed fallback={<div class="arc-empty">{w().pick}</div>}>{(x) => (
             <Pick>
               <Match when={x.mode === "roles"}><RoleDetail node={x.node} nodeName={nameOf(x.node)} id={x.id} version={x.version} cat={p.cat} onRole={(id, v) => open(x.node, id, v)} onNeed={(n) => { setWords(n.replace(/[/_-]+/g, " ")); p.onPick({ mode: "index", node: x.node, id: "" }); }} onTask={(t) => p.onTask(x.node, t)} onGone={() => p.onPick(null)} /></Match>
               <Match when={x.mode === "learned"}><LearnedDetail node={x.node} nodeName={nameOf(x.node)} id={x.id} cat={p.cat} onTask={(t) => p.onTask(x.node, t)} onGone={() => p.onPick(null)} /></Match>

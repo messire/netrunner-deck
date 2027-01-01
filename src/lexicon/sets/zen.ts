@@ -52,7 +52,7 @@ export const zen: Vocabulary = {
     "vault.none": "NO ACTIVE CONNECTIONS. SEALS live on a temple's machine.",
     "comms.deckOnly": "attachments need a path on a deck-server",
     "comms.tooOld": "this deck-server is too old to take files; it gets them after its next update",
-    "comms.abort": "■ INTERRUPT TURN",
+    "comms.abort": "INTERRUPT TURN",
     "menu.refreshIdentitiesHint": "avatars and usage limits",
     "config.linkColumn": "ON",
     "title.rebootPending": "discipline synced: a temple needs a restart (HARMONY › TEMPLE RESTARTS)",

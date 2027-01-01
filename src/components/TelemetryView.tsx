@@ -5,7 +5,7 @@ import { Rows } from "../rows";
 import { labelOf, type ServerView } from "../servers";
 import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
-import { Button, IconButton, Notice, ShareBar, Tag, createTip, focusSoon, listenOutsidePress, RegionTitle } from "../ui";
+import { Button, createTip, focusSoon, FoldIcon, Icon, IconButton, listenOutsidePress, Notice, RegionTitle, ShareBar, Tag } from "../ui";
 import {
   LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, addCell, atLeast, averageMs, botOf, buildView, count, coverOf, dateLabel, dayOf, daysIn, duration, edgesOf, emptySum, figure, lastDays, lineLabels, nodeNames, notesOf, notesText, overheadOf, periodLabel, rowLabels, shareText, shares,
   shifted, tokens, tokensPerCall, unitFor, usd, validPeriod, valueOf, whereOf, type Label, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
@@ -212,8 +212,8 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
     <span class="tm-name" role="cell" style={{ "padding-left": `${10 + q.depth * 18}px` }}>
       <Show when={q.can} fallback={<span class="tm-leaf" title={q.label.text}>{q.label.text}</span>}>
         <span class="tm-who" classList={{ named: q.label.id !== null }} {...tip.handlers(q.id, () => q.label.id !== null)}>
-          <button type="button" class="tm-open" aria-expanded={opened(q.id)} title={q.label.id === null ? q.label.text : undefined} aria-describedby={tip.describes(q.id)} onClick={() => q.open()}><i class={opened(q.id) ? "arr on" : "arr"} aria-hidden="true" /><span>{q.label.text}</span></button>
-          <Show when={q.label.id}>{(id) => <IconButton size="compact" variant="quiet" class="tm-copy" label={copied() === q.id ? wording.telemetry.copied : wording.telemetry.copyId(q.label.text)} onClick={() => copy(q.id, id())}>{copied() === q.id ? "✓" : "⧉"}</IconButton>}</Show>
+          <button type="button" class="tm-open" aria-expanded={opened(q.id)} title={q.label.id === null ? q.label.text : undefined} aria-describedby={tip.describes(q.id)} onClick={() => q.open()}><FoldIcon open={opened(q.id)} /><span>{q.label.text}</span></button>
+          <Show when={q.label.id}>{(id) => <IconButton size="compact" variant="quiet" class="tm-copy" label={copied() === q.id ? wording.telemetry.copied : wording.telemetry.copyId(q.label.text)} onClick={() => copy(q.id, id())}><Icon name={copied() === q.id ? "action.check" : "action.copy"} /></IconButton>}</Show>
         </span>
       </Show>
       <Show when={q.note}><small title={q.note}>{q.note}</small></Show>
@@ -270,7 +270,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
         <span class="sp" />
         <div class="tm-when" ref={pick} onKeyDown={(e) => { if (e.key === "Escape" && asking()) { e.preventDefault(); e.stopPropagation(); leave(); } }}>
           <IconButton label={wording.telemetry.earlier} onClick={() => setPeriod(shifted(period(), -1))}>‹</IconButton>
-          <Button class="tm-range" aria-haspopup="dialog" aria-expanded={!!asking()} title={wording.telemetry.period} onClick={() => setAsking(asking() ? null : period())}>{periodLabel(period())} ▾</Button>
+          <Button class="tm-range" aria-haspopup="dialog" aria-expanded={!!asking()} title={wording.telemetry.period} onClick={() => setAsking(asking() ? null : period())}>{periodLabel(period())} <FoldIcon open /></Button>
           <IconButton label={wording.telemetry.later} disabled={atEnd()} onClick={() => setPeriod(shifted(period(), 1))}>›</IconButton>
           <Show when={asking() !== null}>
             <form class="tm-ask ui-pop" role="dialog" aria-label={wording.telemetry.period} onSubmit={(e) => { e.preventDefault(); apply(); }}>
@@ -280,7 +280,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
             </form>
           </Show>
         </div>
-        <Button icon="↻" disabled={!nodes().length} onClick={again}>{wording.telemetry.refresh}</Button>
+        <Button icon={<Icon name="action.refresh" />} disabled={!nodes().length} onClick={again}>{wording.telemetry.refresh}</Button>
       </div>
       <div class="tm-head tm-by">
         <span class="micro">{wording.telemetry.groupBy}</span>
@@ -322,7 +322,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
               <section class="ui-region tm-sheet"><div class="tm-table" role="table" aria-label={wording.telemetry.slices[slice()]} style={{ "--tm-cols": cols().length }}>
                 <div class="tm-row tm-th ui-tr is-head" role="row">
                   <span role="columnheader">{wording.telemetry.group[slice()]}</span>
-                  <For each={cols()}>{(c) => <span role="columnheader" class="is-num" aria-sort={c.main ? "descending" : undefined}>{c.head}{c.main ? " ↓" : ""}</span>}</For>
+                  <For each={cols()}>{(c) => <span role="columnheader" class="is-num" aria-sort={c.main ? "descending" : undefined}>{c.head}{c.main ? <> <Icon name="action.down" /></> : ""}</span>}</For>
                   <span role="columnheader">{wording.telemetry.heads.share}</span>
                 </div>
                 <Rows each={drawn()}>{(item) => {

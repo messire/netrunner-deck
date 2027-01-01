@@ -12,6 +12,7 @@
  * warning amber), and session states also have their own shape (icons.ts › state-*), so a state
  * reads without its colour, in the Session Map and in its legend alike.
  */
+import { iconSet } from "../../icons";
 import { quickhackArt } from "../../quickhackIcons";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
 import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../../shared";
@@ -176,11 +177,9 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "status-run-working-soft": p("green-ink"),
     "status-run-blocked": p("amber"),
     "status-run-blocked-emphasis": p("orange"),
-    "status-run-idle": p("ink-faint"),
-    "status-run-idle-faint": p("grey"),
     "status-run-idle-soft": p("ink-soft"),
     "status-run-recent": p("violet"),
-    "status-run-shell": p("teal"),
+    "status-run-shell": p("teal-ink"),
     "status-daemon-running": p("blue"),
     "status-daemon-done": p("green-ink"),
     "status-daemon-failed": p("red-ink"),
@@ -205,7 +204,6 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "status-sync-same": p("ink-soft"),
     "status-sync-summary": p("amber-ink"),
     "status-step-default": p("blue"),
-    "status-step-ok": p("green-ink"),
     "status-step-running": p("amber-ink"),
     "status-step-error": p("red-ink"),
     "status-update-default": p("blue"),
@@ -275,7 +273,6 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "command-card-line": p("rule"),
     "command-card-line-personal": a("amber", ".6"),
     "drop-target-fill": a("blue", ".12"),
-    "progress-track": p("bg-3"),
     "tag-fill": p("bg-2"),
     "tag-line": p("rule"),
     "tag-count": p("ink-soft"),
@@ -357,7 +354,6 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "cut-control-small": "0px",
     "cut-message": "0px",
     "cut-state": "0px",
-    "cut-state-mark": "0px",
     "cut-row": "0px",
     "cut-panel": "0px",
     "slant-tab": "0px",
@@ -402,35 +398,18 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "seal-size": "15px",
     "seal-lift": "-3px",
     "seal-ink": "currentColor",
-    // chevrons for folding, a funnel for "active only"
+    // a chevron for folding
     "arrow-clip": "none",
-    "arrow-clip-filter": "none",
     "mask-arrow": icon("chevron"),
-    "mask-arrow-filter": icon("filter"),
     // tree and create buttons: solid hairline frames
     // the account's ACTIVE mark: a blue pill with white text
     "text-accent-on-tint": p("on-tint-accent"),
     "text-danger-on-tint": p("on-tint-danger"),
     "text-success-on-tint": p("on-tint-success"),
     "text-warning-on-tint": p("on-tint-warning"),
-    // session states: a shape each, filled with the state colour
-    "mask-state-working": icon("state-working"),
-    "mask-state-blocked": icon("state-blocked"),
-    "mask-state-recent": icon("state-recent"),
-    "mask-state-idle": icon("state-idle"),
-    "mask-state-shell": icon("state-shell"),
-    "state-mark-border": "0px",
-    "state-ink": "1",
     "cell-frame-weight": "1",
     "cell-frame-weight-hover": "1",
     "status-run-idle-label": p("ink-soft"),
-    // the tree's state mark beside a session row: the same shapes as the session map and its legend
-    "tree-mark-working": "var(--mask-state-working)",
-    "tree-mark-blocked": "var(--mask-state-blocked)",
-    "tree-mark-idle": "var(--mask-state-idle)",
-    "tree-mark-shell": "var(--mask-state-shell)",
-    "tree-mark-border": "0px",
-    "tree-mark-ink": "1",
     // tabs: side by side, each on its own fill, a 1px rule between two
     "tab-overlap": "0px",
     "tab-fill": p("bg-1"),
@@ -494,4 +473,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
 /** #60: the icons are traced from the owner's drawings (branch assets/quickhack-icons-v1). */
 const quickhacks = quickhackArt("none", (name) => new URL(`../../../assets/quickhacks/classic/${name}.svg`, import.meta.url).href);
 
-export const classic: ThemeFamily = { id: "classic", name: "Classic", lexicon: "standard", quickhacks, variants: { dark: variant("dark", DARK), light: variant("light", LIGHT) } };
+/** An editor's thin line with round ends. */
+const icons = iconSet({ weight: 1.2, cap: "round", join: "round" });
+
+export const classic: ThemeFamily = { id: "classic", name: "Classic", lexicon: "standard", quickhacks, icons, variants: { dark: variant("dark", DARK), light: variant("light", LIGHT) } };

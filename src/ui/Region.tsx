@@ -1,4 +1,5 @@
 import { Show, children, type JSX } from "solid-js";
+import { FoldIcon } from "./Icon";
 
 interface RegionHeadProps {
   /** The name on the ledge. */
@@ -36,7 +37,7 @@ export function RegionHead(p: RegionHeadProps) {
       <i class={`ui-region-rule${p.seal ? ` seal-${p.seal}` : ""}`} aria-hidden="true" />
       <Show when={meta()}><span class="ui-region-m">{meta()}</span></Show>
       <Show when={actions()}><span class="ui-region-a" onClick={(e) => e.stopPropagation()}>{actions()}</span></Show>
-      <Show when={fold()}><i class={p.open === false ? "arr" : "arr on"} aria-hidden="true" /></Show>
+      <Show when={fold()}><FoldIcon open={p.open !== false} /></Show>
     </div>
   );
 }

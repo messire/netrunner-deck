@@ -7,7 +7,7 @@ import { kept } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { tagId } from "../servers";
-import { Badge, Button, Dialog, Notice } from "../ui";
+import { Badge, Button, Dialog, FoldIcon, Notice, StateIcon } from "../ui";
 
 const LATER: readonly LaterChoice[] = ["hour", "morning", "monday", "open"];
 
@@ -19,7 +19,7 @@ function Apart(p: { label: string; hint?: string; open?: boolean; children: JSX.
   const [open, setOpen] = createSignal(!!p.open);
   return (
     <section class="ct-group" aria-label={p.label}>
-      <button type="button" class="ct-gh" aria-expanded={open()} onClick={() => setOpen(!open())}><span aria-hidden="true">{open() ? "▾" : "▸"}</span> {p.label}</button>
+      <button type="button" class="ct-gh" aria-expanded={open()} onClick={() => setOpen(!open())}><FoldIcon open={open()} /> {p.label}</button>
       <Show when={open()}><Show when={p.hint}>{(h) => <p class="micro ct-note">{h()}</p>}</Show>{p.children}</Show>
     </section>
   );
@@ -43,7 +43,7 @@ export function Decisions(p: { store: Store; now: number; onOpen: (d: Decision) 
           <Show when={q.d.at_ms}>{(at) => <span class="dc-t">{span(p.now - at())}</span>}</Show></span>
         <span class="dc-a" classList={{ mono: q.d.kind === "call" }}>{q.d.ask}</span>
         <span class="dc-w">{[q.d.botName, q.d.nodeName, q.d.hold?.task].filter(Boolean).join(" · ")}</span>
-        <Show when={q.over}>{(t) => <span class="dc-o">✓ {t()}</span>}</Show>
+        <Show when={q.over}>{(t) => <span class="dc-o"><StateIcon state="done" /> {t()}</span>}</Show>
       </button>
     );
   };
@@ -52,7 +52,7 @@ export function Decisions(p: { store: Store; now: number; onOpen: (d: Decision) 
     <>
       <For each={settled()}>{(s) => <Row d={s.d} over={outcomeOf(s)} />}</For>
       <For each={by().now}>{(d) => <Row d={d} />}</For>
-      <Show when={!by().now.length && !settled().length}><div class="hk-empty">▞ {lexicon.flavor.allQuiet}<br />{w().quietHint}</div></Show>
+      <Show when={!by().now.length && !settled().length}><div class="hk-empty">{lexicon.flavor.allQuiet}<br />{w().quietHint}</div></Show>
       <Show when={by().later.length}><Apart label={w().putOff(by().later.length)}><For each={by().later}>{(d) => <Row d={d} />}</For></Apart></Show>
       <Show when={by().lost.length}><Apart label={w().lost(by().lost.length)} hint={w().lostHint} open><For each={by().lost}>{(d) => <Row d={d} />}</For></Apart></Show>
       <Show when={others().length}>
@@ -99,7 +99,7 @@ export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<st
   const link = () => (/^https?:\/\//.test(h().thread ?? "") ? h().thread! : null);
   const pane = () => { const id = h().who ? tagId(p.d.node, h().who!) : null; return id && p.hasPane(id) ? id : null; };
   return (
-    <Dialog size="wide" class="ct-box dc-box" label={`${w().kinds[p.d.kind]} · ${p.d.botName}`} title={`▞ ${w().kinds[p.d.kind]}`} crumb={`${p.d.botName} · ${p.d.nodeName} · ${h().id}`} busy={busy()} dismiss="press"
+    <Dialog size="wide" class="ct-box dc-box" label={`${w().kinds[p.d.kind]} · ${p.d.botName}`} title={`${w().kinds[p.d.kind]}`} crumb={`${p.d.botName} · ${p.d.nodeName} · ${h().id}`} busy={busy()} dismiss="press"
       onClose={() => p.onClose()} initialFocus={() => first}
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey && words()) { void send("reply"); return true; } }}
       actions={<Show when={!putOff()} fallback={<>

@@ -356,8 +356,10 @@ marked #233 belong to the redesign, which changes every theme on purpose:
 | `xterm-bubble-agent-line`, `xterm-bubble-user-line` | `entity-agent`, `entity-user` | the speaker's hue, as in the chat's bars |
 | `diff-same-text`, `diff-file-text`, `code-inline-text` | `text-muted`, `text-label`, `text-accent` | same value, same meaning |
 | `status-run-working-map` | `status-run-working` | same state, same paint |
-| `status-run-working-chat`, `status-run-blocked-map`, `status-run-idle-map`, `status-run-idle-chat`, `status-run-recent-map` | `status-run-working-soft`, `status-run-blocked-emphasis`, `status-run-idle-faint`, `status-run-idle-soft`, `status-run-recent` | named by paint, not screen |
+| `status-run-working-chat`, `status-run-blocked-map`, `status-run-idle-chat`, `status-run-recent-map` | `status-run-working-soft`, `status-run-blocked-emphasis`, `status-run-idle-soft`, `status-run-recent` | named by paint, not screen |
 | `interactive-lighten`, `interactive-darken` | `interactive-hover-mix`, `interactive-press-mix` | a light theme mixes toward dark |
+| `status-run-idle`, `status-run-idle-faint`, `status-run-idle-map` | `status-run-idle-soft` | #234: one sign of a state, one colour |
+| `status-step-ok`, `progress-track` | `success`, `quota-segment-off` | #234: a step's sign is StateIcon, job progress is Scale |
 | `fx-channel-red`, `fx-channel-cyan`; `fx-slice-hot`, `fx-slice-green`, `fx-slice-cool` | `fx-channel-a`, `fx-channel-b`; `fx-slice-a`, `fx-slice-b`, `fx-slice-c` | hue-neutral |
 | `overlay-scrim-light`, `overlay-scrim-media`; `overlay-selected-chip`; `pane-header-wash` | `overlay-scrim-soft`, `overlay-scrim-strong` | levels and roles by purpose; merged on by #233 |
 | `quickhack-line`, `quickhack-line-personal`, `quickhack-fill-hover`; `group-drop-fill`; `server-row-fill`, `server-row-line`; `sync-client-fill`; `shadow-server-menu`; `tree-session-fill-hover-archive` | `command-card-line`, `command-card-line-personal`, `row-fill-hover`, `drop-target-fill`, `row-fill`, `row-line`, `surface-tint`, `shadow-menu` | component, not screen; merged on by #233 |

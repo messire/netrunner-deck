@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
-import { DockGlyph, DockHead } from "./SideDock";
+import { DockHead } from "./SideDock";
 import Reveal from "./Reveal";
 import type { MenuItem } from "./ContextMenu";
 import { Archive, KeptBox, MigrationBox, type Kept } from "./BotArchive";
@@ -12,7 +12,7 @@ import { NotConfirmed } from "../node";
 import { kept, snapshot } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button, CardActions, ChoiceGroup, Dialog, IconButton, Notice, Option } from "../ui";
+import { BOT_STATE, Button, CardActions, ChoiceGroup, Dialog, FoldIcon, Icon, IconButton, Notice, Option, StateIcon } from "../ui";
 import PromptBox from "./PromptBox";
 
 const FOLDED = "deck.constructs.folded";
@@ -144,7 +144,7 @@ export default function Constructs(p: Props) {
     const more = () => { const x = b(), look = x.life?.last_look; return x.life?.ended ? [] : [lifeOf(x.life?.spec), look && x.life!.spec.kind !== "persistent" ? w().looked(w().looks[look.evidence.state] ?? look.evidence.state, span(now() + q.x.node.skew - look.at_ms)) : null, x.queue ? slotsOf(x.queue) : null, x.next ? w().upNext(x.next) : null].filter((t) => t !== null); };
     return (
       <article class={`ct ui-row is-${state()}`} classList={{ "is-success": state() === "active", "is-error": state() === "failed" }} data-bot={q.x.id} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
-        <span class="ct-seal" aria-hidden="true"><DockGlyph tab="constructs" /></span>
+        <span class="ct-seal"><StateIcon state={needsUser(q.x) && q.x.node.error === null ? "input" : BOT_STATE[groupOf(q.x)]} /></span>
         <button type="button" class="ct-main" onClick={() => press(q.x, "details")} title={[b().name, b().about].filter(Boolean).join("\n")}>
           <b class="ct-n">{b().name}</b>
           <span class="ct-w">{q.x.node.name} · {periodOf(b().trigger)}<Show when={b().chat}>{(c) => <> · {w().chatUntil(span(c().ends_ms - now() - q.x.node.skew))}</>}</Show></span>
@@ -152,10 +152,10 @@ export default function Constructs(p: Props) {
         </button>
         <span class="ct-ops">
           <Show when={button()}>{(a) => <Button size="compact" variant={a() === "retry" || a() === "details" ? "caution" : "secondary"} disabled={busy()[q.x.id]} aria-label={`${w().acts[a()]} · ${b().name}`} onClick={(e) => { if (e.detail < 2) press(q.x, a()); }}>{w().acts[a()]}</Button>}</Show>
-          <IconButton size="compact" variant="quiet" label={w().more(b().name)} title={w().more(b().name)} onClick={(e) => menu(e, q.x)}>⋮</IconButton>
+          <IconButton size="compact" variant="quiet" label={w().more(b().name)} title={w().more(b().name)} onClick={(e) => menu(e, q.x)}><Icon name="action.more" /></IconButton>
         </span>
         <Show when={more().length}><div class="ct-more"><For each={more()}>{(t) => <span class="ct-s" title={t}>{t}</span>}</For></div></Show>
-        <Show when={errors()[q.x.id]}>{(e) => <p class="ct-err" role="alert">✕ {e()}</p>}</Show>
+        <Show when={errors()[q.x.id]}>{(e) => <p class="ct-err" role="alert"><StateIcon state="failed" /> {e()}</p>}</Show>
       </article>
     );
   };
@@ -176,18 +176,18 @@ export default function Constructs(p: Props) {
         <Show when={shownView() === "list"}>
           <For each={broken()}>{(n) => (
             <section class="ct-broken" tabindex="0" aria-label={w().broken(n.name)}>
-              <Notice tone="danger">✕ {w().broken(n.name)}</Notice>
+              <Notice tone="danger">{w().broken(n.name)}</Notice>
               <Show when={n.stale}><p class="micro ct-note">{w().brokenStale}</p></Show>
               <ul><For each={n.records}>{(r) => <li><b>{r.id}</b> — {r.reason}</li>}</For></ul>
             </section>
           )}</For>
           <For each={shown()}>{(g) => (
             <section class={`ct-group is-${g}`} aria-label={w().groups[g]}>
-              <button type="button" class="ct-gh" aria-expanded={!folded()[g]} onClick={() => fold(g)}><span aria-hidden="true">{folded()[g] ? "▸" : "▾"}</span> {w().groups[g]} <b>{inGroup(g).length}</b></button>
+              <button type="button" class="ct-gh" aria-expanded={!folded()[g]} onClick={() => fold(g)}><FoldIcon open={!folded()[g]} /> {w().groups[g]} <b>{inGroup(g).length}</b></button>
               <Show when={!folded()[g]}><For each={inGroup(g)}>{(x) => <Bot x={x} />}</For></Show>
             </section>
           )}</For>
-          <Show when={!bots().length && !broken().length}><div class="hk-empty">▞ {lexicon.empty.constructs}<br />{w().noneHint}</div></Show>
+          <Show when={!bots().length && !broken().length}><div class="hk-empty">{lexicon.empty.constructs}<br />{w().noneHint}</div></Show>
         </Show>
         <Show when={shownView() !== "archive"}>
           <Show when={names((n) => n.error === null && does(n, "holds") && !n.ice)}>{(t) => <p class="micro ct-note">{wording.ice.toggle(t())}: off</p>}</Show>
@@ -195,7 +195,7 @@ export default function Constructs(p: Props) {
           <Show when={names((n) => n.error !== null && !n.broken.length && (shownView() === "decisions" || !n.bots.length))}>{(t) => <p class="micro ct-note">{w().lostNodes(t())}</p>}</Show>
         </Show>
       </div>
-      <div class="dock-foot"><Button size="compact" onClick={() => setMaking(true)} title={w().newHint} icon="+">{lexicon.actions.construct.new}</Button></div>
+      <div class="dock-foot"><Button size="compact" onClick={() => setMaking(true)} title={w().newHint} icon={<Icon name="action.add" />}>{lexicon.actions.construct.new}</Button></div>
 
       <Reveal as="window" when={open() && find(open()!.aim.id) ? { o: open()!, x: find(open()!.aim.id)! } : null}>{(v) => (
         <Details x={v().x} now={now()} part={v().o.part} task={v().o.task} busy={!!busy()[v().x.id]} error={errors()[v().x.id] ?? null} decisions={p.store.decisions().filter((d) => d.hold && d.node === v().x.node.id && d.botId === v().x.bot.id)}
@@ -218,7 +218,7 @@ export default function Constructs(p: Props) {
           ok={(v) => { const { aim } = x(); const trigger = parsePeriod(v); void run(aim.id, async () => { if (!trigger) throw new Error(w().periodBad); const at = same(aim, true); await p.store.act(aim.node, "update", { id: aim.bot, revision: at.bot.revision, set: { trigger } }); }); }} />
       )}</Reveal>
       <Reveal as="window" when={removing()}>{(r) => (
-        <Dialog label={lexicon.actions.construct.delete} title={`▞ ${lexicon.actions.construct.delete}`} crumb={`${r().aim.name} · ${r().node}`} onClose={() => setRemoving(null)}
+        <Dialog label={lexicon.actions.construct.delete} title={`${lexicon.actions.construct.delete}`} crumb={`${r().aim.name} · ${r().node}`} onClose={() => setRemoving(null)}
           actions={<><Button onClick={() => setRemoving(null)}>{lexicon.verbs.cancel}</Button><Button variant="danger" onClick={() => { const { aim } = r(); setRemoving(null); void act(aim, "delete", { confirm: true }); }}>{lexicon.actions.construct.delete}</Button></>}>
           <p class="ct-text">{w().deleteText(r().would.runs, r().would.events, bytes(r().would.data_bytes))}</p>
           <Show when={r().would.unknown}><Notice tone="warning">{w().deleteUnknown(r().would.unknown)}</Notice></Show>
@@ -240,7 +240,7 @@ const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(
 export function MoveBox(p: { name: string; from: string; to: string; asked?: boolean; onGo: () => void; onClose: () => void }) {
   const title = () => lexicon.actions.construct.move;
   return (
-    <Dialog label={title()} title={`▞ ${title()}`} crumb={`${p.from} → ${p.to}`} onClose={() => p.onClose()}
+    <Dialog label={title()} title={`${title()}`} crumb={`${p.from} → ${p.to}`} onClose={() => p.onClose()}
       actions={<><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" onClick={() => p.onGo()}>{title()}</Button></>}>
       <p class="ct-text">{p.asked ? `${wording.constructs.moveAsked} ` : ""}{wording.constructs.moveText(p.name, p.from, p.to)}</p>
     </Dialog>
@@ -272,7 +272,7 @@ function NewBox(p: { mains: MainChat[]; onSend: (pane: string, text: string) => 
   };
   const title = () => lexicon.actions.construct.new;
   return (
-    <Dialog size="wide" label={title()} title={`▞ ${title()}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => box} hint={w().newHint}
+    <Dialog size="wide" label={title()} title={`${title()}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => box} hint={w().newHint}
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey) { void send(); return true; } }}
       actions={<><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button>
         <Show when={p.mains.length} fallback={<Button variant="primary" onClick={() => { p.onClose(); p.onNewMain(); }}>{w().startMain}</Button>}>

@@ -2,6 +2,7 @@ import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup
 import { fillDelay, glitchFrame, GLITCH_RED, GLITCH_YELLOW, litSegments, litShare, readTokens, segmentWidth, type GlitchLevel } from "./quota";
 import { createQuotaGeometry } from "./quotaGeometry";
 import { effectOn, onThemeApplied, reducedMotion } from "../theme/engine";
+import { Icon } from "./Icon";
 import { whileOn, windowClock, type FxTimers } from "../theme/fx";
 
 /** Usage colour: cyan to 39 %, green to 69 %, yellow to 89 %, red from 90 %. */
@@ -134,7 +135,7 @@ export function QuotaBar(p: QuotaBarProps) {
     };
   }, windowClock, { immediate: true });
 
-  const barClass = () => ["ui-q-bar", tier(), p.pct == null && "is-none", resizing() && "is-resizing"].filter(Boolean).join(" ");
+  const barClass = () => ["ui-q-bar ui-scale", tier(), p.pct == null && "is-none", resizing() && "is-resizing"].filter(Boolean).join(" ");
   return (
     <div class={["ui-quota", p.compact && "is-compact", p.muted && "is-muted"].filter(Boolean).join(" ")}>
       <div class="ui-q-row">
@@ -154,7 +155,7 @@ export function QuotaBar(p: QuotaBarProps) {
           </span>
         </span>
         <span class={`ui-q-pc ${tier()}`}>{p.pct != null ? `${p.pct}%` : "--"}</span>
-        <Show when={p.reset !== undefined}><span class="ui-q-rs" title={p.resetTitle}>{p.reset ? `↻ ${p.reset}` : ""}</span></Show>
+        <Show when={p.reset !== undefined}><span class="ui-q-rs" title={p.resetTitle}><Show when={p.reset}><Icon name="action.refresh" /> {p.reset}</Show></span></Show>
       </div>
     </div>
   );

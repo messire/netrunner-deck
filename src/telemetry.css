@@ -14,7 +14,7 @@
 .tm-ask label:focus-within{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:4px}
 .tm-fail{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin-top:28px}
 /* The figures of the period before, until the new one has its first answer: the bars fade, the figures step back and stay readable */
-.tm-body.stale :is(.uc-fill,.uc-mark,.sb-segs){opacity:.35}
+.tm-body.stale :is(.uc-fill,.uc-mark,.sb-scale){opacity:.35}
 .tm-body.stale :is(.tm-total b,.tw-cost b,.tm-row:not(.tm-th),.tm-row:not(.tm-th) .tm-main){color:var(--text-dim);font-weight:400}
 /* The total: the head of the chart's region, its figure the one that is read first */
 .tm-total{display:flex;align-items:baseline;gap:10px;min-height:30px;padding:2px var(--space-2) 0 10px;color:var(--text-label);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label)}
@@ -82,17 +82,14 @@
 .tm-open>span,.tm-leaf{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* A name of a person's own may take a second line before it is cut: its end tells two apart */
 .tm-who.named .tm-open>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:var(--leading-dense)}
-.tm-open .arr{width:10px;height:10px}
 .tm-open:hover{color:var(--text-default)}
 .tm-open:focus-visible{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:-1px}
 .tm-row.sub .tm-open{font-size:var(--size-name-small)}
 .tm-name small{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);color:var(--text-dim)}
 
 /* ---- ShareBar ---- */
+.sb-scale{display:flex;flex:0 1 213px;min-width:80px}
 .share-bar{display:flex;align-items:center;gap:14px}
-.sb-segs{display:flex;flex:0 1 213px;min-width:80px;height:var(--quota-height);gap:var(--quota-gap)}
-.sb-segs i{flex:1;background:var(--quota-segment-off);mask:var(--mask-segment) 0 0/100% 100% no-repeat;transform:skewX(calc(-1 * atan2(var(--slant-segment),var(--quota-height))))}
-.sb-segs i.on{background:var(--accent-primary)}
 .sb-pc{white-space:nowrap}
 /* The screen's own switch holds no box: the report or System Health stands in the window's grid (health.css) */
 .tm-screen{display:contents}

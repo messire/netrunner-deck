@@ -12,7 +12,9 @@
  * strokes are fixed pictures generated once (scripts/zen-art), never geometry made per render.
  * Strokes are coloured per variant from strokes.ts as `data:` SVGs.
  */
+import { iconSet } from "../../icons";
 import { quickhackArt } from "../../quickhackIcons";
+import { ink } from "./ink";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
 import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../../shared";
 import { ruleBar, ruleSide, strokeActive, strokeHeading, type StrokeShape } from "./strokes";
@@ -206,9 +208,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "status-run-working": p("moss"),
     "status-run-working-soft": p("sage-ink"),
     "status-run-blocked": p("ochre"),
-    "status-run-blocked-emphasis": p("vermilion-soft"),
-    "status-run-idle": p("ink-faint"),
-    "status-run-idle-faint": dark ? p("ink-faint") : p("ink-soft"),
+    "status-run-blocked-emphasis": p("ochre"),
     "status-run-idle-soft": p("ink-soft"),
     "status-run-recent": p("ochre-ink"),
     "status-run-shell": p("indigo"),
@@ -236,7 +236,6 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "status-sync-same": p("ink-soft"),
     "status-sync-summary": p("ochre-ink"),
     "status-step-default": p("indigo"),
-    "status-step-ok": p("moss-ink"),
     "status-step-running": p("ochre-ink"),
     "status-step-error": p("carmine-ink"),
     "status-update-default": p("indigo"),
@@ -304,7 +303,6 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "command-card-line": a("rule-stroke", ".45"),
     "command-card-line-personal": a("ochre", ".55"),
     "drop-target-fill": a("ochre", ".14"),
-    "progress-track": a("ink", ".1"),
     "tag-fill": dark ? a("paper-3", ".85") : a("ink", ".05"),
     "tag-line": "transparent",
     "tag-count": p("ink-dim"),
@@ -387,7 +385,6 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "cut-control-small": "0px",
     "cut-message": "0px",
     "cut-state": "0px",
-    "cut-state-mark": "0px",
     "cut-row": "0px",
     "cut-panel": "0px",
     "slant-tab": "0px",
@@ -470,31 +467,15 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "seal-lift": "-2px",
     "seal-ink": dark ? p("vermilion-soft") : p("vermilion"),
     "arrow-clip": "none",
-    "arrow-clip-filter": "none",
     "mask-arrow": asset("mask-arrow.svg"),
-    "mask-arrow-filter": asset("mask-arrow-filter.svg"),
     "text-accent-on-tint": p("on-tint-accent"),
     "text-danger-on-tint": p("on-tint-danger"),
     "text-success-on-tint": p("on-tint-success"),
     "text-warning-on-tint": p("on-tint-warning"),
-    "mask-state-working": asset("mask-state-working.svg"),
-    "mask-state-blocked": asset("mask-state-blocked.svg"),
-    "mask-state-recent": asset("mask-state-recent.svg"),
-    "mask-state-idle": asset("mask-state-idle.svg"),
-    "mask-state-shell": asset("mask-state-shell.svg"),
-    "state-mark-border": "0px",
-    "state-ink": "1",
     "cell-frame-weight": "0",
     "cell-frame-weight-hover": ".6",
     "status-run-idle-label": p("ink-soft"),
-    "status-run-blocked-label": p("vermilion-ink"),
-    // the tree's state mark keeps Zen's brush mark (#40 slots)
-    "tree-mark-working": "var(--mask-state-working)",
-    "tree-mark-blocked": "var(--mask-state-blocked)",
-    "tree-mark-idle": "var(--mask-state-idle)",
-    "tree-mark-shell": "var(--mask-state-shell)",
-    "tree-mark-border": "0px",
-    "tree-mark-ink": "1",
+    "status-run-blocked-label": p("ochre-ink"),
     "tab-overlap": "0px",
     "tab-fill": a("ink", dark ? ".035" : ".03"),
     "tab-fill-hover": a("ink", dark ? ".075" : ".065"),
@@ -581,4 +562,10 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
 /** #60: the icons are traced from the owner's drawings (branch assets/quickhack-icons-v1). */
 const quickhacks = quickhackArt("none", (name) => new URL(`../../../assets/quickhacks/zen/${name}.svg`, import.meta.url).href);
 
-export const zen: ThemeFamily = { id: "zen", name: "Zen", quickhacks, variants: { dark: variant("dark", DARK), light: variant("light", LIGHT) } };
+/** The brush's strokes; the five screens by their seals. */
+const seal = (name: string) => ({ mask: new URL(`../../../assets/zen/seal-${name}.svg`, import.meta.url).href });
+const icons = iconSet({ weight: 1.5, cap: "round", join: "round" }, {
+  "nav.deck": seal("deck"), "nav.loadout": seal("loadout"), "nav.uplink": seal("uplink"), "nav.archive": seal("archive"), "nav.telemetry": seal("telemetry"),
+}, ink(2.1));
+
+export const zen: ThemeFamily = { id: "zen", name: "Zen", quickhacks, icons, variants: { dark: variant("dark", DARK), light: variant("light", LIGHT) } };

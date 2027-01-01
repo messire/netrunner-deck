@@ -3,7 +3,7 @@
 .chat{grid-template-rows:minmax(34px,auto) 1fr}
 .chat .th{padding:3px var(--space-3);flex-wrap:wrap;row-gap:2px}
 /* every label of the chat header on one centre line, whatever its font */
-.chat .th>span{display:inline-flex;align-items:center;height:26px;line-height:normal}
+.chat .th>span{display:inline-flex;align-items:center;gap:6px;height:26px;line-height:normal}
 .term .th>.ui-btn{margin-left:10px}
 .chat .th>.ui-btn{margin-left:-2px}
 /* The model picker opens a menu, like the permission mode beside it. */
@@ -72,20 +72,12 @@
 .fold,.tool{--cut:var(--cut-row);--bar:3px;--pb:var(--status-step-default);--pl:var(--chat-tool-rim);--pf:var(--chat-tool-fill);color:var(--dim)}
 .fold.run,.tool.run{--pb:var(--status-step-running)}.fold.err,.tool.err{--pb:var(--status-step-error)}
 .fold{display:flex;gap:10px;align-items:center;min-height:28px;padding:0 12px 0 14px;cursor:pointer;white-space:nowrap;overflow:hidden}
-.fold b{color:var(--text-default);font-size:var(--size-text-dense)}.fold .mk{margin-right:8px}.fold .sum,.tool-head .sum{font:var(--size-code-small) var(--font-mono)}.fold .sum{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.fold b{color:var(--text-default);font-size:var(--size-text-dense)}.fold .fd{display:flex;margin-right:8px}.fold .sum,.tool-head .sum{font:var(--size-code-small) var(--font-mono)}.fold .sum{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .fold:hover{color:var(--text-default)}
 .tool-head{display:flex;gap:10px;align-items:center;min-height:26px;padding:0 12px 0 14px;cursor:pointer;white-space:nowrap;overflow:hidden}
 .tool-head b{color:var(--text-default);font-size:var(--size-text-dense)}.tool-head .sum{overflow:hidden;text-overflow:ellipsis;min-width:0}
-/* step markers: drawn in CSS (not font glyphs) so they are crisp and sit on the row's centre line */
-.mk{position:relative;flex:none;align-self:center;width:12px;height:12px}
-.mk:before{content:"";position:absolute;inset:0;margin:auto}
-.mk.chev:before{width:6px;height:9px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%);transition:transform .12s}
-.mk.chev.open:before{transform:rotate(90deg)}
-.fold .mk{color:var(--text-default)}.fold.run .mk{color:var(--status-step-running)}.fold.err .mk{color:var(--status-step-error)}
-.mk.state:before{width:7px;height:7px;transform:rotate(45deg);box-sizing:border-box}
-.tool.ok .mk.state:before{background:var(--status-step-ok)}
-.tool.run .mk.state:before{border:var(--border-marker) solid var(--status-step-running)}
-.tool.err .mk.state:before{width:10px;height:10px;transform:none;background:var(--status-step-error);clip-path:polygon(20% 0,50% 30%,80% 0,100% 20%,70% 50%,100% 80%,80% 100%,50% 70%,20% 100%,0 80%,30% 50%,0 20%)}
+/* a step's mark */
+.fold.run .fd{color:var(--status-step-running)}.fold.err .fd{color:var(--status-step-error)}
 .tool-io{margin:0 1px 0 3px;padding:6px 14px;border-top:var(--border-hairline) solid var(--line-default);white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;font-family:var(--font-mono);font-size:var(--size-text-small);color:var(--text-default)}
 .tool-io.out{color:var(--text-code-output)}
 .msg.sys{font-size:var(--size-text-small);color:var(--text-muted);padding:2px 4px}.msg.sys .who{display:inline;font-size:var(--size-label-small);color:var(--text-label);margin-right:6px}
@@ -95,7 +87,7 @@
 .tool-head .when+.right{margin-left:8px}
 .compact{max-width:80%;position:relative;border:var(--border-hairline) solid var(--line-divider);border-left:3px solid var(--line-quiet);background:var(--chat-compact-fill)}
 .compact-head{display:flex;align-items:center;gap:10px;min-height:28px;padding:0 12px;cursor:pointer;color:var(--text-accent);font:var(--weight-strong) var(--size-label-small) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
-.compact-head .glyph{color:var(--text-label)}.compact-head .sub{color:var(--text-muted);font:var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-fine);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.compact-head .sub{color:var(--text-muted);font:var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-fine);overflow:hidden;text-overflow:ellipsis;min-width:0}
 .compact-head .when{margin-left:auto;color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);letter-spacing:0}.compact-head .caret{color:var(--text-label)}
 .compact-body{margin:0;padding:6px 14px 12px;border-top:var(--border-hairline) dashed var(--line-quiet);white-space:pre-wrap;word-break:break-word;font:var(--size-code)/var(--leading-code) var(--font-mono);color:var(--text-default);max-height:50vh;overflow:auto}
 .chat-working{color:var(--status-run-working-soft);font-size:var(--size-text);letter-spacing:var(--tracking-meta);padding:0 4px;display:flex;gap:10px;align-items:center;min-height:30px}
@@ -145,6 +137,7 @@
 @keyframes spin{to{transform:rotate(360deg)}}
 .chat-menu{margin:2px 0;border:var(--border-hairline) solid var(--chat-question-line);border-left:3px solid var(--chat-question);background:var(--chat-question-bg);padding:var(--space-2) var(--space-3);max-width:80%;display:flex;flex-direction:column;gap:6px}
 .cm-title{color:var(--chat-question);font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);margin-bottom:4px;white-space:pre-wrap}
+.cm-title>.ui-state{margin-right:6px}
 .cm-foot{display:flex;align-items:center;gap:10px;font:var(--size-meta) var(--font-mono);color:var(--text-muted);margin-top:4px}
 .dlgbox.newtab{display:flex;flex-direction:column;gap:6px;min-width:440px}
 .dlgbox.newtab .arc-q{margin-top:6px}
@@ -196,9 +189,8 @@
 .chat-files.sent{padding:0;border:0;margin-top:8px}
 .chat-pending+.chat-files{border-top:0}
 .chat-files+.chat-input{border-top:0}
-.fchip{position:relative;display:inline-flex;align-items:center;gap:8px;max-width:320px;height:28px;padding:0 10px;border:var(--border-hairline) solid var(--chat-chip-line);border-radius:var(--radius-tile);background:var(--surface-media);font:var(--size-code) var(--font-mono);color:var(--text-default)}
-.fchip::before{content:"▤";color:var(--text-label)}
-.fchip .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.fchip{position:relative;display:inline-flex;align-items:center;gap:8px;max-width:320px;height:28px;padding:0 10px;border:var(--border-hairline) solid var(--chat-chip-line);border-radius:var(--radius-tile);background:var(--surface-media);font:var(--size-code) var(--font-mono);color:var(--text-label)}
+.fchip .fn{color:var(--text-default);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .fchip .fs{flex:none;color:var(--text-muted);font-size:var(--size-meta)}
 .fchip:not(.ok):not(.err) .fs{color:var(--status-file-uploading)}
 .fchip.err{border-color:var(--status-file-error)}

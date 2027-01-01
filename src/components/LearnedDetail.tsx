@@ -7,7 +7,7 @@ import { dateOf, plain } from "../constructs";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { createPart, orch } from "../orchPart";
-import { Badge, Button, Dialog, IconButton, Notice, createArmed } from "../ui";
+import { Badge, Button, createArmed, Dialog, Icon, IconButton, Notice } from "../ui";
 import { Fact, Lost, OriginText, Sect, Uses } from "./OrchParts";
 import { Field } from "./RoleForm";
 
@@ -85,7 +85,7 @@ function LearnedForm(p: { node: string; of: LearnedShow; onDone: (d: LearnedShow
   let first!: HTMLInputElement;
   const Lines = (q: { k: "signs" | "versions" | "hypotheses"; rows: number }) => <textarea class="ui-field arc-q wide" rows={q.rows} value={x[q.k].join("\n")} disabled={busy()} onInput={(e) => set(q.k, e.currentTarget.value.split("\n"))} />;
   return (
-    <Dialog size="wide" class="ct-box cv-form" label={w().editTitle(p.of.item.title)} title={`▞ ${w().editTitle(p.of.item.title)}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => first}
+    <Dialog size="wide" class="ct-box cv-form" label={w().editTitle(p.of.item.title)} title={`${w().editTitle(p.of.item.title)}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => first}
       actions={<><span class="micro">{wrong()}</span><span class="sp" /><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" disabled={busy() || wrong() !== null} onClick={() => void send()}>{w().saveVersion(p.of.item.last + 1)}</Button></>}>
       <div class="ct-body">
         <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
@@ -98,12 +98,12 @@ function LearnedForm(p: { node: string; of: LearnedShow; onDone: (d: LearnedShow
               <input class="ui-field arc-q wide" aria-label={w().stepText} placeholder={w().stepText} value={s.text} disabled={busy()} onInput={(e) => step(i(), { text: e.currentTarget.value })} />
               <input class="ui-field arc-q wide cv-code" aria-label={w().stepCommand} placeholder={w().stepCommand} value={s.command ?? ""} disabled={busy()} onInput={(e) => step(i(), { command: e.currentTarget.value })} />
               <span class="micro">{s.call ? w().seenDone : w().notSeen}</span></div>
-              <IconButton size="compact" variant="quiet" label={w().removeStep(i() + 1)} disabled={busy()} onClick={() => drop(i())}>✕</IconButton></div>
+              <IconButton size="compact" variant="quiet" label={w().removeStep(i() + 1)} disabled={busy()} onClick={() => drop(i())}><Icon name="action.remove" /></IconButton></div>
           )}</For>
-          <Button size="compact" icon="+" disabled={busy()} onClick={() => set("steps", x.steps.length, { text: "", command: null, call: null })}>{w().addStep}</Button>
+          <Button size="compact" icon={<Icon name="action.add" />} disabled={busy()} onClick={() => set("steps", x.steps.length, { text: "", command: null, call: null })}>{w().addStep}</Button>
         </Sect>
         <Show when={x.facts.length}><Sect title={w().facts}><For each={x.facts}>{(f, i) => (
-          <div class="cv-step"><div><span>{f.text}</span><span class="micro">{f.quoted ? w().quoted(f.source) : w().from(f.source)}</span></div><IconButton size="compact" variant="quiet" label={w().removeFact(i() + 1)} disabled={busy()} onClick={() => set("facts", x.facts.filter((_, j) => j !== i()))}>✕</IconButton></div>
+          <div class="cv-step"><div><span>{f.text}</span><span class="micro">{f.quoted ? w().quoted(f.source) : w().from(f.source)}</span></div><IconButton size="compact" variant="quiet" label={w().removeFact(i() + 1)} disabled={busy()} onClick={() => set("facts", x.facts.filter((_, j) => j !== i()))}><Icon name="action.remove" /></IconButton></div>
         )}</For></Sect></Show>
         <Field label={w().guesses} hint={w().onePerLine}><Lines k="hypotheses" rows={2} /></Field>
         <Field label={w().forVersions} hint={w().onePerLine}><Lines k="versions" rows={2} /></Field>

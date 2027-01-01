@@ -4,7 +4,8 @@
  * States come from the controls' own rules: `data-force` is a second selector on them (ui.css).
  */
 import { For, Show, createSignal, onMount, type JSX } from "solid-js";
-import { Badge, Button, ChoiceGroup, Dialog, IconButton, KeyButton, MenuRow, Notice, Option, QuotaBar, Region, Row, RunMark, ServerSection, ShareBar, Switch, Tag, TaskProgress, createTip, type ButtonVariant } from "../ui";
+import { Badge, Button, ChoiceGroup, Dialog, FoldIcon, Icon, IconButton, KeyButton, MenuRow, Notice, Option, QuotaBar, Region, Row, Scale, ServerSection, ShareBar, StateIcon, Switch, Tag, TaskProgress, createTip, type ButtonVariant } from "../ui";
+import { ICON_KEYS } from "../theme/icons";
 import "./kit.css";
 
 const LONG_RU = "Миграция базы данных платежей на новую схему хранения без остановки обслуживания";
@@ -28,15 +29,15 @@ function Buttons() {
       <For each={VARIANTS}>{(v) => (
         <Line name={v}>
           <States draw={() => <Button variant={v}>RESTORE</Button>} own={<Button variant={v} disabled>RESTORE</Button>} />
-          <States draw={() => <Button variant={v} size="compact" icon="↻">SCAN</Button>} own={<Button variant={v} size="compact" disabled>SCAN</Button>} />
+          <States draw={() => <Button variant={v} size="compact" icon={<Icon name="action.refresh" />}>SCAN</Button>} own={<Button variant={v} size="compact" disabled>SCAN</Button>} />
         </Line>
       )}</For>
       <Line name="armed"><Button variant="danger" confirm="CONFIRM?">DELETE</Button><Button variant="danger" confirm="CONFIRM?" armed>DELETE</Button><Button aria-pressed="true">KEPT</Button><Button size="compact" aria-pressed="true">KEPT</Button><For each={["hover", "active"] as const}>{(f) => <Button aria-pressed="true" data-force={f}>KEPT</Button>}</For></Line>
       <Line name="icon">
-        <For each={["secondary", "quiet", "danger"] as const}>{(v) => <><States draw={() => <IconButton variant={v} label="close">✕</IconButton>} own={<IconButton variant={v} label="close" disabled>✕</IconButton>} /><IconButton variant={v} size="compact" label="close">✕</IconButton></>}</For>
+        <For each={["secondary", "quiet", "danger"] as const}>{(v) => <><States draw={() => <IconButton variant={v} label="close"><Icon name="action.close" /></IconButton>} own={<IconButton variant={v} label="close" disabled><Icon name="action.close" /></IconButton>} /><IconButton variant={v} size="compact" label="close"><Icon name="action.close" /></IconButton></>}</For>
       </Line>
       <Line name="key"><States draw={() => <KeyButton keyName="ENTER" label="SEND" />} own={<KeyButton keyName="ENTER" label="SEND" disabled />} /></Line>
-      <Line name="long"><Button class="kit-narrow">{LONG_RU}</Button><Button class="kit-narrow" size="compact" icon="↻">{LONG_RU}</Button><Button class="kit-narrow" variant="primary">{LONG_EN}</Button></Line>
+      <Line name="long"><Button class="kit-narrow">{LONG_RU}</Button><Button class="kit-narrow" size="compact" icon={<Icon name="action.refresh" />}>{LONG_RU}</Button><Button class="kit-narrow" variant="primary">{LONG_EN}</Button></Line>
     </Region>
   );
 }
@@ -72,22 +73,22 @@ function Rows() {
   return (
     <Region title="Rows" meta="12 of 18" open={open()} onFold={() => setOpen(!open())} actions={<Button size="compact">ALL</Button>}>
       <div class="kit-rows">
-        <Row mark={<RunMark state="idle" />} name="at rest" meta="CC" />
-        <Row mark={<RunMark state="run" />} name="hover" meta="CC" data-force="hover" />
-        <Row mark={<RunMark state="run" />} name="focus" meta="CC" data-force="focus" />
-        <Row mark={<RunMark state="run" />} name="selected" meta="CC" selected />
-        <Row mark={<RunMark state="run" />} name="selected, hover" meta="CC" selected data-force="hover" />
-        <Row mark={<RunMark state="run" />} name="the run on screen" meta="CC" selected run />
-        <Row mark={<RunMark state="run" />} name="the run on screen, focus" meta="CC" selected run data-force="focus" />
-        <Row mark={<RunMark state="input" />} name="waits for an answer" meta="11:30" tone="attention" />
-        <Row mark={<RunMark state="input" />} name="waits, selected" meta="11:30" tone="attention" selected />
-        <Row mark={<RunMark state="run" />} name="goes on" meta="2 MIN" tone="success" />
-        <Row mark={<RunMark state="input" />} name="the run on screen, waits" meta="11:30" selected run />
-        <Row mark={<RunMark state="failed" />} name="the run on screen, failed" meta="EXIT 1" selected run />
-        <Row mark={<RunMark state="failed" />} name="failed" meta="EXIT 1" tone="error" />
-        <Row mark={<RunMark state="unknown" />} name="disabled" meta="AWAY" disabled />
-        <Row mark={<RunMark state="run" />} name={LONG_RU} meta="сегодня 11:30" />
-        <Row mark={<RunMark state="run" />} name={LONG_EN} meta="yesterday 23:59" selected />
+        <Row mark={<StateIcon state="idle" />} name="at rest" meta="CC" />
+        <Row mark={<StateIcon state="running" />} name="hover" meta="CC" data-force="hover" />
+        <Row mark={<StateIcon state="running" />} name="focus" meta="CC" data-force="focus" />
+        <Row mark={<StateIcon state="running" />} name="selected" meta="CC" selected />
+        <Row mark={<StateIcon state="running" />} name="selected, hover" meta="CC" selected data-force="hover" />
+        <Row mark={<StateIcon state="running" />} name="the run on screen" meta="CC" selected run />
+        <Row mark={<StateIcon state="running" />} name="the run on screen, focus" meta="CC" selected run data-force="focus" />
+        <Row mark={<StateIcon state="input" />} name="waits for an answer" meta="11:30" tone="attention" />
+        <Row mark={<StateIcon state="input" />} name="waits, selected" meta="11:30" tone="attention" selected />
+        <Row mark={<StateIcon state="running" />} name="goes on" meta="2 MIN" tone="success" />
+        <Row mark={<StateIcon state="input" />} name="the run on screen, waits" meta="11:30" selected run />
+        <Row mark={<StateIcon state="failed" />} name="the run on screen, failed" meta="EXIT 1" selected run />
+        <Row mark={<StateIcon state="failed" />} name="failed" meta="EXIT 1" tone="error" />
+        <Row mark={<StateIcon state="unknown" />} name="disabled" meta="AWAY" disabled />
+        <Row mark={<StateIcon state="running" />} name={LONG_RU} meta="сегодня 11:30" />
+        <Row mark={<StateIcon state="running" />} name={LONG_EN} meta="yesterday 23:59" selected />
       </div>
       <ServerSection variant="view" name="node-a" link="ok" down={false} folded={false} onFold={() => {}} title="" marks={<Badge size="compact">HERDR</Badge>} count="6">{null}</ServerSection>
       <ServerSection variant="view" name="node-b" link="bad" down folded onFold={() => {}} title="" count="0">{null}</ServerSection>
@@ -100,12 +101,13 @@ function Table() {
   return (
     <Region title="Table" meta="7 days · 4 nodes">
       <div role="table">
-        <div class="ui-tr is-head kit-cols" role="row"><span role="columnheader">SAMPLE</span><span class="is-num" role="columnheader" aria-sort="descending">INPUT ↓</span><span class="is-num" role="columnheader">OUTPUT</span><span role="columnheader">SHARE</span></div>
+        <div class="ui-tr is-head kit-cols" role="row"><span role="columnheader">SAMPLE</span><span class="is-num" role="columnheader" aria-sort="descending">INPUT <Icon name="action.down" /></span><span class="is-num" role="columnheader">OUTPUT</span><span role="columnheader">SHARE</span></div>
         <For each={lines}>{(l, i) => <div class="ui-tr kit-cols" classList={{ sel: i() === 1 }} data-force={i() === 2 ? "hover" : undefined} role="row"><span class="kit-cut" role="cell">{l[0]}</span><span class="is-num" role="cell">{l[1]}</span><span class="is-num" role="cell">{l[2]}</span><ShareBar pct={l[3]} text={`${l[3]}%`} /></div>}</For>
         <div class="ui-tr is-total kit-cols" role="row"><span role="cell">TOTAL</span><span class="is-num" role="cell">6.40M</span><span class="is-num" role="cell">2.50M</span><span /></div>
       </div>
       <div class="kit-quota"><For each={[7, 48, 76, 97]}>{(n) => <QuotaBar id={`kit-${n}`} pct={n} label="5h" compact />}</For></div>
       <TaskProgress percent={42} label="copying 42%" />
+      <TaskProgress percent={null} label="counting…" />
     </Region>
   );
 }
@@ -140,13 +142,41 @@ function Notices(p: { onDialog: () => void }) {
   );
 }
 
+/** Every key, by its sort, at the three sizes; the marks of a state in a word's place. */
+function Icons() {
+  return (
+    <Region title="Icons" meta="16 · 20 · 24">
+      <For each={["nav", "action", "choice", "state"]}>{(sort) => (
+        <div class="kit-icons"><For each={ICON_KEYS.filter((k) => k.startsWith(`${sort}.`))}>{(k) => (
+          <span title={k}><Show when={sort === "state"} fallback={<><Icon name={k} /><Icon name={k} size={20} /><Icon name={k} size={24} /></>}>
+            <For each={[16, 20, 24] as const}>{(n) => <StateIcon state={k.slice(6) as "done"} size={n} />}</For></Show><small>{k.slice(sort.length + 1)}</small></span>
+        )}</For></div>
+      )}</For>
+      <Line name="fold"><FoldIcon open={false} /><FoldIcon open /></Line>
+    </Region>
+  );
+}
+
+function Scales() {
+  return (
+    <Region title="Scales" meta="no data · 0 · 1 · 49 · 99 · 100">
+      <div class="kit-scales"><For each={[56, 104, 168]}>{(w) => <div style={{ width: `${w}px` }}><For each={[null, 0, 1, 49, 99, 100]}>{(n) => <div class="kit-scale"><Scale pct={n} /><b>{n === null ? "--" : n}</b></div>}</For></div>}</For></div>
+      <div class="kit-scales"><For each={[null, 0, 1, 49, 99, 100]}>{(n) => <div style={{ width: "74px" }}><QuotaBar id={`kit-s-${n}`} pct={n} label="5h" compact /></div>}</For></div>
+      <QuotaBar id="kit-w" pct={49} label="5h" reset="2h 10m" /><QuotaBar id="kit-none" pct={null} label="7d" reset="" />
+    </Region>
+  );
+}
+
 export default function Kit() {
+  const sheet = new URLSearchParams(location.search).get("kit") === "icons";
   const [dialog, setDialog] = createSignal(new URLSearchParams(location.search).get("kit") === "dialog");
   return (
     <main class="kit">
+      <Show when={!sheet} fallback={<><div class="kit-col kit-two"><Icons /></div><div class="kit-col"><Scales /></div></>}>
       <div class="kit-col"><Buttons /><Fields /></div>
       <div class="kit-col"><Rows /><Table /></div>
       <div class="kit-col"><Choices /><Notices onDialog={() => setDialog(true)} /></div>
+      </Show>
       <Show when={dialog()}>
         <Dialog label="sample" title="SAMPLE DIALOG" crumb="a machine over SSH" hint="Enter · Esc" onClose={() => setDialog(false)}
           actions={<><Button onClick={() => setDialog(false)}>CANCEL</Button><Button variant="primary">ADD</Button></>}>

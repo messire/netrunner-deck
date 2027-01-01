@@ -10,7 +10,7 @@ import { choiceText, holdsOf, isNarrowed, isOpenEffect, isOver, proofText, recov
 import type { Tasks } from "../taskStore";
 import type { Choice, Handover, PolicyShown, Routed, Task, TaskHold, TaskKit, TaskShort, TaskShow } from "../tasks";
 import { tagId } from "../servers";
-import { Badge, Button, ChoiceGroup, Dialog, Notice, createArmed, type BadgeTone } from "../ui";
+import { Badge, type BadgeTone, Button, ChoiceGroup, createArmed, Dialog, Notice, StateIcon } from "../ui";
 import type { CatalogPick } from "./CatalogView";
 import { Lost } from "./OrchParts";
 
@@ -86,7 +86,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
             <Show when={stuck()}><p class="ct-text">{w().stuck}</p></Show>
           </Part>
         </Show>
-        <Show when={recovery()}><Part title={w().recovery}><ol class="tk-steps"><For each={steps()}>{(s) => <li class={`is-${s.is}`} aria-current={s.is === "now" ? "step" : undefined}><span aria-hidden="true">{s.is === "done" ? "✓" : s.is === "now" ? "▸" : "·"}</span> {s.text}</li>}</For></ol></Part></Show>
+        <Show when={recovery()}><Part title={w().recovery}><ol class="tk-steps"><For each={steps()}>{(s) => <li class={`is-${s.is}`} aria-current={s.is === "now" ? "step" : undefined}><StateIcon state={s.is === "done" ? "done" : s.is === "now" ? "running" : "queued"} /> {s.text}</li>}</For></ol></Part></Show>
         <Show when={q.t.result}>{(r) => <Part title={w().result}><p class="ct-text">{r()}</p></Part>}</Show>
         <Show when={q.t.next && !isOver(q.t) && q.t.next}>{(r) => <Part title={w().next}><p class="ct-text">{r()}</p></Part>}</Show>
         <Part title={w().goal}><p class="ct-text">{q.t.goal}</p></Part>
@@ -200,7 +200,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
 
   const lost = () => { const x = show.part(); return p.x.lost ? p.store.nodes().find((n) => n.id === node())?.error ?? "" : x.is === "lost" ? x.why : null; };
   return (
-    <Dialog size="wide" class="ct-box tk-box" label={p.x.t.title} title={`▞ ${p.x.t.title}`} crumb={p.x.nodeName} onClose={() => p.onClose()}
+    <Dialog size="wide" class="ct-box tk-box" label={p.x.t.title} title={`${p.x.t.title}`} crumb={p.x.nodeName} onClose={() => p.onClose()}
       actions={<>
         <Show when={!isOver(p.x.t)}><Button variant="danger" disabled={off()} confirm={w().sure} armed={arming.is("cancel")} {...arming.confirm()} onClick={() => arming.press("cancel", () => void change("task.cancel", { rev: task()!.rev }))}>{w().cancel}</Button></Show>
         <span class="sp" />

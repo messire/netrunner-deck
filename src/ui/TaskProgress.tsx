@@ -1,14 +1,14 @@
 import type { JSX } from "solid-js";
+import { Scale } from "./Scale";
 
 /**
- * How far a running job is (a clone, a transfer): a thin bar and the phase in words. A
- * task meter, not a level: the quota gauge is `QuotaBar`. The screen places it by its
- * container; the bar has one look everywhere.
+ * How far a running job is (a clone, a transfer): a thin scale and the phase in words, with its
+ * figure when it is known. The screen places it by its container; it has one look everywhere.
  */
-export function TaskProgress(p: { percent: number; label: JSX.Element }) {
+export function TaskProgress(p: { /** 0..100; null: the job does not say. */ percent: number | null; label: JSX.Element }) {
   return (
-    <div class="task-progress">
-      <div class="seg"><i style={{ width: `${p.percent}%` }} /></div>
+    <div class="task-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.percent ?? undefined}>
+      <Scale pct={p.percent} size="compact" />
       <span class="micro">{p.label}</span>
     </div>
   );

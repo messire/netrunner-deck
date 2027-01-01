@@ -40,33 +40,21 @@ export const NO_BRUSH = {
   "mask-segment-2": "none", "mask-segment-3": "none",
   "rule-side": "none", "rule-side-width": "0px", "rule-bar": "none", "rule-bar-width": "0px",
   "stroke-heading": "none", "stroke-heading-height": "0px", "stroke-active": "none", "stroke-active-height": "0px", "stroke-active-width": "100%",
- 
- 
   "tab-current-fill": "var(--accent-highlight)", "tab-current-ink": "var(--text-on-highlight)",
   "view-current-fill": "var(--accent-brand)", "view-current-ink": "var(--text-on-brand)",
   "chat-question-line": "var(--chat-question)",
- 
   "backdrop-side-place": "left top/33.334vw auto no-repeat fixed", "backdrop-main-place": "center top/cover no-repeat fixed",
   "backdrop-aside-place": "right top/33.334vw auto no-repeat fixed",
   "backdrop-aside-mist": "none", "backdrop-aside-mist-height": "0px", "motion-blink": "1.2s steps(2,start) infinite",
   // marks (ZEN-FIX): the glyph, clip-path arrows, 1px rules, dashed and solid frames, square marks, overlapping tabs
   "view-glyph": '"▞"', "seal-deck": "none", "seal-loadout": "none", "seal-uplink": "none", "seal-archive": "none", "seal-telemetry": "none",
   "seal-size": "0px", "seal-lift": "0px", "seal-ink": "transparent",
-  "arrow-clip": "polygon(16.7% 0,100% 50%,16.7% 100%)", "arrow-clip-filter": "polygon(50% 8%,92% 50%,50% 92%,8% 50%)",
-  "mask-arrow": "none", "mask-arrow-filter": "none",
- 
- 
- 
- 
- 
- 
+  "arrow-clip": "polygon(16.7% 0,100% 50%,16.7% 100%)",
+  "mask-arrow": "none",
   "text-accent-on-tint": "var(--text-accent)", "text-danger-on-tint": "var(--text-danger-control)", "text-success-on-tint": "var(--text-success)",
   "text-warning-on-tint": "var(--text-warning)",
-  "mask-state-working": "none", "mask-state-blocked": "none", "mask-state-recent": "none", "mask-state-idle": "none", "mask-state-shell": "none",
-  "state-mark-border": "1.5px", "state-ink": "0", "cell-frame-weight": "1", "cell-frame-weight-hover": "1",
+  "cell-frame-weight": "1", "cell-frame-weight-hover": "1",
   "status-run-idle-label": "var(--status-run-idle-soft)", "status-run-blocked-label": "var(--status-run-blocked-emphasis)",
-  "tree-mark-working": "var(--mask-mark)", "tree-mark-blocked": "var(--mask-mark)", "tree-mark-idle": "var(--mask-mark)",
-  "tree-mark-shell": "var(--mask-mark)", "tree-mark-border": "1.5px", "tree-mark-ink": "0",
   "tab-overlap": "-8px", "tab-fill": "transparent", "tab-fill-hover": "transparent", "rule-tab": "none", "rule-tab-width": "0px",
   "dialog-frame": "var(--line-brand)", "dialog-band": "0px", "dialog-paper": "var(--surface-panel)", "mask-dialog": "none", "dialog-seal": "none",
   "dialog-seal-size": "0px", "scroll-edge": "none",
