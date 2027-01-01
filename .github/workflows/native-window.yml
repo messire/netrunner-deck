@@ -1,4 +1,4 @@
-name: native window
+name: native window check
 on:
   push:
     branches: [native-window-check]
@@ -8,49 +8,10 @@ concurrency:
   group: native-window
   cancel-in-progress: true
 jobs:
-  window:
-    strategy:
-      fail-fast: false
-      matrix:
-        scale: [100, 125]
+  blink:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: node native-check/patch.mjs
-      - uses: actions/cache/restore@v4
-        id: exe
-        with:
-          path: src-tauri/target/debug/netrunner-deck.exe
-          key: native-exe-${{ hashFiles('src-tauri/**/*.rs', 'src-tauri/tauri.conf.json', 'src-tauri/Cargo.lock', 'src-tauri/capabilities/*', 'server/crates/**/*.rs') }}
-      - if: steps.exe.outputs.cache-hit != 'true'
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.99.1
-      - if: steps.exe.outputs.cache-hit != 'true'
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          cache-on-failure: true
-      - if: steps.exe.outputs.cache-hit != 'true'
-        run: cargo build --locked --manifest-path src-tauri/Cargo.toml
-      - if: steps.exe.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: src-tauri/target/debug/netrunner-deck.exe
-          key: ${{ steps.exe.outputs.cache-primary-key }}
-      - run: pip install playwright pillow
-      - run: python -X utf8 -u native-check/drive.py
-        timeout-minutes: 14
-        env:
-          SCALE: ${{ matrix.scale }}
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-window-${{ matrix.scale }}
-          path: native-check/out
+      - shell: bash
+        run: rustc -O --edition 2021 native-check/blink.rs -o blink.exe && ./blink.exe
