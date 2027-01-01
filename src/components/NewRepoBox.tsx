@@ -126,10 +126,10 @@ export default function NewRepoBox(p: {
   };
   return (
     <Dialog onClose={() => p.onClose()} size="wide" keyStop="all" onEnter={onEnter} onKey={onKey} initialFocus={() => input}
-      title="▞ OPEN REPOSITORY" crumb={<span>› {p.where ? `on ${p.where}` : "a known repo, or a folder path"}</span>} hint="↑↓ · Enter · Esc"
-      actions={<><Button onClick={() => p.onClose()}>CANCEL</Button><Show when={url()} fallback={<Button variant="primary" disabled={busy()} onClick={() => void go()}>{busy() ? "…" : "OPEN"}</Button>}>
+      title="OPEN REPOSITORY" icon="nav.folder" crumb={<span>› {p.where ? `on ${p.where}` : "a known repo, or a folder path"}</span>} hint="↑↓"
+      actions={<><Button keyName="Esc" onClick={() => p.onClose()}>CANCEL</Button><Show when={url()} fallback={<Button keyName="Enter" variant="primary" disabled={busy()} onClick={() => void go()}>{busy() ? "…" : "OPEN"}</Button>}>
           <Show when={cloning()?.state === "running"}><Button onClick={cancelClone}>{wording.openRepo.abortClone}</Button></Show>
-          <Button variant="primary" disabled={!!cloning()} onClick={() => void clone()}>{cloning() ? "CLONING…" : "CLONE · OPEN"}</Button>
+          <Button keyName="Enter" variant="primary" disabled={!!cloning()} onClick={() => void clone()}>{cloning() ? "CLONING…" : "CLONE · OPEN"}</Button>
         </Show></>}>
       <input ref={input} class="ui-field arc-q wide" placeholder={p.remote ? "search its folders… a folder in your home there… or paste a git URL" : "search known repos… a path (C:\\Workspace\\…) or a git URL"} value={q()} onInput={(e) => { setQ(e.currentTarget.value); setAt(0); setMissing(null); setError(null); setTarget(null); setNeedGitHub(false); }} />
       <div class="wiz-list">
@@ -150,7 +150,7 @@ export default function NewRepoBox(p: {
           </div>
         }>
         <Show when={asPath()} fallback={
-          <Show when={rows().length} fallback={<div class="hk-empty">{p.loading ? wording.openRepo.asking : p.known.length ? "▞ EVERYTHING KNOWN IS OPEN — paste a path" : p.remote ? "▞ NO KNOWN FOLDERS ON THAT MACHINE — type a path there" : "▞ NO KNOWN REPOS — paste a path"}</div>}>
+          <Show when={rows().length} fallback={<div class="hk-empty">{p.loading ? wording.openRepo.asking : p.known.length ? "EVERYTHING KNOWN IS OPEN — paste a path" : p.remote ? "▞ NO KNOWN FOLDERS ON THAT MACHINE — type a path there" : "▞ NO KNOWN REPOS — paste a path"}</div>}>
             <For each={rows()}>{(r, i) => (
               <Option mark={i() < 9 ? i() + 1 : ""} label={r.name} hint={r.root} state={i() === at() ? "cursor" : undefined} disabled={busy()} onPoint={() => setAt(i())} onPick={() => void open(r.root)} />
             )}</For>

@@ -139,7 +139,7 @@
 .cm-title{color:var(--chat-question);font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);margin-bottom:4px;white-space:pre-wrap}
 .cm-title>.ui-state{margin-right:6px}
 .cm-foot{display:flex;align-items:center;gap:10px;font:var(--size-meta) var(--font-mono);color:var(--text-muted);margin-top:4px}
-.dlgbox.newtab{display:flex;flex-direction:column;gap:var(--space-2);width:min(560px,92vw)}
+.dlgbox.newtab{width:min(560px,92vw)}
 /* Headless Claude: questions as cards (AskCard), the reply being written, model menu. */
 .chat-menu.ask{max-width:min(860px,92%)}
 .ask-q{display:flex;flex-direction:column;gap:5px;margin-bottom:6px}

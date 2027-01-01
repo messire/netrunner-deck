@@ -12,7 +12,6 @@
 .title-info>.link{max-width:340px;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta)}
 .title-info>.link.bad{color:var(--text-danger)}
 .title-info>.title-sign{padding-right:var(--space-4)}
-.titlebar>.toast{align-self:center;padding-left:var(--space-3)}
 /* Sections: every tab slants on both sides and the slants meet; the first stands straight in the
    window's corner. One without room, and a note without room, keeps its size out of the flow. */
 .vtabs{position:relative;flex:none;display:flex;align-items:stretch}

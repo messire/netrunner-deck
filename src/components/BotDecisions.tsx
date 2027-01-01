@@ -99,7 +99,7 @@ export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<st
   const link = () => (/^https?:\/\//.test(h().thread ?? "") ? h().thread! : null);
   const pane = () => { const id = h().who ? tagId(p.d.node, h().who!) : null; return id && p.hasPane(id) ? id : null; };
   return (
-    <Dialog size="wide" class="ct-box dc-box" label={`${w().kinds[p.d.kind]} · ${p.d.botName}`} title={`${w().kinds[p.d.kind]}`} crumb={`${p.d.botName} · ${p.d.nodeName} · ${h().id}`} busy={busy()} dismiss="press"
+    <Dialog size="wide" class="ct-box dc-box" tone="warning" icon="state.input" label={`${w().kinds[p.d.kind]} · ${p.d.botName}`} title={`${w().kinds[p.d.kind]}`} crumb={`${p.d.botName} · ${p.d.nodeName} · ${h().id}`} busy={busy()} dismiss="press"
       onClose={() => p.onClose()} initialFocus={() => first}
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey && words()) { void send("reply"); return true; } }}
       actions={<Show when={!putOff()} fallback={<>
@@ -107,7 +107,7 @@ export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<st
         <For each={LATER}>{(c) => <Button disabled={off()} onClick={(e) => { if (e.detail > 1) return; const at = laterAt(c, Date.now()); void send("later", at === null ? undefined : at + (node()?.skew ?? 0)); }}>{w().laterIn[c]}</Button>}</For>
         <Button variant="quiet" onClick={() => setPutOff(false)}>{lexicon.verbs.cancel}</Button>
       </>}>
-        <Button variant="quiet" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button><span class="sp" />
+        <Button keyName="Esc" variant="quiet" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button><span class="sp" />
         <Button disabled={off()} onClick={() => setPutOff(true)}>{w().later}</Button>
         <Button variant="caution" disabled={off()} onClick={() => void send("decline")}>{w().decline}</Button>
         <Button variant={p.d.kind === "call" ? "secondary" : "primary"} disabled={off() || !words()} title={words() ? "CTRL+ENTER" : w().needsWords} onClick={() => void send("reply")}>{w().answer}</Button>

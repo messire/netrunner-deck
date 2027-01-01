@@ -409,10 +409,10 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
 
       {/* The heading as a list of parts, not plain text: its text and the space before the crumb stay two text nodes, as they always were here (Dialog's `title`). */}
       <Reveal as="window" when={confirm()}>
-        <Dialog onClose={() => setConfirm(false)} busy={applying()} size="wide" class="xfer"
-          title={[wording.loadoutSync.title(planSize(plan()))]} crumb={<span>› {leftName()} ⇄ {rightName()}</span>} hint={applying() ? "" : "Esc"}
+        <Dialog onClose={() => setConfirm(false)} busy={applying()} size="wide" class="xfer" tone={plan().deleteThere.length || plan().deleteHere.length ? "danger" : "neutral"} icon="action.refresh"
+          title={[wording.loadoutSync.title(planSize(plan()))]} crumb={<span>› {leftName()} ⇄ {rightName()}</span>} 
           actions={<>
-            <Button disabled={applying()} onClick={() => setConfirm(false)}>CANCEL</Button>
+            <Button keyName="Esc" disabled={applying()} onClick={() => setConfirm(false)}>CANCEL</Button>
             <Button variant="primary" disabled={applying()} onClick={apply}>{applying() ? wording.loadoutSync.applying : lexicon.actions.loadout.sync}</Button>
           </>}>
           <div class="xfer-list hs-plan">

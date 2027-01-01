@@ -85,8 +85,8 @@ function LearnedForm(p: { node: string; of: LearnedShow; onDone: (d: LearnedShow
   let first!: HTMLInputElement;
   const Lines = (q: { k: "signs" | "versions" | "hypotheses"; rows: number }) => <textarea class="ui-field arc-q wide" rows={q.rows} value={x[q.k].join("\n")} disabled={busy()} onInput={(e) => set(q.k, e.currentTarget.value.split("\n"))} />;
   return (
-    <Dialog size="wide" class="ct-box cv-form" label={w().editTitle(p.of.item.title)} title={`${w().editTitle(p.of.item.title)}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => first}
-      actions={<><span class="micro">{wrong()}</span><span class="sp" /><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" disabled={busy() || wrong() !== null} onClick={() => void send()}>{w().saveVersion(p.of.item.last + 1)}</Button></>}>
+    <Dialog size="wide" class="ct-box cv-form" icon="action.edit" label={w().editTitle(p.of.item.title)} title={`${w().editTitle(p.of.item.title)}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => first}
+      actions={<><span class="micro">{wrong()}</span><span class="sp" /><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" disabled={busy() || wrong() !== null} onClick={() => void send()}>{w().saveVersion(p.of.item.last + 1)}</Button></>}>
       <div class="ct-body">
         <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
         <Field label={w().note} hint={w().noteHint}><input class="ui-field arc-q wide" ref={(el) => (first = el)} value={note()} disabled={busy()} onInput={(e) => setNote(e.currentTarget.value)} /></Field>

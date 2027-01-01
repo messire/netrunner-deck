@@ -1,4 +1,4 @@
-import { onCleanup } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import { nextTick, type Later } from "./focus";
 import { listenWindowKeys } from "./dialogRules";
 
@@ -71,11 +71,16 @@ function stopsIn(box: HTMLElement): HTMLElement[] {
   return all.filter((el) => !(el instanceof HTMLInputElement && el.type === "radio" && !el.checked && checked.has(el.name)));
 }
 
+const [surfaces, setSurfaces] = createSignal(0);
+/** Whether a dialog, the palette or Deck Config lies over the page. */
+export const modalOpen = () => surfaces() > 0;
+
 /** Keeps the keyboard in a modal surface while its component lives. Call in the component's body. */
 export function holdFocus(box: () => HTMLElement | undefined): void {
   // Compiled to strings in the tests: no page, nothing to hold.
   if (typeof document === "undefined") return;
   const me = stack.enter();
+  setSurfaces((n) => n + 1);
   const off = listenWindowKeys(window, (e) => {
     const el = box();
     if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || !el || !me.onTop()) return;
@@ -90,5 +95,5 @@ export function holdFocus(box: () => HTMLElement | undefined): void {
     e.stopPropagation();
     stops[to]?.focus();
   });
-  onCleanup(() => { off(); me.leave(); });
+  onCleanup(() => { off(); me.leave(); setSurfaces((n) => n - 1); });
 }

@@ -276,6 +276,92 @@ await run("bot-menu", { storage: DOCK, query: "?constructs=equal" }, async (t) =
   check("bot menu: its bot is gone: nothing opens and nobody else is touched", (await t.live(".dlgbox")) === 0 && JSON.stringify(await states()) === JSON.stringify(left));
 });
 
+// NOTICES (#238, src/notices.ts): what merges, how long they stay, where they stand, what is read out.
+const NOTE = ".notices .ui-note";
+const raise = (t, ...list) => t.page.evaluate((l) => l.forEach((e) => window.__deckNotice(e)), list);
+const gone = { tone: "danger", source: "pull", text: "no such remote" };
+/** Without those that the stand-in's own events raise. */
+const cleared = async (t) => { await t.settle(4000); for (let n = await t.live(NOTE); n; n--) { await t.page.locator(".ui-note-x").first().click(); } await t.page.evaluate(() => document.activeElement?.blur()); await t.page.mouse.move(5, 5); await t.settle(200); };
+await run("notices", { storage: CHAT }, async (t) => {
+  await cleared(t);
+  await t.page.evaluate(() => { window.__said = []; new MutationObserver((l) => { for (const m of l) { for (const n of m.addedNodes) window.__said.push(n.textContent); if (m.type === "characterData") window.__said.push("changed"); } }).observe(document.querySelector(".ui-read"), { childList: true, subtree: true, characterData: true }); });
+  const cards = () => t.page.locator(NOTE).evaluateAll((l) => l.map((e) => `${e.querySelector(".ui-note-s").textContent}${e.querySelector(".ui-note-n")?.textContent ?? ""}`));
+  await raise(t, gone, gone, gone, { ...gone, source: "tab.create" }); await t.settle(200);
+  check("notices: equal ones are one card with a count, another source is another card", (await cards()).join() === "pull×3,tab.create", (await cards()).join());
+  const said = () => t.page.evaluate(() => window.__said);
+  check("notices: each is read out once, a repetition not again", (await said()).join("|") === "pull: no such remote|tab.create: no such remote", (await said()).join("|"));
+  await raise(t, { ...gone, source: "c" }, { ...gone, source: "d" }); await t.settle(200);
+  check("notices: at most three", (await cards()).join() === "tab.create,c,d", (await cards()).join());
+  await t.settle(13_000);
+  check("notices: they go by themselves", (await t.live(NOTE)) === 0);
+
+  await raise(t, gone); await t.settle(200); await t.page.hover(NOTE); await t.settle(30_000);
+  check("notices: the pointer on one holds it", (await t.live(NOTE)) === 1);
+  await t.page.mouse.move(5, 5); await t.settle(13_000);
+  check("notices: and it goes once the pointer left", (await t.live(NOTE)) === 0);
+
+  await raise(t, gone, { ...gone, source: "b" }); await t.settle(200);
+  await t.page.focus(".chat-input textarea"); await t.page.focus(".ui-note-x"); await t.settle(30_000);
+  check("notices: the focus on one holds them", (await t.live(NOTE)) === 2);
+  await t.page.keyboard.press("Enter"); await t.settle();
+  check("notices: closed with the keyboard, the focus goes to the next", (await cards()).join() === "b" && await t.focusedIn(".ui-note-x"));
+  await t.page.keyboard.press("Enter"); await t.settle();
+  check("notices: after the last one it is back where it was", (await t.live(NOTE)) === 0 && await t.focusedIn(".chat-input"));
+
+  const hide = (on) => t.page.evaluate((h) => { Object.defineProperty(document, "hidden", { value: h, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, on);
+  await hide(true); await raise(t, gone); await t.settle(60_000);
+  check("notices: none goes while the window is hidden", (await t.live(NOTE)) === 1);
+  await hide(false); await t.settle(11_000);
+  check("notices: it has its whole time afterwards", (await t.live(NOTE)) === 1);
+  await t.settle(2000);
+  check("... and then goes", (await t.live(NOTE)) === 0);
+  await t.page.keyboard.press("Control+k"); await t.settle(); await raise(t, gone); await t.settle(20_000);
+  const under = !await t.page.locator(NOTE).first().isVisible();
+  check("notices: while a surface lies over the page they are out of sight and wait", (await t.live(NOTE)) === 1 && under);
+  await t.page.keyboard.press("Escape"); await t.settle(13_000);
+  check("... and go after it", (await t.live(NOTE)) === 0);
+});
+await run("notices-place", { storage: CHAT, size: { width: 1100, height: 700 } }, async (t) => {
+  await cleared(t);
+  await t.page.fill(".chat-input textarea", "line\n".repeat(30)); await t.settle();
+  const long = `${"слово ".repeat(60)}\n${"hint: once more\n".repeat(30)}`;
+  await raise(t, ...["a", "b", "c"].map((source) => ({ ...gone, source, text: "слово ".repeat(20), detail: long, action: undefined }))); await t.settle();
+  for (let i = 0; i < 3; i++) await t.page.evaluate((n) => document.querySelectorAll(".ui-note .ui-note-a .ui-btn")[n].click(), i);
+  await t.settle();
+  const at = await t.page.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); const n = r(".notices"); return { top: n.top, bottom: n.bottom, right: n.right, input: r(".chat-input").top, win: r(".titlebar").bottom, dock: r(".dock").left, open: document.querySelectorAll(".ui-note-d").length }; });
+  check("notices: three unfolded ones cover neither a full composer nor the window's buttons nor the dock", at.open === 3 && at.bottom <= at.input && at.top >= at.win && at.right <= at.dock + 1, JSON.stringify(at));
+  await t.settle(60_000);
+  check("notices: an unfolded one stays", (await t.live(NOTE)) === 3);
+});
+const countTold = () => { window.__told = 0; window.__deckAnswer = (cmd) => { if (cmd !== "notify") return undefined; window.__told++; return null; }; };
+await run("notices-events", { storage: TERM, query: "?constructs=life", init: countTold }, async (t) => {
+  const told = () => t.page.evaluate(() => window.__told);
+  await t.settle(6000);
+  const n = await t.live(NOTE), calls = await told();
+  check("notices: what the system is told of stands in the page too, and is told once", n > 0 && calls > 0 && calls <= n, `${n} cards, ${calls} notifications`);
+  const open = t.page.locator(`${NOTE} .ui-note-a .ui-btn`).first();
+  const source = await t.page.locator(".ui-note-s").first().innerText();
+  await open.click(); await t.settle();
+  check("notices: its action goes there, and takes the card along", !(await t.page.locator(".ui-note-s").allTextContents()).includes(source) && (await told()) === calls, source);
+});
+// A dialog that destroys (#238): the keyboard starts on the way out, and the focus goes back.
+await run("alert", { query: "?constructs=life", storage: { "deck.dock": '{"open":"constructs","pinned":{"constructs":true}}' } }, async (t) => {
+  const box = ".dlgbox.t-danger", bot = '[data-bot="vps|bot-atlas"]';
+  const there = () => t.page.evaluate(() => window.__deckBots.vps.some((b) => b.id === "bot-atlas"));
+  const open = async () => { await t.page.click(bot, { button: "right" }); await t.settle(); await t.page.locator(".menu .menu-item").last().click(); await t.settle(1500); };
+  await open();
+  check("alert: opens as an alert dialog with a name", (await t.live(`${box}[role=alertdialog][aria-modal=true]`)) === 1);
+  check("alert: the keyboard starts on CANCEL", (await t.active()).text.includes("CANCEL"), (await t.active()).text);
+  await t.page.keyboard.press("Tab");
+  check("alert: Tab goes to the action", (await t.active()).text.includes("DELETE"), (await t.active()).text);
+  await t.page.keyboard.press("Tab");
+  check("alert: Tab stays in the dialog", await t.focusedIn(box));
+  await t.page.keyboard.press("Enter"); await t.settle(1500);
+  check("alert: Enter on CANCEL closes and deletes nothing", (await t.live(box)) === 0 && await there());
+  await open(); await t.page.keyboard.press("Escape"); await t.settle(1500);
+  check("alert: Esc too", (await t.live(box)) === 0 && await there());
+});
+
 // RENAME (PromptBox): box keys, focus with the text selected, Enter submits once.
 await run("rename", { storage: TERM }, async (t) => {
   const keys0 = await t.keys();
@@ -579,7 +665,7 @@ await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
   const picks = () => t.page.locator(".hsync .hs-act.on").count();
   const picked = await picks();
   await t.page.click(".dlgbox.xfer button.v-primary"); await t.settle();
-  const notice = await error(".hsync .arc-head .micro");
+  const notice = await error(".hsync .arc-head .ui-outcome");
   check("a refused APPLY: the dialog closes, the name is shown", !(await t.live(".dlgbox.xfer")) && notice.includes("skill/deploy"), notice);
   await stays("a refused APPLY");
   check("... and the rows are compared again, without the picks", (await t.live(".hsync .hs-row")) > 0 && (await picks()) < picked, `${picked} → ${await picks()}`);
@@ -1134,7 +1220,7 @@ const switchCycles = async (t) => {
   await p.evaluate(countTimers);
   const live = async () => ({ ...(await p.evaluate(() => window.__live())), ...(await p.evaluate(() => window.__timers())), themeSubscribers: await p.evaluate(async () => (await import("/src/theme/engine.ts")).themeSubscribers()) });
   const set = async (...calls) => { for (const c of calls) await appearance(t, c); await t.settle(300); };
-  await t.settle(6000);
+  await t.settle(14_000); // the notices of the stand-in's own events are gone by then
   const base = await live();
   const list0 = await p.evaluate(() => window.__liveList());
   check("switch cycles: the instruments see the app (listeners, an observer, timers, a theme subscriber)", base.listeners > 10 && base.resizeTargets > 0 && base.timeouts > 0 && base.themeSubscribers > 0, JSON.stringify(base));

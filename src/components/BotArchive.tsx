@@ -59,8 +59,8 @@ export function KeptBox(p: { k: Kept; node: ConstructNode | undefined; now: numb
   const why = () => seen()?.d.life?.ended?.reason ?? p.k.bot.reason ?? w().noReason;
   const proof = () => seen()?.d.life?.ended?.proof ?? p.k.bot.proof;
   return (
-    <Dialog size="wide" class="ct-box" label={p.k.bot.name} title={`${p.k.bot.name}`} crumb={p.k.nodeName} busy={p.busy} hint={wording.constructs.restoreHint} onClose={() => p.onClose()}
-      actions={<><Button variant="success" disabled={p.busy || lost() || !seen()} onClick={(e) => { if (e.detail < 2) p.onRestore(seen()!.d.revision); }}>{wording.constructs.restore}</Button><Button onClick={() => p.onClose()}>{lexicon.verbs.close}</Button></>}>
+    <Dialog size="wide" class="ct-box" icon="nav.archive" label={p.k.bot.name} title={`${p.k.bot.name}`} crumb={p.k.nodeName} busy={p.busy} hint={wording.constructs.restoreHint} onClose={() => p.onClose()}
+      actions={<><Button variant="success" disabled={p.busy || lost() || !seen()} onClick={(e) => { if (e.detail < 2) p.onRestore(seen()!.d.revision); }}>{wording.constructs.restore}</Button><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button></>}>
       <ChoiceGroup size="compact" label={wording.constructs.parts.label} value={part()} onChange={setPart} items={parts().map((id) => ({ id, get label() { return wording.constructs.parts[id]; } }))} />
       <div class="ct-body">
         <p class="ct-text ct-now"><Badge tone={TONE[p.k.bot.outcome] ?? "neutral"}>{wording.constructs.outcomes[p.k.bot.outcome] ?? p.k.bot.outcome}</Badge> {dateOf(p.k.bot.at_ms - p.k.skew)}</p>
@@ -109,7 +109,7 @@ export function MigrationBox(p: { node: ConstructNode; busy: boolean; error: str
     </li>
   );
   return (
-    <Dialog size="wide" class="ct-box" label={w().title} title={`${w().title}`} crumb={p.node.name} hint={w().undoHint} onClose={() => p.onClose()} actions={<Button onClick={() => p.onClose()}>{lexicon.verbs.close}</Button>}>
+    <Dialog size="wide" class="ct-box" icon="nav.constructs" label={w().title} title={`${w().title}`} crumb={p.node.name} hint={w().undoHint} onClose={() => p.onClose()} actions={<Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button>}>
       <div class="ct-body">
         <p class="ct-text">{w().intro}</p>
         <Show when={p.node.error !== null}><Notice tone="warning">{wording.constructs.brokenStale}</Notice></Show>

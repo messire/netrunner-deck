@@ -48,8 +48,6 @@ export default function TitleBar(p: {
   onScope: (open: boolean) => void;
   deckRef: (el: HTMLButtonElement) => void;
   link: { text: string; title: string; bad: boolean };
-  /** What went wrong just now. */
-  error: JSX.Element;
   tree?: Tree;
   gear: { label: string; warn: string; pip: "bad" | "new" | null };
   onGear: () => void;
@@ -109,7 +107,6 @@ export default function TitleBar(p: {
           <SectionMenu sections={hidden().map((s) => ({ ...s, note: p.counts[s.view] }))} onPick={pick} onClose={() => { setOpen(false); more.focus(); }} />
         </div>
       </Reveal>
-      {p.error}
       {/* In the order they keep their room; drawn from the right. */}
       <div class="title-info" data-tauri-drag-region>
         <Clock />

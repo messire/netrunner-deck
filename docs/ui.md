@@ -472,7 +472,9 @@ veil is the root and the box its first child, so mount it through
 | `size` | `auto` (default), `wide` | `wide` is the wizard form (`.wiz`) |
 | `class` | a layout class | the box's width and how its blocks stack (`xfer`, `newtab`, `rig-dlg`, `addhost`, `signin-box`); never colour or frame |
 | `layer` | `app` (default), `over-panel` | `over-panel` sits above Deck Config |
-| `label` | string | makes it a named modal dialog (`role=dialog`, `aria-modal`) |
+| `tone` | `neutral` (default), `warning`, `danger` | the colour of the bar at the left and of the sign; `danger` is for what destroys: `role=alertdialog`, and without `initialFocus` the keyboard starts on the first button that does not destroy |
+| `icon` | an icon's key | the sign before the heading: what it is about; a tone without one has the triangle |
+| `label` | string | its name for assistive tech (always `role=dialog`, `aria-modal`); left out, the heading names it |
 | `busy` | boolean | holds off Esc and the backdrop (work that must not be left half done) |
 | `dismiss` | `click` (default), `press` | `press`: only a mouse press that starts on the veil closes (a selection dragged out of a field does not). Either way the second click of a double click is not one: it was meant for what opened the box |
 | `keys` | `window` (default), `box` | `window`: a capture listener on the window, so Esc works while the terminal has focus; `box`: only while focus is inside |
@@ -482,7 +484,8 @@ veil is the root and the box its first child, so mount it through
 | (always) | | Tab goes round inside the box on top; on closing the focus returns to what had it before, unless something else took it (`holdFocus`, `src/ui/modalFocus.ts`; the palette and Deck Config use it too) |
 | `initialFocus`, `focus` | element getter; `now` (default), `select`, `next-tick` | where the keyboard starts |
 | `title`, `crumb` | text or elements | the heading and, after it, where it acts |
-| `hint`, `actions` | elements | footer: small text at the left, then the buttons; no `actions`, no footer |
+| `hint`, `actions` | elements | footer: small text at the left, then the buttons; no `actions`, no footer. A key that does what a button does stands on the button (`Button` `keyName="Esc"`, `"Enter"`: a cap and `aria-keyshortcuts`), only where it works; the hint names the other keys |
+| (always) | | the heading over the theme's divider (`dialog-rule`), the body (`.dlgb`, a column with a gap of 8) and the footer; the box is never higher than the window, the body scrolls. Bar, frame, paper, seal, footer strip: the `dialog-*` tokens |
 | `footer` | `auto` (default), `split` | `split`: a spacer before the buttons also without a hint |
 
 - One press, one action: Esc wins, then Enter, then the dialog's own keys. An acted-on
@@ -518,7 +521,21 @@ them is there for the look. Taking one away would change what a person meets.
 | `focus="select"` | PromptBox | renaming: the old name is selected so typing replaces it |
 | `focus="next-tick"` | AddHostDialog, RebootDialog | the field (AddHost, opened from a button in Deck Config) or the button (RebootDialog, rendered in the footer slot) is focused once the opening click has finished and the element is in place |
 | `footer="split"` | QuickHacks StepBox | it always had a spacer before CANCEL; with `justify-content:flex-end` it draws the same, so the knob only keeps the DOM as it was |
-| `label` | AddHostDialog, RebootDialog | the two that were named modal dialogs before; giving the others a role is an accessibility change for its own issue |
+
+## NoticeCard, the notices over the page
+
+`src/notices.ts` has the rules (pure, `notices.test.ts`), `src/components/Notices.tsx` the stack and its live region, `NoticeCard`
+(`src/ui/`) the look: a dialog's plane and bar, small. `App.tsx` raises them: what failed (`showError`; `readError` parts who said it
+from the cause), and what the app is told of anyway, in the same place as the system's notification: a finished run, a question, a
+node that does not answer any more. No sound, notification, request or subscription of their own; a notice confirms and answers
+nothing, and what needs the user stays in RUNS, the chat and the dock.
+
+- Equal events (tone, source and whole text, or a `key`) are one card with a count; `next` is the next step of the same thing and takes the
+  card's place. At most three: the least important goes first, an unfolded one last. More than three at once are one card.
+- 12 s for an error or a question, 7 s for the rest. The clock stands still under the pointer or the focus, in a hidden window and while a
+  dialog is open (they are out of sight then); an unfolded card stays.
+- They hang under the chat's head, left of the dock, and end above the highest composer. Each is read out once, by a region of its own.
+- In a dialog or a card the block is `Notice`, not this.
 
 ## A line of Deck Config
 

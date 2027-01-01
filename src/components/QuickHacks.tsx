@@ -232,10 +232,10 @@ function StepBox(p: { step: Step<unknown>; onClose: () => void }) {
     return true;
   };
   return (
-    <Dialog onClose={() => p.onClose()} size="wide" keyStop="all" onKey={onKey} initialFocus={() => input}
+    <Dialog onClose={() => p.onClose()} size="wide" icon="nav.quickhacks" keyStop="all" onKey={onKey} initialFocus={() => input}
       onEnter={() => { const r = rows()[at()]; if (r) p.step.pick(r.it); }}
       title={p.step.title} crumb={<For each={p.step.crumb}>{(c) => <span>› {c}</span>}</For>}
-      footer="split" actions={<Button onClick={() => p.onClose()}>CANCEL</Button>}>
+      footer="split" actions={<Button keyName="Esc" onClick={() => p.onClose()}>CANCEL</Button>}>
       <input ref={input} class="ui-field arc-q wide" placeholder={p.step.search ? "search…" : "digits · ↑↓ · Enter"} value={q()} onInput={(e) => setQ(e.currentTarget.value)} readOnly={!p.step.search} />
       <div class="wiz-list">
         <Show when={rows().length} fallback={<div class="hk-empty">{p.step.items.length ? "NOTHING MATCHES" : "…"}</div>}>
@@ -253,10 +253,10 @@ function StepBox(p: { step: Step<unknown>; onClose: () => void }) {
 function ArgsBox(p: { hack: Hack; where: string; onRun: (args: string) => void; onClose: () => void }) {
   let input!: HTMLTextAreaElement;
   return (
-    <Dialog onClose={() => p.onClose()} size="wide" keyStop="all" initialFocus={() => input}
+    <Dialog onClose={() => p.onClose()} size="wide" icon="action.play" keyStop="all" initialFocus={() => input}
       onEnter={(e) => { if (e.shiftKey) return false; p.onRun(input.value); }}
       title={wording.quickhacks.execute(p.hack.name)} crumb={<><span>› {p.where}</span><span>› arguments</span></>} hint={wording.quickhacks.argsNote(p.where)}
-      actions={<><Button onClick={() => p.onClose()}>CANCEL</Button><Button variant="primary" onClick={() => p.onRun(input.value)} icon={<Icon name="action.play" />}>{wording.quickhacks.executeButton}</Button></>}>
+      actions={<><Button keyName="Esc" onClick={() => p.onClose()}>CANCEL</Button><Button keyName="Enter" variant="primary" onClick={() => p.onRun(input.value)}>{wording.quickhacks.executeButton}</Button></>}>
       <Show when={p.hack.description}>{(d) => <div class="wiz-desc">{d()}</div>}</Show>
       <div class="wiz-cmd"><span class="sn">/{p.hack.name}</span><Show when={p.hack.argument_hint}>{(a) => <span class="sa">{a()}</span>}</Show></div>
       <textarea ref={input} class="ui-field arc-q wide" rows={3} placeholder={p.hack.argument_hint ?? wording.quickhacks.argsHint} />

@@ -68,11 +68,13 @@ export default function AddHostDialog(p: {
     if (s.has(socket)) s.delete(socket); else s.add(socket);
     setChecked(s);
   };
+  /** What was found belongs to what the form says now. */
+  const ready = () => !!found()?.length && JSON.stringify(form()) === checkedFor;
   /** Enter in a text field checks, or adds what was checked; elsewhere (a checkbox, a button) it keeps its own meaning. */
   const onEnter = (e: { target?: EventTarget | null }) => {
     const t = e.target as HTMLInputElement | null;
     if (t?.tagName !== "INPUT" || t.type === "checkbox") return false;
-    if (found()?.length && JSON.stringify(form()) === checkedFor) add(); else check();
+    if (ready()) add(); else check();
   };
   const field = (k: keyof HostForm, label: string, extra: Record<string, unknown> = {}) => (
     <label class={`hf ${k}${bad()?.field === k ? " bad" : ""}`}>
@@ -85,11 +87,11 @@ export default function AddHostDialog(p: {
   return (
     <Dialog onClose={() => p.onClose()} layer="over-panel" class="addhost" label={wording.addNode.title} dismiss="press" keys="box"
       onEnter={onEnter} initialFocus={() => user} focus="next-tick"
-      title={<>▞ {wording.addNode.title}</>} crumb={wording.addNode.about} hint="Enter · Esc"
+      title={<>{wording.addNode.title}</>} icon="action.add" crumb={wording.addNode.about}
       actions={<>
-        <Button onClick={() => p.onClose()}>CANCEL</Button>
-        <Button disabled={!!busy()} onClick={check}>{busy() === "check" ? "CHECKING…" : "CHECK"}</Button>
-        <Button variant="primary" disabled={!!busy() || !found()?.length || !checked().size} onClick={add}>{busy() === "add" ? wording.addNode.adding : wording.addNode.ok}</Button>
+        <Button keyName="Esc" onClick={() => p.onClose()}>CANCEL</Button>
+        <Button keyName={ready() ? undefined : "Enter"} disabled={!!busy()} onClick={check}>{busy() === "check" ? "CHECKING…" : "CHECK"}</Button>
+        <Button keyName={ready() ? "Enter" : undefined} variant="primary" disabled={!!busy() || !found()?.length || !checked().size} onClick={add}>{busy() === "add" ? wording.addNode.adding : wording.addNode.ok}</Button>
       </>}>
       <div class="hrow">
         {field("user", "USER", { ref: (el: HTMLInputElement) => (user = el), placeholder: "dev" })}

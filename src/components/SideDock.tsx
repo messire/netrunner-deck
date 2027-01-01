@@ -8,7 +8,7 @@ import { IconButton, RegionHead, listenOutsidePress } from "../ui";
 export interface TabNote { count: number; alarms?: { kind: "failed" | "input"; count: number; text: string }[] }
 
 /** A press here is not "outside the panel": the strip and its grip, and what opens over the window. */
-const INSIDE = ".dock,.side-grip,.veil,.menu,.ui-tip,[role=dialog],[role=menu]";
+const INSIDE = ".dock,.side-grip,.notices,.veil,.menu,.ui-tip,[role=dialog],[role=menu]";
 
 const tabs: Partial<Record<DockTab, HTMLButtonElement>> = {};
 /** Closes the open panel; the focus goes back to its tab. */

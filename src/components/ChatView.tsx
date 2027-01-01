@@ -1292,8 +1292,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         const { pane, event, title } = a();
         let keep: HTMLButtonElement | undefined;
         return (
-          <Dialog onClose={() => setStopAsk(null)} label={wording.comms.stopTitle} title={wording.comms.stopTitle} initialFocus={() => keep}
-            actions={<><Button ref={keep} onClick={() => setStopAsk(null)}>{lexicon.verbs.cancel}</Button>
+          <Dialog tone="danger" onClose={() => setStopAsk(null)} label={wording.comms.stopTitle} title={wording.comms.stopTitle} initialFocus={() => keep}
+            actions={<><Button ref={keep} keyName="Esc" onClick={() => setStopAsk(null)}>{lexicon.verbs.cancel}</Button>
               <Button variant="danger" onClick={() => { setStopAsk(null); void closeRun(pane, event, true); }}>{wording.comms.stopConfirm}</Button></>}>
             <div class="wiz-desc">{wording.comms.stopText(title)}</div>
           </Dialog>

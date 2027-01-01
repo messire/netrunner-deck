@@ -43,6 +43,12 @@ describe("Button", () => {
     expect(armed).toMatch(/is-off[^>]*>DELETE/);
     expect(open(armed)).toContain("is-armed");
   });
+  it("names the key that does the same: a cap that is not read out, and aria-keyshortcuts (#238)", () => {
+    const s = html("Button", { children: "CANCEL", keyName: "Esc" });
+    expect(open(s)).toContain('aria-keyshortcuts="Escape"');
+    expect(s).toContain('<kbd class="ui-kbd" aria-hidden="true">Esc</kbd>');
+    expect(html("Button", { children: "A" })).not.toContain("kbd");
+  });
   it("an icon button has a name, and its glyph is not read out", () => {
     const s = html("IconButton", { label: "Close", variant: "quiet", children: "✕" });
     expect(open(s)).toContain('aria-label="Close"');
@@ -122,26 +128,31 @@ describe("Tag and Badge", () => {
 describe("Dialog", () => {
   const dlg = (p: Record<string, unknown>) => html("Dialog", { onClose: () => {}, ...p });
   it("is the veil with the box as its first child (what <Reveal as=\"window\"> animates)", () => {
-    const s = dlg({ title: "▞ NEW TAB", children: "body" });
-    expect(s).toMatch(/^<div class="veil"><div class="dlgbox"><div class="dlgt">▞ NEW TAB<\/div>body<\/div><\/div>$/);
+    const s = dlg({ title: "NEW TAB", label: "x", children: "body" });
+    expect(s).toMatch(/^<div class="veil"><div class="dlgbox t-neutral" role="dialog" aria-modal="true" aria-label="x"\s*><div class="dlgt"><div id="[^"]*">NEW TAB<\/div><\/div><div class="dlgb">body<\/div><\/div><\/div>$/);
   });
   it("size, layer and the box's layout class map to the existing classes", () => {
     expect(open(dlg({ size: "wide", class: "xfer" }))).toBe('<div class="veil">');
-    expect(dlg({ size: "wide", class: "xfer" })).toContain('<div class="dlgbox wiz xfer"');
+    expect(dlg({ size: "wide", class: "xfer" })).toContain('<div class="dlgbox t-neutral wiz xfer"');
     expect(open(dlg({ layer: "over-panel" }))).toBe('<div class="veil addhost-veil">');
   });
-  it("a label makes it a named modal dialog; without one it adds no role", () => {
-    const named = dlg({ label: "ADD NODE" });
-    expect(named).toContain('role="dialog"');
-    expect(named).toContain('aria-modal="true"');
-    expect(named).toContain('aria-label="ADD NODE"');
-    expect(dlg({})).not.toContain("role=");
+  it("is a named modal dialog: by its label, else by its heading (#238)", () => {
+    const named = dlg({ label: "ADD NODE", title: "T" });
+    expect(named).toMatch(/role="dialog" aria-modal="true" aria-label="ADD NODE"/);
+    expect(named).not.toContain("aria-labelledby");
+    const s = dlg({ title: "T" }), id = /aria-labelledby="([^"]+)"/.exec(s)![1];
+    expect(s).toContain(`<div id="${id}">T</div>`);
+  });
+  it("a tone: its class, its sign, and a destroying one is an alert (#238)", () => {
+    expect(bare(dlg({ title: "T", tone: "danger" }))).toMatch(/class="dlgbox t-danger" role="alertdialog".*<svg state\.warning>/);
+    expect(bare(dlg({ title: "T", tone: "warning", icon: "state.input" }))).toMatch(/class="dlgbox t-warning" role="dialog".*<svg state\.input>/);
+    expect(dlg({ title: "T" })).not.toContain("<svg");
   });
   it("a heading and its crumb: plain text or parts, the crumb after a space", () => {
     // Whether the space is its own text node is `joinedHeading` (dialogRules.test.ts); the markup is the same.
-    expect(dlg({ title: "▞ NEW WORKTREE", crumb: "› repo" })).toContain('<div class="dlgt">▞ NEW WORKTREE <span class="crumb">› repo</span></div>');
-    expect(dlg({ title: ["▞ SYNC 3"], crumb: "› a" })).toContain('<div class="dlgt">▞ SYNC 3 <span class="crumb">› a</span></div>');
-    expect(dlg({ title: "▞ RENAME" })).toContain('<div class="dlgt">▞ RENAME</div>');
+    expect(dlg({ title: "NEW WORKTREE", crumb: "› repo" })).toContain('>NEW WORKTREE <span class="crumb">› repo</span></div>');
+    expect(dlg({ title: ["SYNC 3"], crumb: "› a" })).toContain('>SYNC 3 <span class="crumb">› a</span></div>');
+    expect(dlg({ title: "RENAME" })).toContain('>RENAME</div></div>');
   });
   it("the footer: hint at the left and a spacer, then the actions; none without actions", () => {
     expect(dlg({ hint: "Esc", actions: "A" })).toContain('<div class="dlga"><span class="micro">Esc</span><span class="sp"></span>A</div>');

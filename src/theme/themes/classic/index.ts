@@ -422,6 +422,8 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     // dialogs: a plain panel with a hairline frame
     "dialog-frame": p("rule-strong"),
     "dialog-paper": p("bg-1"),
+    "dialog-foot-fill": p("bg-2"),
+    "dialog-foot-line": p("rule"),
     // level 1: regions touch; a grey header strip and a 1px divider part them
     "panel-inset": "0px",
     "panel-gap": "0px",

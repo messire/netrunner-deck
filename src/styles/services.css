@@ -24,5 +24,5 @@ textarea.arc-q.ps-text{resize:vertical;font:var(--size-text)/var(--leading-body)
 .ps-scene{align-self:flex-start}
 .ps-facts{margin:0;overflow-wrap:anywhere}
 .dlgbox.ps-box{width:min(1100px,92vw);max-width:92vw}
-.ps-body{display:flex;flex-direction:column;gap:10px;max-height:74vh;overflow:auto}
+.ps-body{display:flex;flex-direction:column;gap:10px}
 .ps-view{max-height:360px;overflow:auto}

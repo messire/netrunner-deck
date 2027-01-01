@@ -1,4 +1,5 @@
 import { batch, createEffect, createMemo, createResource, createSignal, on, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri, invoke } from "./tauri";
 import { watchWindow } from "./windowLag";
@@ -40,6 +41,8 @@ import { buildTree, leadOf, type RepoNode } from "./tree";
 import { createDeckTree } from "./deckTree";
 import { createLiveKeep, type LiveKeep } from "./liveTree";
 import { createNewsTeller, type Item } from "./newsTeller";
+import { MOST, brief, createNoticeBoard, readError, type NoticeEvent, type RaisedNotice } from "./notices";
+import Notices from "./components/Notices";
 import { createMtimeReads } from "./mtimeReads";
 import Palette, { type PaletteItem } from "./components/Palette";
 import ArchiveView from "./components/ArchiveView";
@@ -370,14 +373,14 @@ export default function App() {
   const [reloginEmail, setReloginEmail] = createSignal<string | null>(null);
 
   // ---- M3: tree actions, context menus, palette, hotkeys -------------------
-  // Action failures (Herdr refused, link down) show in the title bar for a while.
-  const [actionError, setActionError] = createSignal<string | null>(null);
-  let errorTimer: number | undefined;
-  const showError = (m: string) => {
-    setActionError(nativeError(m));
-    clearTimeout(errorTimer);
-    errorTimer = window.setTimeout(() => setActionError(null), 8000);
-  };
+  // What failed, and what the app is told of anyway, stands over the page for a while (notices.ts).
+  const [notices, setNotices] = createStore<{ list: RaisedNotice[] }>({ list: [] });
+  const board = createNoticeBoard({ show: (l) => setNotices("list", reconcile(l, { key: "id" })) });
+  onCleanup(board.stop);
+  // (Dev) every kind of notice for the scenarios and a look at it.
+  if (import.meta.env.DEV) (window as unknown as { __deckNotice?: unknown }).__deckNotice = (e: NoticeEvent) => board.raise(e);
+  const showError = (m: string, o: Partial<NoticeEvent> = {}) => board.raise({ tone: "danger", ...readError(nativeError(m), lexicon.sections.app), ...o });
+  const toConfig = () => ({ label: lexicon.sections.deckConfig, run: openPrefs });
   // M5: the signed release of the chosen channel (updates.ts), offered in DECK
   // CONFIG › UPDATES; nothing installs by itself. A dev build shows it but installs nothing.
   const devBuild = inTauri && import.meta.env.DEV;
@@ -403,7 +406,7 @@ export default function App() {
         const m = String(e);
         // A primary worktree workspace needs explicit group intent; ask once more with it.
         if (action === "workspace.close" && m.includes("workspace_group_close_required") && !options?.close_group) {
-          showError(wording.errors.groupHasWorktrees);
+          showError(wording.errors.groupHasWorktrees, { tone: "warning" });
           return;
         }
         showError(`${action}: ${m}`);
@@ -443,7 +446,7 @@ export default function App() {
       .catch((e) => {
         const m = String(e);
         if (m.includes("workspace_group_close_required") && !closeGroup) {
-          showError(wording.errors.archiveHasWorktrees);
+          showError(wording.errors.archiveHasWorktrees, { tone: "warning" });
           return;
         }
         showError(wording.errors.archive(m));
@@ -544,7 +547,7 @@ export default function App() {
       const next = transferHack(saved.hacks, h.id, to.id, mode === "move", harnessOf(to.id));
       saveHacks({ ...saved, hacks: next });
       const there = hackItemIn(h, harnessOf(to.id));
-      showError(wording.transfer.hackMoved(h.name, mode === "move", to.name, there === null));
+      board.raise({ tone: there === null ? "warning" : "success", source: lexicon.sections.quickhacks, ...brief(wording.transfer.hackMoved(h.name, mode === "move", to.name, there === null)) });
     });
     setMenu({ x: e.clientX, y: e.clientY, title: `/${h.name}`, items: [...own, ...items, last] });
   };
@@ -612,14 +615,17 @@ export default function App() {
     const path = w.worktree?.checkout_path;
     if (!path) { showError("not a git checkout"); return; }
     const repo = w.worktree?.repo_name ?? w.label;
-    showError(`pulling ${repo} · ${w.worktree?.branch ?? w.label}…`);
+    // One card from its start to its end.
+    const step = { key: `pull|${serverOf(w.workspace_id)}|${path}`, next: true };
+    board.raise({ ...step, tone: "info", source: repo, text: `pulling ${w.worktree?.branch ?? w.label}…` });
     try {
       const u = await api.uplinkPull(serverOf(w.workspace_id), repo, path);
       setUplinkError(null);
       refetchUplink();
       refreshSync(true);
-      showError(u.commits.length ? wording.errors.pulled(u.commits.length, repo, u.branch) : `${repo} · ${u.branch}: already up to date`);
-    } catch (e) { setUplinkError(String(e)); showError(`pull: ${String(e)}`); }
+      board.raise({ ...step, tone: "success", source: repo, text: u.commits.length ? wording.errors.pulled(u.commits.length, repo, u.branch) : `${u.branch}: ${wording.alerts.upToDate}`,
+        action: u.commits.length ? { label: lexicon.sections.uplink, run: () => setView("uplink") } : undefined });
+    } catch (e) { setUplinkError(String(e)); showError(`pull: ${String(e)}`, step); }
   };
   onMount(() => { let un: (() => void) | undefined; api.onUplink(() => refetchUplink()).then((u) => (un = u)); onCleanup(() => un?.()); });
   // Opening UPLINK marks everything seen; what was new then keeps its NEW mark until the tab is left.
@@ -775,7 +781,7 @@ export default function App() {
   const createWorktree = async (root: string, branch: string, base: string, server: string | null) => {
     try {
       const target = server ?? targetServer();
-      if (target === null) { showError(wording.errors.noLinks); return; }
+      if (target === null) { showError(wording.errors.noLinks, { action: toConfig() }); return; }
       const r = await api.worktreeCreate(root, branch, base || undefined, target);
       refetchTree();
       newTabOrPick(r.workspace_id, r.pane_id);
@@ -818,7 +824,7 @@ export default function App() {
       showError(wording.errors.noConversation);
       return;
     }
-    if (xferRunning()) { showError(wording.transfer.running); return; }
+    if (xferRunning()) { showError(wording.transfer.running, { tone: "warning" }); return; }
     const from = serverOf(workspaceId);
     setXferState(null);
     setXfer({ mode, scope, repo, branch, session: paneId, from: { id: from, name: serverName(from) }, to });
@@ -868,7 +874,7 @@ export default function App() {
       refetchTree();
       const text = wording.transfer.done({ move, name: plan.name, from: x.from.name, to: x.to.name, path: String(arrived.path ?? path), branches: worktrees.length, runs: sessions.length, left });
       setXferState({ step: { phase: wording.transfer.phase.complete, percent: 100 }, done: text, left: !!left });
-      if (!xfer()) api.notify(wording.transfer.doneTitle, text).catch(() => {});
+      if (!xfer()) { api.notify(wording.transfer.doneTitle, text).catch(() => {}); board.raise({ tone: left ? "warning" : "success", source: wording.transfer.doneTitle, ...brief(text) }); }
     }).catch((e) => {
       const m = reasonOf(e);
       setXferState((st) => ({ step: st?.step ?? { phase: "", percent: 0 }, error: m }));
@@ -893,7 +899,7 @@ export default function App() {
     const src = connected().find((s) => s.id === server);
     const items: MenuItem[] = src
       ? transferItems(src.id, (mode, to) => {
-          if (hxState() && !hxState()!.error && !hxState()!.done) { showError(wording.loadout.running); return; }
+          if (hxState() && !hxState()!.error && !hxState()!.done) { showError(wording.loadout.running, { tone: "warning" }); return; }
           setHxState(null);
           setHx({ mode, items: personalPicks(src.id), only: rel ?? undefined, from: { id: src.id, name: src.remote ? src.name : "this computer" }, to });
         }, true)
@@ -921,7 +927,7 @@ export default function App() {
       const text = harnessDone({ move, from: x.from.name, to: x.to.name, items }, r);
       setHxState({ step: { phase: wording.transfer.phase.complete, percent: 100 }, done: text, left: !!r.left });
       if (move) refetchHarness();
-      if (!hx()) api.notify(wording.loadout.transferDone, text).catch(() => {});
+      if (!hx()) { api.notify(wording.loadout.transferDone, text).catch(() => {}); board.raise({ tone: r.left ? "warning" : "success", source: wording.loadout.transferDone, ...brief(text) }); }
     }).catch((e) => {
       const m = reasonOf(e);
       setHxState((st) => ({ step: st?.step ?? { phase: "", percent: 0 }, error: m }));
@@ -1039,7 +1045,7 @@ export default function App() {
   const waiting = () => (tree()?.agents ?? []).filter((a) => a.agent_status === "blocked").length;
   const jump = () => {
     const next = nextBlockedPane(tree(), currentPane());
-    if (next) selectPane(next); else showError(wording.errors.noInput);
+    if (next) selectPane(next); else showError(wording.errors.noInput, { tone: "info", sign: "idle" });
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key === ",") {
@@ -1170,7 +1176,7 @@ export default function App() {
     onCleanup(() => window.removeEventListener("focus", onFocusUpd));
     // Capture phase: Deck's keys are decided before xterm's textarea sees them.
     window.addEventListener("keydown", onKey, true);
-    onCleanup(() => { un1?.(); un2?.(); un3?.(); clearInterval(timer); clearInterval(updTimer); refetchTreeSoon.cancel(); window.removeEventListener("keydown", onKey, true); clearTimeout(errorTimer); });
+    onCleanup(() => { un1?.(); un2?.(); un3?.(); clearInterval(timer); clearInterval(updTimer); refetchTreeSoon.cancel(); window.removeEventListener("keydown", onKey, true); });
   });
 
   // NOTIFICATIONS (notify.ts): an agent on any connected server that
@@ -1182,6 +1188,10 @@ export default function App() {
   const sounds = { done: new Audio(doneSound), request: new Audio(requestSound) };
   const [offer, setOffer] = createSignal<{ pane: string; kind: NotifyKind } | null>(null);
   createEffect(() => { if (offer()?.pane === currentPane()) setOffer(null); });
+  // In front of a chat, the cards about it have said it.
+  createEffect(() => { const at = currentPane(); if (at && view() === "deck") untrack(() => board.about(at)); });
+  /** " @ node" after a name, where there is more than one. */
+  const atNode = (id: string) => (connected().length > 1 ? ` @ ${nodeName(id)}` : "");
   const look = () => ({ focused: typeof document !== "undefined" && document.hasFocus(), selected: currentPane(), deckView: view() === "deck" });
   /** Where the user is to look: a worker's question stands in the chat at the top of its chain. */
   const placeOf = (a: Alert) => (a.kind === "request" ? leadOf(owners(), a.pane) : a.pane);
@@ -1191,13 +1201,22 @@ export default function App() {
     const list = alertsOf(news), ix = fullIndex();
     const first = list.find((a) => a.kind === "request") ?? list[list.length - 1];
     if (!first) return Promise.resolve();
-    const agent = ix.agents.get(first.pane), pane = placeOf(first);
-    const srv = connected().length > 1 ? ` @ ${connected().find((x) => x.id === serverOf(pane))?.name ?? serverOf(pane)}` : "";
-    const { title, body } = list.length === 1 ? notifyText(first, `${agent ? agentName(fullTree(), agent) : pane}${srv}`)
+    const pane = placeOf(first);
+    const whereOf = (a: Alert) => { const agent = ix.agents.get(a.pane), at = placeOf(a); return `${agent ? agentName(fullTree(), agent) : at}${atNode(serverOf(at))}`; };
+    const { title, body } = list.length === 1 ? notifyText(first, whereOf(first))
       : wording.alerts.several(list.filter((a) => a.kind === "request").length, list.filter((a) => a.kind === "done").length);
     if (!again) {
       if (pane !== currentPane()) setOffer({ pane, kind: first.kind });
       if (notifySettings().sound) { const a = sounds[first.kind]; a.currentTime = 0; a.play().catch(() => {}); }
+      // The same news in the page: a card each, or one for more than stand there.
+      if (list.length > MOST) board.raise({ tone: first.kind === "request" ? "warning" : "success", sign: first.kind === "request" ? "input" : undefined, source: title, text: body });
+      else for (const a of list) {
+        const at = placeOf(a), asks = a.kind === "request";
+        if (view() === "deck" && at === currentPane()) continue;
+        board.raise({ tone: asks ? "warning" : "success", sign: asks ? "input" : undefined, source: whereOf(a), key: `${a.kind}|${a.pane}`, of: at,
+          text: asks ? wording.alerts.waits : (a.answers ?? 1) > 1 ? wording.alerts.answered(a.answers!) : wording.alerts.finished,
+          action: { label: lexicon.verbs.open, run: () => { setView("deck"); selectPane(at); } } });
+      }
     }
     return api.notify(title, body);
   });
@@ -1242,6 +1261,10 @@ export default function App() {
       const { title, body } = fresh.length === 1 ? wording.alerts.decision(`${d.botName}${connected().length > 1 ? ` @ ${d.nodeName}` : ""}`, wording.decide.kinds[d.kind], d.ask.slice(0, 160)) : wording.alerts.decisions(fresh.length);
       api.notify(title, body).catch(() => {});
       if (s.sound) { sounds.request.currentTime = 0; sounds.request.play().catch(() => {}); }
+      const show = () => { setView("deck"); setDock({ ...dock(), open: "constructs" }); };
+      if (fresh.length > MOST) board.raise({ tone: "warning", sign: "input", source: title, text: body, action: { label: lexicon.sections.constructs, run: show } });
+      else for (const d of fresh) board.raise({ tone: "warning", sign: "input", source: `${d.botName}${atNode(d.node)}`, key: `decision|${d.id}`, ...brief(`${wording.decide.kinds[d.kind].toLowerCase()}: ${d.ask}`),
+        action: { label: lexicon.verbs.open, run: () => { show(); setAskedBot(`${d.node}|${d.botId}`); } } });
     });
   });
   // The same for the tasks (#142).
@@ -1256,6 +1279,23 @@ export default function App() {
       const { title, body } = fresh.length === 1 ? wording.work.alert(fresh[0].nodeName, fresh[0].t.title.slice(0, 160)) : wording.work.alerts(fresh.length);
       api.notify(title, body).catch(() => {});
       if (s.sound) { sounds.request.currentTime = 0; sounds.request.play().catch(() => {}); }
+      if (fresh.length > MOST) board.raise({ tone: "warning", sign: "input", source: title, text: body, action: { label: lexicon.sections.tasks, run: () => { setView("deck"); setDock({ ...dock(), open: "tasks" }); } } });
+      else for (const x of fresh) board.raise({ tone: "warning", sign: "input", source: `${x.t.title}${atNode(x.node)}`, key: `task|${x.id}`, text: wording.alerts.waits, action: { label: lexicon.verbs.open, run: () => showTask(x.node, x.t.id) } });
+    });
+  });
+  // A node that answered and does not any more; its marks and the bar at the bottom stay, this only says when. Not a reboot the user began.
+  const answered = new Set<string>();
+  createEffect(() => {
+    const now = connected().map((s) => ({ s, up: nodes.statusOf(s.id)?.state === "live" || (s.status.state === "online" && !isDown(s.id)), why: errorOf(s.id) }));
+    untrack(() => {
+      for (const id of answered) if (!now.some((x) => x.s.id === id)) answered.delete(id);
+      for (const { s, up, why } of now) {
+        if (up) { answered.add(s.id); board.about(`node|${s.id}`); }
+        else if (why !== null && answered.delete(s.id) && rigPhase()[s.id]?.state !== "rebooting" && updPhase()[s.id]?.state !== "rebooting") {
+          const r = readError(nativeError(why), s.name);
+          board.raise({ tone: "danger", sign: "lost", source: s.name, key: `lost|${s.id}`, of: `node|${s.id}`, text: wording.alerts.lost(r.text), detail: r.detail, action: toConfig() });
+        }
+      }
     });
   });
   /** The offered session while it is open and in the shown scope. */
@@ -1387,12 +1427,12 @@ export default function App() {
         scope={!connected().length && servers() ? { text: lexicon.empty.activeLinks, bad: true } : connected().length > 1 || shown() !== "all" ? { text: scopeLabel(), bad: scopeBad() } : null}
         scopeOpen={srvMenu()} onScope={setSrvMenu} deckRef={(el) => (deckTab = el)}
         link={{ text: linkLabel(), bad: linkBad(), title: connected().map((s) => `${s.name}: ${errorOf(s.id) ?? s.status.state}${nodeMark(s.id) ? ` · ${nodeMark(s.id)!.title}` : ""}`).join("\n") }}
-        error={<Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>}
         tree={tree()} win={win} onGear={() => (prefsOpen() ? closePrefs() : openPrefs())}
         gear={{ label: wording.title.configState(anyDown(), offered().some((s) => s.new), rebootPending(), updatePending()),
           warn: [rebootPending() && wording.title.rebootPending, updatePending() && wording.title.updates].filter(Boolean).join("\n"),
           pip: anyDown() ? "bad" : offered().some((s) => s.new) ? "new" : null }} />
 
+      <Notices list={notices.list} right={view() === "deck" ? STRIP + (dock().open ? hacksWidthRaw() : 0) : 0} onClose={board.close} onFold={board.unfold} onHold={board.hold} />
       <Show when={view() === "harness"}>
         <HarnessView nodes={catalogNodes()} asked={askedItem()} onAsked={() => setAskedItem(null)} onTask={showTask} sources={harnessSources()} groups={groups()} onGroups={saveGroups} onRefresh={() => refetchHarness()} onPersonalMenu={harnessMenu} machines={syncMachines()} onApplied={harnessApplied} reposOf={(id) => (harnessOf(id) ?? []).filter((r) => !r.personal && r.exists).map((r) => ({ key: r.key, name: r.name, root: r.root }))} />
       </Show>
@@ -1487,7 +1527,7 @@ export default function App() {
       <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()), tasks: taskNote(work.nodes()) }}>{(tab) => (
       <Show when={tab !== "tasks"} fallback={<Tasks store={work} asked={askedTask()} onAsked={() => setAskedTask(null)} onItem={showItem} pane={currentPane() ?? undefined} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} />}>
       <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} asked={askedBot()} onAsked={() => setAskedBot(null)} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
-        onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
+        onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks, { action: toConfig() }); }}
         onSend={async (pane, text) => { await api.command(pane, "send", { text }); selectPane(pane); }} />}>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}
         view={hacksView()} onView={setHacksView}

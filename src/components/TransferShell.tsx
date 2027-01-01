@@ -32,11 +32,11 @@ export default function TransferShell(p: {
   const running = () => transferRunning(p.state);
   const verb = () => (p.mode === "move" ? "MOVE" : "COPY");
   return (
-    <Dialog onClose={() => p.onClose()} size="wide" class="xfer"
-      title={<>▞ {verb()} TO {p.to.name.toUpperCase()}</>} crumb={p.crumb}
-      hint={running() ? "closing this leaves the transfer running" : "Esc"}
+    <Dialog onClose={() => p.onClose()} size="wide" class="xfer" tone={p.mode === "move" ? "danger" : "neutral"} icon={p.mode === "move" ? undefined : "action.copy"}
+      title={<>{verb()} TO {p.to.name.toUpperCase()}</>} crumb={p.crumb}
+      hint={running() ? "closing this leaves the transfer running" : undefined}
       actions={<>
-        <Button onClick={() => p.onClose()}>{p.state?.done || running() ? "CLOSE" : "CANCEL"}</Button>
+        <Button keyName="Esc" onClick={() => p.onClose()}>{p.state?.done || running() ? "CLOSE" : "CANCEL"}</Button>
         <Show when={!p.state?.done}>
           <Button variant={p.mode === "move" ? "danger" : "primary"} disabled={running() || !p.ready} onClick={() => p.onStart()}>
             {running() ? `${verb()}ING…` : p.state?.error ? p.retryLabel : verb()}

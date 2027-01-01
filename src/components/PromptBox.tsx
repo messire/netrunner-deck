@@ -7,8 +7,8 @@ export default function PromptBox(q: { title: string; value: string; placeholder
   const submit = () => { const v = input.value.trim(); const ok = q.ok; q.onClose(); if (v) ok(v); };
   return (
     <Dialog onClose={() => q.onClose()} keys="box" keyStop="all" onEnter={submit} initialFocus={() => input} focus="select"
-      title={<>▞ {q.title}</>}
-      actions={<><Button onClick={() => q.onClose()}>CANCEL</Button><Button variant="primary" onClick={submit}>{q.okLabel ?? "OK"}</Button></>}>
+      title={<>{q.title}</>} icon="action.edit"
+      actions={<><Button keyName="Esc" onClick={() => q.onClose()}>CANCEL</Button><Button keyName="Enter" variant="primary" onClick={submit}>{q.okLabel ?? "OK"}</Button></>}>
       <input ref={input} class="ui-field arc-q wide" value={q.value} placeholder={q.placeholder ?? ""} />
     </Dialog>
   );

@@ -48,8 +48,8 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
   const mortemIs = () => { const m = mortemSays(); return !m ? w().postmortemHint : m.state === "queued" || m.state === "running" ? w().postmortemAsked : m.state === "nothing_new" ? w().postmortemNothing : m.error ?? w().postmortemHint; };
   const group = () => (lost() ? "unknown" as const : b().state);
   return (
-    <Dialog size="wide" class="ct-box" label={b().name} title={`${b().name}`} crumb={p.x.node.name} onClose={() => p.onClose()} hint={w().asleep}
-      actions={<><Show when={b().life?.ended && !lost() && can("life")}><Button variant="success" disabled={p.busy} title={w().restoreHint} onClick={() => p.onRestore()}>{w().restore}</Button></Show><Button onClick={() => p.onClose()}>{lexicon.verbs.close}</Button></>}>
+    <Dialog size="wide" class="ct-box" icon="nav.constructs" label={b().name} title={`${b().name}`} crumb={p.x.node.name} onClose={() => p.onClose()} hint={w().asleep}
+      actions={<><Show when={b().life?.ended && !lost() && can("life")}><Button variant="success" disabled={p.busy} title={w().restoreHint} onClick={() => p.onRestore()}>{w().restore}</Button></Show><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button></>}>
       <Show when={paged()}><ChoiceGroup size="compact" label={w().parts.label} value={part()} onChange={setPart}
         items={parts().map((id) => ({ id, get label() { return id === "tasks" ? w().parts.tasks((b().queue?.active ?? 0) + (b().queue?.queued ?? 0) + (b().queue?.held ?? 0) + (b().queue?.waiting ?? 0)) : w().parts[id]; } }))} /></Show>
       <div class="ct-body">

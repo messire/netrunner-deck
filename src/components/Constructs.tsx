@@ -218,8 +218,8 @@ export default function Constructs(p: Props) {
           ok={(v) => { const { aim } = x(); const trigger = parsePeriod(v); void run(aim.id, async () => { if (!trigger) throw new Error(w().periodBad); const at = same(aim, true); await p.store.act(aim.node, "update", { id: aim.bot, revision: at.bot.revision, set: { trigger } }); }); }} />
       )}</Reveal>
       <Reveal as="window" when={removing()}>{(r) => (
-        <Dialog label={lexicon.actions.construct.delete} title={`${lexicon.actions.construct.delete}`} crumb={`${r().aim.name} · ${r().node}`} onClose={() => setRemoving(null)}
-          actions={<><Button onClick={() => setRemoving(null)}>{lexicon.verbs.cancel}</Button><Button variant="danger" onClick={() => { const { aim } = r(); setRemoving(null); void act(aim, "delete", { confirm: true }); }}>{lexicon.actions.construct.delete}</Button></>}>
+        <Dialog tone="danger" label={lexicon.actions.construct.delete} title={`${lexicon.actions.construct.delete}`} crumb={`${r().aim.name} · ${r().node}`} onClose={() => setRemoving(null)}
+          actions={<><Button keyName="Esc" onClick={() => setRemoving(null)}>{lexicon.verbs.cancel}</Button><Button variant="danger" onClick={() => { const { aim } = r(); setRemoving(null); void act(aim, "delete", { confirm: true }); }}>{lexicon.actions.construct.delete}</Button></>}>
           <p class="ct-text">{w().deleteText(r().would.runs, r().would.events, bytes(r().would.data_bytes))}</p>
           <Show when={r().would.unknown}><Notice tone="warning">{w().deleteUnknown(r().would.unknown)}</Notice></Show>
         </Dialog>
@@ -240,8 +240,8 @@ const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(
 export function MoveBox(p: { name: string; from: string; to: string; asked?: boolean; onGo: () => void; onClose: () => void }) {
   const title = () => lexicon.actions.construct.move;
   return (
-    <Dialog label={title()} title={`${title()}`} crumb={`${p.from} → ${p.to}`} onClose={() => p.onClose()}
-      actions={<><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" onClick={() => p.onGo()}>{title()}</Button></>}>
+    <Dialog icon="action.swap" label={title()} title={`${title()}`} crumb={`${p.from} → ${p.to}`} onClose={() => p.onClose()}
+      actions={<><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" onClick={() => p.onGo()}>{title()}</Button></>}>
       <p class="ct-text">{p.asked ? `${wording.constructs.moveAsked} ` : ""}{wording.constructs.moveText(p.name, p.from, p.to)}</p>
     </Dialog>
   );
@@ -272,9 +272,9 @@ function NewBox(p: { mains: MainChat[]; onSend: (pane: string, text: string) => 
   };
   const title = () => lexicon.actions.construct.new;
   return (
-    <Dialog size="wide" label={title()} title={`${title()}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => box} hint={w().newHint}
+    <Dialog size="wide" icon="action.add" label={title()} title={`${title()}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => box} hint={w().newHint}
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey) { void send(); return true; } }}
-      actions={<><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button>
+      actions={<><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button>
         <Show when={p.mains.length} fallback={<Button variant="primary" onClick={() => { p.onClose(); p.onNewMain(); }}>{w().startMain}</Button>}>
           <Show when={!doubt()}><Button variant="primary" disabled={busy() || !text().trim() || !main()} onClick={() => void send()}>{w().send}</Button></Show>
         </Show></>}>
