@@ -167,10 +167,10 @@ export default function Prefs(p: {
             <InlineEdit class="ren" value={s().name} aria-label={wording.config.nodeName} blur="cancel"
                         onSave={(v) => { p.onRename(s().id, v); setRenaming(null); }} onCancel={() => setRenaming(null)} />
           </Show>
+          <Show when={s().status.state === "offline"}><Badge size="compact" tone="warning">{lexicon.states.offline}</Badge></Show>
         </span>
-        <span role="cell" title={info()?.commit ? `commit ${info()!.commit}` : s().status.version ?? undefined}>
+        <span role="cell" title={s().status.version ?? undefined}>
           {s().status.version ? `${s().status.version}${s().status.protocol != null ? ` · p${s().status.protocol}` : ""}` : "—"}
-          <Show when={info()?.commit}>{(c) => <> · {c().slice(0, 7)}</>}</Show>
         </span>
         <span role="cell" class="is-num">{s().connected && s().status.state === "online" ? p.panes(s().id) : "—"}</span>
         <span role="cell" class="act">
@@ -199,6 +199,7 @@ export default function Prefs(p: {
           <Badge size="compact">{s().kind}</Badge>{s().new ? <Badge size="compact" tone="info">new</Badge> : null}{s().manual && !s().remote ? <Badge size="compact">manual</Badge> : null}
           <Show when={info() && !info()!.updates}><Badge size="compact" tone="warning" title="built by hand, without a release commit: it never updates itself — start a release build of deck-server instead">LOCAL BUILD · NO UPDATES</Badge></Show>
           <span class="addr" title={s().address}>{s().address}</span>
+          <Show when={info()?.commit}>{(c) => <span class="commit" title={`commit ${c()}`}>{c().slice(0, 7)}</span>}</Show>
         </div>
         <Show when={s().connected && p.nodeMark?.(s().id)}>{(m) => <p role="cell" class="node-why set-h">{m().title}</p>}</Show>
         <Show when={s().connected && !s().found && !s().status.version && s().status.state !== "online"}><p role="cell" class="node-why set-h">not found by the last scan</p></Show>

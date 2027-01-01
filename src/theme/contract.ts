@@ -186,7 +186,7 @@ export const TOKEN_GROUPS = {
    * Brush and ink (ZEN-02 #28), for families whose lines and fills are painted rather than
    * drawn: alpha masks laid over the existing decorative layers (a plate, a message, a control,
    * a state mark, a QuotaBar segment), strokes that replace straight rules (`border-image`),
-   * underlines under headings and the active tab, the brand mark and where each backdrop sits.
+   * the line a field is written on (`field-rule`, whole background layers), underlines under headings and the active tab, the brand mark and where each backdrop sits.
    * `none` / `0px` leaves the shape as its clip-path and border draw it, so a family without
    * brushwork looks exactly as before. A mask never covers text, a focus ring or a hit area:
    * it is set on layers that carry none (pseudo-elements and empty marks).
@@ -194,7 +194,7 @@ export const TOKEN_GROUPS = {
   brush: {
     "mask-message-rim": "any", "mask-mark": "image", "mask-mark-frame": "image", "mask-segment": "image",
     "mask-segment-2": "image", "mask-segment-3": "image",
-    "rule-side": "image", "rule-side-width": "length", "rule-bar": "image", "rule-bar-width": "length",
+    "rule-side": "image", "rule-side-width": "length", "rule-bar": "image", "rule-bar-width": "length", "field-rule": "any",
     "stroke-heading": "image", "stroke-heading-height": "length", "stroke-active": "image", "stroke-active-height": "length", "stroke-active-width": "length",
     "tab-current-fill": "paint",
     "tab-current-ink": "color", "view-current-fill": "paint", "view-current-ink": "color", "dock-current-fill": "paint", "dock-current-ink": "color", "chat-question-line": "color",

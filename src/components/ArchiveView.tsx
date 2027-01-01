@@ -81,7 +81,7 @@ export default function ArchiveView(p: {
   const repoPath = (r: RepoNode) => r.worktrees.find((w) => w.root)?.path ?? "";
 
   const Danger = (q: { k: string; label: string; size?: "compact"; title?: string; onFire: () => void }) => (
-    <Button class="ac-b" icon={<Icon name="action.remove" />} aria-label={armed() === q.k ? `${lexicon.verbs.confirm}: ${q.label}` : q.label} variant="danger" size={q.size} confirm={lexicon.verbs.confirm} armed={armed() === q.k} disabled={busy()} title={q.title ?? q.label} onClick={(e) => { e.stopPropagation(); arm(q.k, q.onFire); }}>{q.label}</Button>
+    <Button class="ac-b" icon={<Icon name="action.remove" />} aria-label={armed() === q.k ? `${lexicon.verbs.confirm}: ${q.label}` : q.label} variant="danger" size={q.size} confirm={<>{lexicon.verbs.confirm}<span class="what">: {q.label}</span></>} armed={armed() === q.k} disabled={busy()} title={q.title ?? q.label} onClick={(e) => { e.stopPropagation(); arm(q.k, q.onFire); }}>{q.label}</Button>
   );
 
   const SessionRow = (q: { e: ArchiveEntry; src: string }) => {

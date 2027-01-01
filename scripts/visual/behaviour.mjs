@@ -436,6 +436,7 @@ await run("add-identity", { storage: CHAT }, async (t) => {
   await t.settle();
   await t.page.click(".side .tr-btn.repo.cy"); await t.settle();
   check("add identity: opens", (await t.live(box)) === 1);
+  check("add identity: the keyboard is on SIGN IN", await t.page.evaluate(() => document.activeElement?.matches(".signin-box .v-primary") ?? false));
   await t.page.click(`${box} button:has-text("SIGN IN")`);
   check("add identity: SIGN IN makes it busy", (await t.live(`${box} button:has-text("STARTING")`)) === 1);
   await t.page.keyboard.press("Escape");
@@ -444,6 +445,7 @@ await run("add-identity", { storage: CHAT }, async (t) => {
   check("add identity: busy holds off the backdrop", (await t.live(box)) === 1);
   await t.settle(1000);
   check("add identity: the sign-in went on (the code field)", (await t.live(`${box} input.ui-field`)) === 1);
+  check("add identity: the keyboard is in the code field", await t.page.evaluate(() => document.activeElement?.matches(".signin-box input") ?? false));
   await t.page.mouse.click(t.veil.x, t.veil.y); await t.settle();
   check("add identity: not busy, the backdrop closes", (await t.live(box)) === 0);
   check("add identity: listeners back to the start", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);

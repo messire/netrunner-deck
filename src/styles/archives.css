@@ -14,10 +14,10 @@
 .ac-id{color:var(--text-accent);overflow:hidden;text-overflow:ellipsis}
 /* One row of actions, never a second line of them. */
 .ac-acts{flex:none;width:var(--ac-acts);display:flex;align-items:center;justify-content:flex-end;gap:6px;white-space:nowrap}
-.ac-b>.ui-ico{display:none}
+.ac-b>.ui-ico,.ac-b .what{display:none}
 .arc-err{margin-bottom:var(--space-2)}
-/* Group: a name and a line over the whole width (sticky while its repos scroll); the one a repository is dragged over is marked. */
-.agrp{position:sticky;top:calc(-1 * var(--space-2));z-index:3;display:flex;align-items:center;gap:var(--space-2);min-height:26px;margin:6px 0 2px;padding:0 10px;background:var(--surface-panel)}
+/* Group: a name and a line over the whole width, no fill: the picture behind stays whole; the one a repository is dragged over is marked. */
+.agrp{display:flex;align-items:center;gap:var(--space-2);min-height:26px;margin:6px 0 2px;padding:0 10px}
 .agrp-t{display:flex;align-items:center;gap:var(--space-2);min-width:0;min-height:24px;padding:0;border:0;background:none;color:var(--text-label);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-transform:var(--case-display);white-space:nowrap}
 .agrp-t>span{overflow:hidden;text-overflow:ellipsis}
 button.agrp-t{cursor:pointer}
@@ -53,9 +53,10 @@ button.agrp-t:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1
 .ac-where{display:block;padding-bottom:3px;white-space:normal;overflow-wrap:anywhere;user-select:text;font:var(--size-meta)/var(--leading-dense) var(--font-mono);color:var(--text-muted)}
 /* Narrow: the description keeps its room; the second actions are their signs, named by aria-label and title. */
 @media (max-width:1360px){
-  .archive{--ac-id:60px;--ac-name:clamp(110px,15vw,200px);--ac-cnt:36px;--ac-when:96px;--ac-stat:104px;--ac-acts:198px;--ac-gap:8px}
+  .archive{--ac-id:60px;--ac-name:clamp(110px,15vw,200px);--ac-cnt:36px;--ac-when:96px;--ac-stat:104px;--ac-acts:206px;--ac-gap:8px}
   .ac-b:not(.is-armed)>.ui-ico{display:inline}.ac-b:not(.is-armed)>:is(.ui-tx,.ui-arm){display:none}
   .ac-acts .asel{max-width:120px}
-  /* CONFIRM takes the room of what stands left of it, so its right end does not move. */
-  .ac-acts:has(.is-armed) :is(.v-success,.asel){display:none}
+  /* The signs are the same on every level, so CONFIRM says what goes, in the room of the row's other actions. */
+  .ac-b.is-armed .what{display:inline}
+  .ac-acts:has(.is-armed) :is(.v-success,.asel,.ac-b:not(.is-armed)){display:none}
 }

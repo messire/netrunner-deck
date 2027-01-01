@@ -15,7 +15,7 @@ interface ButtonProps extends Native {
   /** The key that does the same here, drawn before the label: Esc, Enter. Only a key that works. */
   keyName?: string;
   /** Second step of a destructive action: shown in the label's place while `armed`, without changing the width. */
-  confirm?: string;
+  confirm?: JSX.Element;
   armed?: boolean;
 }
 

@@ -120,7 +120,12 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
     <div class="conn-machine sec-machine">
       <div class="sec-h">
         <span class="sec-path" title={file()?.path}>{file()?.path ?? "~/.claude/.env"}</span>
-        <span class="sp" />
+        <div class="sec-say">
+          <Show when={error() ?? refusal() ?? (bad() ? "a key is letters, digits and _, not starting with a digit" : null)} fallback={
+            <Show when={changed()} fallback={<Show when={copied()}>{(c) => <Notice tone="success">{c()}</Notice>}</Show>}><Notice tone="warning">unsaved changes · SAVE or RELOAD</Notice></Show>}>
+            {(e) => <div role="alert"><Notice tone="danger">{e()}</Notice></div>}
+          </Show>
+        </div>
         <div class="sec-copy">
           <Button disabled={busy() || !file()?.exists || changed() || !p.others.length || !!pending()} aria-haspopup="menu" aria-expanded={copyMenu()}
                   title={changed() ? "SAVE or RELOAD first" : !p.others.length ? wording.vault.noTarget : "merge this file into another machine's .env"}
@@ -174,14 +179,10 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
             </table>
             <div class="set-acts">
               <Button onClick={add} icon={<Icon name="action.add" />}>ADD</Button>
-              <Show when={bad()}><div role="alert"><Notice tone="danger">a key is letters, digits and _, not starting with a digit</Notice></div></Show>
-              <Show when={changed() && !bad()}><Notice tone="warning">unsaved changes · SAVE or RELOAD</Notice></Show>
-              <Show when={!changed() && copied()}>{(c) => <Notice tone="success">{c()}</Notice>}</Show>
             </div>
           </>
         )}
       </Show>
-      <Show when={error() ?? refusal()}>{(e) => <div role="alert"><Notice tone="danger">{e()}</Notice></div>}</Show>
     </div>
   );
 }
