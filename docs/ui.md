@@ -469,6 +469,12 @@ choice; `HealthView` lives only while it is shown, so nothing is asked for other
   the state UNKNOWN in the chain. It is never 0 and never green. When the data are old,
   findings are told as last seen, not as now.
 - A state is a shape and a word, colour only helps. The node is columns, this computer a line.
+- The first block says all of now: the answer, the way (this computer, link, queues, node, window) and the findings. The
+  stations share their lines (subgrid), so figures stand on one line. What a station shows comes from `readingsOf`: the two
+  machines begin with CPU and RAM, each with a `Scale`; a time, a count or a queue has no whole, so it gets none. A figure
+  that is old is lighter and its scale a broken line. Under each station stands how fresh its figures are.
+- At the right of the charts the node and this computer have a column each, at the cursor or the latest.
+- A picture behind the screen ends at a block's edge: the blocks have a ground of their own.
 - `HealthCharts` draws small charts on one time axis: columns with the peak behind them in
   the theme's own segment, event marks over all, and one cursor for all of them. It is one tab
   stop: arrows, PageUp / PageDown, Home and End move it, Esc lets it go. Nothing moves by itself.

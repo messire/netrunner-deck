@@ -4,7 +4,7 @@ import made from "./fixtures/health-view-deck.json";
 import { setLexiconPreference } from "./appearance";
 import { PLACES, type CallsShown, type Cover, type EventShown, type Finding, type View } from "./health-rpc";
 import {
-  RANGES, bandsOf, callRows, chartsOf, colAbout, colName, columnsPath, coverText, eventText, factText, failedText, figure, gapRuns, ioOf, linePath, marksOf, newest, niceTop, placeName, pointAt, procName, sentence, span, stateOf, timeTicks, topRows, verdictOf, whyNone,
+  RANGES, bandsOf, callRows, chartsOf, colAbout, colName, columnsPath, coverText, eventText, factText, failedText, figure, gapRuns, ioOf, linePath, marksOf, newest, niceTop, placeName, pointAt, procName, readingsOf, sentence, span, stateOf, timeTicks, topRows, verdictOf, whyNone,
 } from "./health";
 import { healthScene } from "./standin-health";
 
@@ -155,7 +155,7 @@ describe("programs and requests", () => {
   });
   it("ages go on between two answers, and gaps are counted", () => {
     const c = view("ok").cover[0];
-    expect(coverText(c, 8600)).toEqual({ text: "12 s old · every 5 s · 1 gap, 50 s missing", bad: false });
+    expect(coverText(c, 8600)).toEqual({ text: "12 s old · every 5 s · 1 gap, 50 s missing", age: "12 s old · every 5 s", gaps: "1 gap, 50 s missing", bad: false });
     expect(coverText({ ...c, age_ms: null }, 0).bad).toBe(true);
   });
 });
@@ -234,5 +234,37 @@ describe("names of figures that are no column", () => {
     expect(eventText(v.events[v.events.length - 1])).toContain("gpu hot");
     expect(callRows(v.calls).some((r) => (r.group as string) === "new_thing")).toBe(true);
     expect(() => [verdictOf(v, false), stateOf(v, place, false), marksOf(v, 700), bandsOf(v, 700), chartsOf(v)]).not.toThrow();
+  });
+});
+
+describe("the figures of a station", () => {
+  const of = (v: View, place: string, late = false) => readingsOf(v, place as "desk", late);
+  it("has CPU and memory in use first on both machines, and keeps what the station goes by", () => {
+    const v = view("disk");
+    expect(of(v, "desk").map((f) => f.col)).toEqual(["cpu_pm", "mem_used_pm", "mem_avail_mib"]);
+    expect(of(v, "server").map((f) => f.col)).toEqual(["cpu_pm", "mem_used_pm", "disk_lat_us"]);
+    expect(of(v, "server").map((f) => f.hot)).toEqual([false, false, true]);
+    for (const f of of(v, "server").slice(0, 2)) expect(f.pct).toBeCloseTo(f.value! / 10);
+  });
+  it("gives no whole to what has none: a time, a depth", () => {
+    const queues = of(view("queue"), "queues");
+    expect(queues.map((f) => [f.col, f.pct])).toEqual([["out_oldest_ms", undefined], ["q_oldest_ms", undefined], ["out_bytes", undefined]]);
+    expect(queues[2].value).toBe(3_448_000);
+  });
+  it("fills no scale with old or missing figures, and does not warn by them", () => {
+    for (const [v, late] of [[view("stale"), false], [view("cpu"), true]] as const) for (const f of of(v, "server", late)) expect([f.fresh, f.hot, f.pct ?? null]).toEqual([false, false, null]);
+    expect(of(view("empty"), "queues")).toEqual([]);
+    const none = view("away");
+    expect(of(none, "server").map((f) => [f.value, f.pct])).toEqual([[null, null], [null, null]]);
+    // The depth of a queue behind a lost link is not known, not nothing.
+    expect(of(none, "queues")).toEqual([]);
+  });
+  it("warns by the figure that is over its limit now, not by one that was", () => {
+    expect(of(view("queue"), "queues").map((f) => f.hot)).toEqual([false, true, false]);
+    expect(of(view("mixed"), "queues").map((f) => f.hot)).toEqual([false, false, false]);
+    expect(of(view("swap"), "server").map((f) => [f.col, f.hot])).toEqual([["cpu_pm", false], ["mem_used_pm", true], ["mem_avail_mib", true]]);
+  });
+  it("takes the short report while the rest has not come", () => {
+    expect(of(view("early"), "server").map((f) => [f.col, f.value, f.fresh])).toEqual([["b_cpu_pm", 970, true], ["mem_used_pm", 390, true], ["b_mem_avail_pm", 610, true]]);
   });
 });
