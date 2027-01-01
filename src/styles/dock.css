@@ -11,6 +11,7 @@
 .dock-tab:hover{background:var(--interactive-hover-bg);color:var(--text-highlight)}
 .dock-tab:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
 .dock-name{writing-mode:vertical-rl;letter-spacing:normal;white-space:nowrap}
+.dock-alarm{display:flex;flex-direction:column;align-items:center;gap:1px}
 .dock-n,.dock-alarm{font:var(--weight-strong) var(--size-label-small) var(--font-mono)}
 /* the open panel's tab: the theme's own plate; its alarms keep their words, in the plate's ink */
 .dock-tab.on,.dock-tab.on:hover{background:var(--dock-current-fill);color:var(--dock-current-ink)}
@@ -140,4 +141,3 @@
 .ct-log p{margin:2px 0 0}
 .dock-foot{flex:none;display:flex;padding:6px var(--space-2) 2px}
 .dock-foot>.ui-btn{flex:1}
-.dock-glyph{flex:none;vertical-align:-3px}

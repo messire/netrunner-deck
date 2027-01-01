@@ -404,7 +404,7 @@ describe("two sets, one contract", () => {
       setLexiconPreference(id);
       const tree = { agents: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1", agent_status: "idle", name: "my session agent", agent: "claude" }], workspaces: [], tabs: [], panes: [] };
       const c = commands(tree as never, [{ number: 1, email: "me@x.io", alias: "Work account", active: false }] as never, null);
-      expect(c.find((x) => x.id === "agent:p1")!.label, id).toBe("◇ my session agent");
+      expect(c.find((x) => x.id === "agent:p1")!.label, id).toBe("my session agent");
       expect(c.find((x) => x.id === "account:1")!.label, id).toMatch(/ Work account$/);
     }
     expect(nativeErrorFor("standard")("archive: server me@box/x is not connected")).toBe("archive: no connection to server me@box/x");

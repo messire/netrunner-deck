@@ -8,6 +8,7 @@
 /* so that the first of them wraps too, not only those after it */
 .title-info::before{content:"";width:1px;height:100%}
 .title-info>*{height:100%;align-content:center;padding:0 var(--space-2);font:var(--size-figure) var(--font-mono)}
+.pulse-strip .ui-state{margin:0 2px 0 4px}
 .title-info>.clock{color:var(--text-accent)}
 .title-info>.link{max-width:340px;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta)}
 .title-info>.link.bad{color:var(--text-danger)}
@@ -31,23 +32,18 @@
 /* on the filled current tab the scope is a panel-coloured chip */
 .vtab.on .scope{background:var(--surface-panel);color:var(--text-accent);border-color:var(--surface-panel)}
 .vtab .scope.bad,.vtab.on .scope.bad{color:var(--text-danger)}
-.vtab .car{font-size:var(--size-label-tiny)}
-/* A section's sign before its name: the theme's glyph as text, or a seal per section in its place. */
-.vseal{display:inline-block;min-width:var(--seal-size);min-height:var(--seal-size);vertical-align:var(--seal-lift);background:var(--seal-ink);mask:var(--seal-mark) center/contain no-repeat}
-.vseal:before{content:var(--view-glyph)}
-.vseal[data-view=deck]{--seal-mark:var(--seal-deck)}.vseal[data-view=loadout]{--seal-mark:var(--seal-loadout)}.vseal[data-view=uplink]{--seal-mark:var(--seal-uplink)}.vseal[data-view=archive]{--seal-mark:var(--seal-archive)}.vseal[data-view=telemetry]{--seal-mark:var(--seal-telemetry)}
 .section-menu{width:240px}
-.section-menu .vseal{flex:none}
 .section-menu .ui-row{width:100%;min-height:var(--row-menu)}
 /* the gear and the window's buttons: whole targets, always there */
 .gear,.win button{height:100%;padding:0;border:0;background:none;cursor:pointer}
-.gear{position:relative;width:40px;color:var(--text-label);font-size:var(--size-glyph)}
+.gear{display:flex;align-items:center;justify-content:center;gap:var(--space-1);min-width:40px;padding:0 var(--space-2);color:var(--text-label)}
 .gear:is(:hover,:focus-visible){color:var(--text-accent);background:var(--interactive-hover-bg-soft)}
-.gear .pip{position:absolute;top:9px;right:8px;width:7px;height:7px;transform:rotate(45deg)}
+.gear-i{position:relative;display:flex}
+.gear .pip{position:absolute;top:-4px;right:-4px;width:7px;height:7px;transform:rotate(45deg)}
 .gear .pip.bad{background:var(--status-link-degraded)}
 .gear .pip.new{background:var(--status-link-new)}
 .win{display:flex;border-left:var(--border-hairline) solid var(--line-divider)}
-.win button{width:40px;color:var(--text-muted);font-size:var(--size-glyph-chrome)}
+.win button{width:40px;color:var(--text-muted)}
 .win button:hover{background:var(--interactive-hover-chrome);color:var(--text-default)}
 .win button:last-child:hover{background:var(--danger);color:var(--text-on-danger)}
 .gear:focus-visible,.win button:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-4px}

@@ -20,7 +20,7 @@
 /* pulse: blinking states and busy marks become steady */
 :root[data-fx-pulse="off"] .ui-state.is-pulse,
 :root[data-fx-pulse="off"] .addhost .hbusy,
-:root[data-fx-pulse="off"] .warn-tri,:root[data-fx-pulse="off"] .rig-st.rebooting{animation:none}
+:root[data-fx-pulse="off"] .rig-st.rebooting{animation:none}
 :root[data-fx-pulse="off"] .ag-init{animation:none;opacity:1}
 /* scan: the light that runs over a control on hover */
 :root[data-fx-scan="off"] .ui-q-row:hover .ui-q-scan{animation:none}

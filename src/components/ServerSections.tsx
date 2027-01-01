@@ -1,7 +1,7 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
 import { kindLabel, type Source } from "../sources";
 import { lexicon } from "../lexicon";
-import { Badge, Button, Notice, ServerSection } from "../ui";
+import { Badge, Button, Notice, ServerSection, Icon, LINK_STATE, StateIcon } from "../ui";
 
 /**
  * HARNESS, UPLINK, ARCHIVE and QUICKHACKS show the server picked on the
@@ -24,7 +24,7 @@ export default function ServerSections<T>(p: {
 }) {
   /** Why a server shows nothing, and what can be done about it, side by side. */
   const Failed = (q: { why: string }) => (
-    <div class="src-fail" role="alert"><Notice tone="danger">{q.why}</Notice><Show when={p.onRetry}>{(again) => <Button icon="↻" onClick={() => again()()}>{lexicon.verbs.refresh}</Button>}</Show></div>
+    <div class="src-fail" role="alert"><Notice tone="danger">{q.why}</Notice><Show when={p.onRetry}>{(again) => <Button icon={<Icon name="action.refresh" />} onClick={() => again()()}>{lexicon.verbs.refresh}</Button>}</Show></div>
   );
   const [folded, setFolded] = createSignal<Record<string, boolean>>(loadFolded(p.view));
   const fold = (id: string) => {
@@ -55,7 +55,7 @@ export default function ServerSections<T>(p: {
 export function SourceTag(p: { sources: Source<unknown>[] }) {
   return (
     <Show when={p.sources.length === 1 && p.sources[0]}>{(s) => (
-      <span class="src-on micro" title={s().error ?? s().down ?? s().id}><span class={`dot ${s().error || s().down ? "bad" : s().data === undefined ? "wait" : "ok"}`} aria-hidden="true" /> ON <b>{s().name.toUpperCase()}</b> · {kindLabel(s().kind)}</span>
+      <span class="src-on micro" title={s().error ?? s().down ?? s().id}><StateIcon state={LINK_STATE[s().error || s().down ? "bad" : s().data === undefined ? "wait" : "ok"]} /> ON <b>{s().name.toUpperCase()}</b> · {kindLabel(s().kind)}</span>
     )}</Show>
   );
 }

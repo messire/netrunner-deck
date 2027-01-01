@@ -5,7 +5,7 @@ import { applyRows, parseEnv, rowsOf, validKey, type EnvDoc, type EnvRow } from 
 import type { MachineView } from "../servers";
 import { createVault, type CopyPlan, type EnvFile, type Refusal } from "../vault";
 import { wording } from "../lexicon/copy";
-import { Button, IconButton, Notice } from "../ui";
+import { Button, IconButton, Notice, FoldIcon, Icon } from "../ui";
 
 interface Row extends EnvRow { shown: boolean }
 /** COPY TO waiting for its confirmation. */
@@ -124,7 +124,7 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
         <div class="sec-copy">
           <Button disabled={busy() || !file()?.exists || changed() || !p.others.length || !!pending()} aria-haspopup="menu" aria-expanded={copyMenu()}
                   title={changed() ? "SAVE or RELOAD first" : !p.others.length ? wording.vault.noTarget : "merge this file into another machine's .env"}
-                  onClick={() => setCopyMenu(!copyMenu())}>COPY TO ▾</Button>
+                  onClick={() => setCopyMenu(!copyMenu())}>COPY TO <FoldIcon open /></Button>
           <Reveal as="menu" when={copyMenu()}>
             <div class="sec-menu ui-pop" role="menu" onMouseLeave={() => setCopyMenu(false)}>
               <For each={p.others}>{(m) => <button class="ui-row" role="menuitem" onClick={() => copyTo(m)}>{m.name}</button>}</For>
@@ -164,16 +164,16 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
                         <input class="ui-field" type={r().shown ? "text" : "password"} value={r().value} placeholder="value" aria-label={`value of ${r().key || "new key"}`}
                                spellcheck={false} autocomplete="off" onInput={(e) => edit(i, { value: e.currentTarget.value })} />
                         <IconButton aria-pressed={r().shown} title={r().shown ? "hide the value" : "show the value"}
-                                label={r().shown ? "hide value" : "show value"} onClick={() => edit(i, { shown: !r().shown })}>{r().shown ? "◉" : "◎"}</IconButton></div>
+                                label={r().shown ? "hide value" : "show value"} onClick={() => edit(i, { shown: !r().shown })}><Icon name={r().shown ? "action.conceal" : "action.show"} /></IconButton></div>
                       </td>
-                      <td class="act"><IconButton variant="danger" title="delete this entry" label={`delete ${r().key || "entry"}`} onClick={() => remove(i)}>✕</IconButton></td>
+                      <td class="act"><IconButton variant="danger" title="delete this entry" label={`delete ${r().key || "entry"}`} onClick={() => remove(i)}><Icon name="action.remove" /></IconButton></td>
                     </tr>
                   )}
                 </Index>
               </tbody>
             </table>
             <div class="set-acts">
-              <Button onClick={add} icon="+">ADD</Button>
+              <Button onClick={add} icon={<Icon name="action.add" />}>ADD</Button>
               <Show when={bad()}><div role="alert"><Notice tone="danger">a key is letters, digits and _, not starting with a digit</Notice></div></Show>
               <Show when={changed() && !bad()}><Notice tone="warning">unsaved changes · SAVE or RELOAD</Notice></Show>
               <Show when={!changed() && copied()}>{(c) => <Notice tone="success">{c()}</Notice>}</Show>

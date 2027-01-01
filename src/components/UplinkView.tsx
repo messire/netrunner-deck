@@ -4,7 +4,7 @@ import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button, IconButton, Notice, RegionTitle } from "../ui";
+import { Button, IconButton, Notice, RegionTitle, Icon } from "../ui";
 
 /**
  * UPLINK: what each `git pull` brought into which checkout — PR numbers
@@ -36,7 +36,7 @@ export default function UplinkView(p: Props) {
         <span class="micro">{wording.uplink.summary(total())}</span>
         <input class="ui-field arc-q" placeholder="filter: repo, branch, #PR, words from a title…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
-        <Button onClick={p.onRefresh} icon="↻">{lexicon.verbs.refresh}</Button>
+        <Button onClick={p.onRefresh} icon={<Icon name="action.refresh" />}>{lexicon.verbs.refresh}</Button>
       </div>
       <Show when={p.error}>{(m) => <div class="arc-err" role="alert"><Notice tone="danger">{m()}</Notice></div>}</Show>
       <div class="ac-head upc">
@@ -53,10 +53,10 @@ export default function UplinkView(p: Props) {
               <Show when={isNew(u)}><span class="upd-new" title="not seen yet">NEW</span></Show>
               <span class="awt-path" title={u.path}>{u.path}</span>
               <span class="wt-line" />
-              <span class="upd-range" title={`${u.from} → ${u.to}`}><span class="f">{u.from}</span><i>→</i><span class="t">{u.to}</span></span>
+              <span class="upd-range" title={`${u.from} → ${u.to}`}><span class="f">{u.from}</span><i><Icon name="action.right" /></i><span class="t">{u.to}</span></span>
               <span class="ac-cnt" title="commits">{u.commits.length}</span>
               <span class="ac-when">{when(u.at_ms)}</span>
-              <IconButton variant="quiet" size="compact" label="forget this entry" onClick={() => p.onRemove(u.id)} title="forget this entry">✕</IconButton>
+              <IconButton variant="quiet" size="compact" label="forget this entry" onClick={() => p.onRemove(u.id)} title="forget this entry"><Icon name="action.remove" /></IconButton>
             </div>
             <div class="upd-list">
               <Show when={u.commits.length} fallback={<div class="hnone">already up to date — nothing came in</div>}>

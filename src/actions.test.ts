@@ -78,8 +78,8 @@ describe("commands", () => {
   });
   it("names agents like the sidebar: branch/label, plus the tab when a space has several agents", () => {
     const c = commands(tree, [], "p1");
-    expect(c.find((x) => x.id === "agent:p1")!.label).toBe("◆ Atlas · main");
-    expect(c.find((x) => x.id === "agent:p3")!.label).toBe("◈ Infra");
+    expect(c.find((x) => x.id === "agent:p1")!.label).toBe("Atlas · main");
+    expect(c.find((x) => x.id === "agent:p3")!.label).toBe("Infra");
   });
   it("a chat's status changes the words of its entry, not the entries", () => createRoot((dispose) => {
     const [status, setStatus] = createSignal<"working" | "blocked">("working");
@@ -90,7 +90,7 @@ describe("commands", () => {
     const entry = list().find((x) => x.id === "agent:p1")!;
     const before = [entry.label, entry.hint, entry.keys];
     setStatus("blocked");
-    expect([built, list().find((x) => x.id === "agent:p1") === entry, entry.label]).toEqual([1, true, "◈ Atlas · main"]);
+    expect([built, list().find((x) => x.id === "agent:p1") === entry, entry.label]).toEqual([1, true, "Atlas · main"]);
     expect([entry.hint, entry.keys].some((x) => before.includes(x))).toBe(false);
     dispose();
   }));

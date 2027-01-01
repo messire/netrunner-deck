@@ -4,7 +4,7 @@ import { plain } from "../constructs";
 import { sleep } from "../jobs";
 import { wording } from "../lexicon/copy";
 import { followSignIn } from "../signIn";
-import { ActionCard, Button, CardActions, Notice } from "../ui";
+import { ActionCard, Button, CardActions, Notice, StateIcon } from "../ui";
 
 interface LoginStatus { state: string; user_code?: string | null; verification_uri?: string | null; user?: string | null; message?: string | null }
 
@@ -62,7 +62,7 @@ export default function GitHubSignInCard(p: {
   const link = () => st()?.verification_uri ?? "https://github.com/login/device";
   const cancel = () => { alive = false; p.onCancel?.(); };
   return (
-    <ActionCard kind="signin" width="fill" heading={<>▲ SIGN IN TO GITHUB{p.where ? ` ON ${p.where.toUpperCase()}` : ""}</>}>
+    <ActionCard kind="signin" width="fill" heading={<><StateIcon state="input" />SIGN IN TO GITHUB{p.where ? ` ON ${p.where.toUpperCase()}` : ""}</>}>
       <Show when={st()} fallback={
         <>
           <div class="ask-head">{p.reason ? `${p.reason} ` : ""}Sign in to GitHub once on {where()} with the GitHub CLI; git there (clones, Claude's commands) then reaches your repositories.</div>

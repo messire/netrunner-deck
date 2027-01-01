@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
-import { Row, focusSoon, listenOutsidePress } from "../ui";
+import { Row, focusSoon, listenOutsidePress, FoldIcon, Icon } from "../ui";
+import type { IconKey } from "../theme/icons";
 import { fitSections, type SectionSizes } from "../titleFit";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -11,23 +12,12 @@ import type { Tree } from "../api";
 
 export type View = "deck" | "harness" | "uplink" | "archive" | "telemetry";
 
-/** The bar's signs, one line each. */
-const SIGN: Record<"gear" | "open" | "more" | "minimize" | "maximize" | "close", () => JSX.Element> = {
-  gear: () => "⚙",
-  open: () => "▾",
-  more: () => "▾",
-  minimize: () => "—",
-  maximize: () => "▢",
-  close: () => "✕",
-};
-
-/** `seal` names the theme's picture of a section. */
-const SECTIONS: readonly { view: View; seal: string; name: () => string; title: () => string }[] = [
-  { view: "deck", seal: "deck", name: () => lexicon.sections.app, title: () => wording.title.scope },
-  { view: "harness", seal: "loadout", name: () => lexicon.sections.loadout, title: () => wording.title.loadout },
-  { view: "uplink", seal: "uplink", name: () => lexicon.sections.uplink, title: () => wording.title.uplink },
-  { view: "archive", seal: "archive", name: () => lexicon.sections.archives, title: () => wording.title.archives },
-  { view: "telemetry", seal: "telemetry", name: () => lexicon.sections.telemetry, title: () => wording.title.telemetry },
+const SECTIONS: readonly { view: View; icon: IconKey; name: () => string; title: () => string }[] = [
+  { view: "deck", icon: "nav.deck", name: () => lexicon.sections.app, title: () => wording.title.scope },
+  { view: "harness", icon: "nav.loadout", name: () => lexicon.sections.loadout, title: () => wording.title.loadout },
+  { view: "uplink", icon: "nav.uplink", name: () => lexicon.sections.uplink, title: () => wording.title.uplink },
+  { view: "archive", icon: "nav.archive", name: () => lexicon.sections.archives, title: () => wording.title.archives },
+  { view: "telemetry", icon: "nav.telemetry", name: () => lexicon.sections.telemetry, title: () => wording.title.telemetry },
 ];
 
 /** At least so much of the bar stays bare, to drag the window by (`--title-grip` in titlebar.css). */
@@ -93,15 +83,15 @@ export default function TitleBar(p: {
             aria-haspopup={scoped(s.view) ? "menu" : undefined} aria-expanded={scoped(s.view) ? p.scopeOpen : undefined} aria-controls={scoped(s.view) && p.scopeOpen ? "srv-menu" : undefined}
             onClick={() => press(s.view)}
             onKeyDown={(e) => { if (scoped(s.view) && (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ")) { e.preventDefault(); p.onScope(true); } }}>
-            <span class="vname"><i class="vseal" data-view={s.seal} aria-hidden="true" /> {s.name()}</span>
+            <span class="vname"><Icon name={s.icon} /> {s.name()}</span>
             <Show when={noteOf(s.view)}>{(n) => <span ref={(el) => (notes[i()] = el)} class={s.view === "deck" ? `vnote scope ${p.scope?.bad ? "bad" : ""}` : "vnote"}>{n()}</span>}</Show>
-            <Show when={scoped(s.view)}><span class="car" aria-hidden="true">{SIGN.open()}</span></Show>
+            <Show when={scoped(s.view)}><FoldIcon open /></Show>
           </button>
         )}</For>
         <button ref={more} type="button" class="vtab vmore" classList={{ out: !hidden().length }} aria-haspopup="menu" aria-expanded={open()} aria-controls={open() ? "section-menu" : undefined}
           aria-label={wording.title.more} title={wording.title.more} onClick={() => setOpen(!open())}
           onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); } }}>
-          <span class="vname">+{hidden().length}</span><span class="car" aria-hidden="true">{SIGN.more()}</span>
+          <span class="vname">+{hidden().length}</span><FoldIcon open />
         </button>
       </div>
       <Reveal as="menu" when={open()}>
@@ -119,14 +109,13 @@ export default function TitleBar(p: {
       </div>
       <div ref={fixed} class="title-fixed">
         <button type="button" class="gear" title={wording.title.config} aria-label={p.gear.label} onClick={() => p.onGear()}>
-          <span aria-hidden="true">{SIGN.gear()}</span>
+          <span class="gear-i"><Icon name="nav.settings" /><Show when={p.gear.pip}>{(k) => <i class={`pip ${k()}`} />}</Show></span>
           <Show when={p.gear.warn}>{(t) => <Warn title={t()} />}</Show>
-          <Show when={p.gear.pip}>{(k) => <i class={`pip ${k()}`} />}</Show>
         </button>
         <div class="win">
-          <button type="button" aria-label={wording.title.minimize} onClick={() => p.win.minimize()}>{SIGN.minimize()}</button>
-          <button type="button" aria-label={wording.title.maximize} onClick={() => p.win.toggleMaximize()}>{SIGN.maximize()}</button>
-          <button type="button" aria-label={wording.title.close} onClick={() => p.win.close()}>{SIGN.close()}</button>
+          <button type="button" aria-label={wording.title.minimize} onClick={() => p.win.minimize()}><Icon name="action.less" /></button>
+          <button type="button" aria-label={wording.title.maximize} onClick={() => p.win.toggleMaximize()}><Icon name="action.maximize" /></button>
+          <button type="button" aria-label={wording.title.close} onClick={() => p.win.close()}><Icon name="action.close" /></button>
         </div>
       </div>
     </header>
@@ -134,7 +123,7 @@ export default function TitleBar(p: {
 }
 
 /** The sections the bar has no room for. ↑↓ move, Enter opens one, Esc closes. */
-function SectionMenu(p: { sections: { view: View; seal: string; name: () => string; title: () => string; note?: number }[]; onPick: (v: View) => void; onClose: () => void }) {
+function SectionMenu(p: { sections: { view: View; icon: IconKey; name: () => string; title: () => string; note?: number }[]; onPick: (v: View) => void; onClose: () => void }) {
   let box!: HTMLDivElement;
   const keys = menuKeys(() => box, () => p.onClose());
   onMount(() => {
@@ -144,7 +133,7 @@ function SectionMenu(p: { sections: { view: View; seal: string; name: () => stri
   return (
     <div ref={box} class="section-menu ui-pop" id="section-menu" role="menu" aria-label={wording.title.more} onKeyDown={keys.onKey}>
       <For each={p.sections}>{(s) => (
-        <Row role="menuitem" title={s.title()} mark={<i class="vseal" data-view={s.seal} aria-hidden="true" />} name={s.name()} meta={s.note || undefined} onClick={() => p.onPick(s.view)} />
+        <Row role="menuitem" title={s.title()} mark={<Icon name={s.icon} />} name={s.name()} meta={s.note || undefined} onClick={() => p.onPick(s.view)} />
       )}</For>
     </div>
   );

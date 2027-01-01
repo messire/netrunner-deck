@@ -1,9 +1,10 @@
-import { For, Show, createComputed, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { For, Index, Show, createComputed, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import type { AgentStatus, Pane, Tab, Tree } from "../api";
 import Glitch from "./Glitch";
 import { kept } from "../kept";
 import { revealAt } from "../nav";
-import { choiceAfter, focusSoon } from "../ui";
+import { stateOf } from "../orchestra";
+import { choiceAfter, focusSoon, Icon, RUN_STATE, StateIcon } from "../ui";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 
@@ -11,7 +12,7 @@ import { wording } from "../lexicon/copy";
 interface TabItem { tab_id: string; pane?: string; label: string; status: AgentStatus; on: boolean }
 const EDGE = { l: "‹", r: "›" };
 /** A state's sign on a tab and in the pulse. */
-const markOf = (s: AgentStatus) => (s === "working" ? "◆" : s === "blocked" ? "◈" : "◇");
+const markOf = (s: AgentStatus) => RUN_STATE[stateOf(s, false)];
 type Press = MouseEvent & { currentTarget: HTMLElement };
 
 /** How much of the strip's end fades where more is hidden (`--tab-fade` in tabs.css), px. */
@@ -146,7 +147,7 @@ export default function TabBar(p: {
               onFocus={() => setFocused(t.tab_id)} onBlur={() => setFocused(null)}
               onClick={(e) => { if (e.detail > 0) letGo(e); if (t.pane) p.onSelectPane(t.pane); }}
               onContextMenu={(e) => menu(e, t.tab_id)}>
-              <i class="tab-seal" aria-hidden="true" /><span class="tab-st">{markOf(t.status)}</span><span class="tab-n">{t.label.toUpperCase()}</span>
+              <i class="tab-seal" aria-hidden="true" /><Show when={t.on} fallback={<StateIcon state={markOf(t.status)} />}><Icon name={`state.${markOf(t.status)}`} /></Show><span class="tab-n">{t.label.toUpperCase()}</span>
             </button>
           );
         }}</For>
@@ -154,35 +155,39 @@ export default function TabBar(p: {
       <i class="tab-edge r" classList={{ on: more().r }} aria-hidden="true">{EDGE.r}</i>
       <Show when={workspaceId()}>{(id) => (
         <button type="button" class="tab add" aria-label={wording.nav.newTab} title={wording.nav.newTabHint}
-          onClick={(e) => { if (e.detail > 0) letGo(e); p.onNewTab(id()); }}>+</button>
+          onClick={(e) => { if (e.detail > 0) letGo(e); p.onNewTab(id()); }}><Icon name="action.add" /></button>
       )}</Show>
       <div class="tab-nav">
         <Show when={p.offer}>{(o) => (
           <span class={`nav-offer ${o().kind}`}>
-            <button class="nav-b" title={wording.nav.offerHint(o().name)} aria-label={wording.nav.offerHint(o().name)} onClick={() => p.onOffer(o().pane)}>{o().kind === "request" ? "▲" : "✓"} <span class="nm">{o().name}</span> →</button>
-            <button class="nav-b x" title={wording.nav.dropOffer} aria-label={wording.nav.dropOffer} onClick={(e) => { p.onDropOffer(); if (e.detail === 0) focusSoon(() => els.get(active() ?? "")); }}>×</button>
+            <button class="nav-b" title={wording.nav.offerHint(o().name)} aria-label={wording.nav.offerHint(o().name)} onClick={() => p.onOffer(o().pane)}><StateIcon state={o().kind === "request" ? "input" : "done"} /><span class="nm">{o().name}</span><Icon name="action.right" /></button>
+            <button class="nav-b x" title={wording.nav.dropOffer} aria-label={wording.nav.dropOffer} onClick={(e) => { p.onDropOffer(); if (e.detail === 0) focusSoon(() => els.get(active() ?? "")); }}><Icon name="action.close" /></button>
           </span>
         )}</Show>
         <Show when={p.back !== null}>
-          <button class="nav-b" title={wording.nav.backHint(p.back!)} onClick={() => p.onBack()}>← {wording.nav.back} <span class="nm">{p.back}</span></button>
+          <button class="nav-b" title={wording.nav.backHint(p.back!)} onClick={() => p.onBack()}><Icon name="action.left" />{wording.nav.back} <span class="nm">{p.back}</span></button>
         </Show>
         <Show when={p.selectedPane}>{(id) => (
-          <button class={`nav-b star ${p.marked ? "on" : ""}`} aria-pressed={p.marked} aria-label={wording.nav.mark} title={p.marked ? wording.nav.unmark : `${wording.nav.mark}: ${wording.nav.markHint}`} onClick={() => p.onMark(id())}>{p.marked ? "★" : "☆"}</button>
+          <button class={`nav-b star ${p.marked ? "on" : ""}`} aria-pressed={p.marked} aria-label={wording.nav.mark} title={p.marked ? wording.nav.unmark : `${wording.nav.mark}: ${wording.nav.markHint}`} onClick={() => p.onMark(id())}><Icon name={p.marked ? "action.bookmarked" : "nav.bookmark"} /></button>
         )}</Show>
       </div>
     </div>
   );
 }
 
-/** How many agents work, and a mark for each: the title bar's count. */
+/** How many agents work, wait and rest: each state that is there, its sign and its count. */
 export function Pulse(p: { tree?: Tree }) {
   const pulse = createMemo(() => {
-    const states = (p.tree?.agents ?? []).map((a) => a.agent_status).sort((a, b) => WEIGHT(a) - WEIGHT(b));
-    return { marks: states.slice(0, 8).map(markOf).join(""), count: `${states.filter((s) => s === "working").length}/${states.length}` };
+    const all = (p.tree?.agents ?? []).map((a) => markOf(a.agent_status));
+    return { all: all.length, each: PULSE.map((state) => ({ state, n: all.filter((x) => x === state).length })) };
   });
-  return <span class="pulse-strip r" title={wording.title.pulse} data-tauri-drag-region>{pulse().marks} {pulse().count}</span>;
+  return (
+    <span class="pulse-strip r" title={`${wording.title.pulse} · ${pulse().each[0].n}/${pulse().all}`} data-tauri-drag-region>
+      <Index each={pulse().each}>{(x) => <Show when={x().n}><StateIcon state={x().state} />{x().n}</Show>}</Index>
+    </span>
+  );
 }
-const WEIGHT = (s: AgentStatus) => (s === "working" ? 0 : s === "blocked" ? 1 : 2);
+const PULSE = ["running", "input", "idle", "unknown"] as const;
 
 /** AFTER LIFE, the bar's decoration; a set without the sign draws nothing. */
 export const Sign = () => <Show when={wording.title.afterlife(lexicon.flavor.afterlife)}>{(text) => <span class="title-sign"><Glitch text={text()} /></span>}</Show>;

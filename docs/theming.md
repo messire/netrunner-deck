@@ -129,7 +129,7 @@ inverting the other one: give it its own palette and tokens.
 
 ## Token catalogue
 
-`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 484 tokens in 28
+`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 474 tokens in 28
 groups. The kind is `color` unless shown.
 
 | Group | Tokens | Names |
@@ -155,7 +155,7 @@ groups. The kind is `color` unless shown.
 | type | 49 | `size-*` (length, 41 roles: text, message, document, heading, title, name, label, control, badge, field, meta, caption, micro, code, figure, glyph, markdown heading and code), `leading-*` (number, 9: body, field, message, message-dense, code, code-dense, diff, dense, loose) |
 | control | 12 | `control-height`, `control-height-compact`, `control-pad`, `control-pad-compact`, `control-gap`, `control-gap-compact`, `mark-height`, `mark-height-compact`, `mark-pad`, `mark-pad-compact`, `mark-gap`, `mark-gap-compact` (all length) |
 | brush | 31 | `mask-message` (any), `mask-message-rim` (any), `mask-step` (any), `mask-step-rim` (any), `mask-mark` (image), `mask-mark-frame` (image), `mask-segment` (image), `mask-segment-2` (image), `mask-segment-3` (image), `rule-side` (image), `rule-side-width` (length), `rule-bar` (image), `rule-bar-width` (length), `stroke-heading` (image), `stroke-heading-height` (length), `stroke-active` (image), `stroke-active-height` (length), `stroke-active-width` (length), `tab-current-fill` (paint), `tab-current-ink`, `view-current-fill` (paint), `view-current-ink`, `dock-current-fill` (paint), `dock-current-ink`, `chat-question-line`, `backdrop-side-place` (any), `backdrop-main-place` (any), `backdrop-aside-place` (any), `backdrop-aside-mist` (image), `backdrop-aside-mist-height` (length), `motion-blink` (any) |
-| mark | 31 | `view-glyph` (any), `seal-deck` (image), `seal-loadout` (image), `seal-uplink` (image), `seal-archive` (image), `seal-telemetry` (image), `seal-size` (length), `seal-lift` (length), `seal-ink`, `arrow-clip` (any), `mask-arrow` (image), `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint`, `cell-frame-weight` (number), `cell-frame-weight-hover` (number), `status-run-idle-label`, `status-run-blocked-label`, `tab-overlap` (length), `tab-fill`, `tab-fill-hover`, `rule-tab` (image), `rule-tab-width` (length), `dialog-frame`, `dialog-band` (length), `dialog-paper` (paint), `mask-dialog` (any), `dialog-seal` (image), `dialog-seal-size` (length), `scroll-edge` (shadow) |
+| mark | 21 | `seal-ink`, `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint`, `cell-frame-weight` (number), `cell-frame-weight-hover` (number), `status-run-idle-label`, `status-run-blocked-label`, `tab-overlap` (length), `tab-fill`, `tab-fill-hover`, `rule-tab` (image), `rule-tab-width` (length), `dialog-frame`, `dialog-band` (length), `dialog-paper` (paint), `mask-dialog` (any), `dialog-seal` (image), `dialog-seal-size` (length), `scroll-edge` (shadow) |
 | page | 11 | `bar-title` (length), `bar-tabs` (length), `bar-keys` (length), `row-tree` (length), `row-tree-gap` (length), `row-table` (length), `row-menu` (length), `space-1` (length), `space-2` (length), `space-3` (length), `space-4` (length) |
 | region | 27 | `panel-inset` (length), `panel-gap` (length), `panel-pad-x` (length), `panel-pad-bottom` (length), `panel-fill` (paint), `panel-mask` (any), `panel-line`, `panel-frame` (any), `panel-head-height` (length), `panel-head-line`, `panel-head-fill` (paint), `panel-title-fill`, `panel-title-ink`, `panel-title-slant` (length), `panel-title-pad` (length), `panel-hatch` (any), `panel-title-mask` (any), `panel-title-tail-mask` (any), `panel-title-grow` (number), `panel-title-tail` (length), `panel-title-font` (font), `panel-title-size` (length), `panel-title-weight` (number), `panel-seal-runs` (image), `panel-seal-identities` (image), `panel-seal-map` (image), `panel-seal-size` (length) |
 | row | 13 | `row-fill` (paint), `row-fill-hover` (paint), `row-fill-selected` (paint), `row-line`, `row-line-selected`, `row-edge`, `row-edge-width` (length), `row-edge-height` (length), `row-ink-selected`, `line-divider`, `choice-fill`, `choice-line`, `choice-ink` |
@@ -236,12 +236,11 @@ a fill. `theme.test.ts` checks each pair for 4.5:1 in both fixture modes.
 | `accent-brand` | `text-on-brand` | the active view tab |
 | `accent-highlight` | `text-on-highlight` | the active terminal tab |
 | `danger` | `text-on-danger` | close-window hover, remove-chip hover |
-| `attention` | `text-on-attention` | the NEW badge (uplink), the warning triangle |
+| `attention` | `text-on-attention` | the NEW badge (uplink) |
 | `accent-primary`, `success`, `danger` (control hues) | `text-on-solid` (`--ui-ink`) | primary and armed buttons, a pressed tag, a solid state badge |
 
 A chip on a filled item uses a surface role (`surface-panel` for the scope chip
-on the active view tab and the turned-over warning triangle on a selected nav
-item).
+on the active view tab).
 
 ### Contrast
 
@@ -308,7 +307,7 @@ Stay literal, on purpose: line heights that fit text into a fixed box (`20px`,
 the chamfered constructions (the cuts themselves are shape tokens:
 [Shapes](#shapes-cuts-and-slants)); outline widths of focus rings;
 `border-radius:50%` (a circle is a shape, not a style); icon shapes drawn with
-`clip-path` (chevrons, arrows, the warning triangle, the error cross). Radii
+`clip-path`. Radii
 elsewhere are 0.
 
 ### Shapes: cuts and slants
@@ -407,8 +406,7 @@ it drew before; no screen knows which family is on.
 
 | Slot | Laid on | Without brushwork |
 | --- | --- | --- |
-| `view-glyph`; `seal-deck`, `seal-loadout`, `seal-uplink`, `seal-archive`, `seal-telemetry`, `seal-size`, `seal-lift`, `seal-ink` | the sign before a view tab's name (`.vseal`, chosen by the view's id in `data-view`): text `content`, or a seal picture painted in `seal-ink` | `"▞"`, `none`, `0px`, `transparent` |
-| `arrow-clip`; `mask-arrow` | the fold arrows a screen still draws as `.arr`; `FoldIcon` takes their place | the clip-path triangle, `none` |
+| `seal-ink` | the ink of a family's seals: an icon given as a mask, a region's seal | `transparent` |
 | `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint` | the label of a shared button or tag while its fill is tinted with its own hue (hover, pressed, checked, active) | the rest label |
 | `cell-frame-weight`, `cell-frame-weight-hover`, `status-run-idle-label`, `status-run-blocked-label` | a map cell's frame at rest and on hover; the ink of the words "idle" and "input required" (the mark beside them keeps its own tone). The current session also gets `stroke-active` under its cell | `1`, `1`, `status-run-idle-soft`, `status-run-blocked-emphasis` |
 | `tab-overlap`, `tab-fill`, `tab-fill-hover`, `rule-tab`, `rule-tab-width` | the tab strip: how far tabs lie over each other, their ground, the stroke between two tabs | `-8px`, `transparent`, `none`, `0px` |
@@ -487,7 +485,7 @@ A family's `motion` policy says which optional effects it has (`EFFECTS` in
 | --- | --- | --- | --- |
 | `glitch` | yes | the title's noise (`g-noise`), the working glyph's frames and tears (`think`, `tear-*`), the dormant vector glyph's jitter and ghosts | the title bursts (`Glitch.tsx`, `glitchRun.ts`), QuotaBar's bursts in q2 / q3 |
 | `breathe` | yes | QuotaBar glow and lift (`q-breath*`, `q-lift*`), the NEW badge of an update (`q-lift1`), a wanted slash argument (`pulse`) | — |
-| `pulse` | yes | blinking states: blocked session (`ss-blink`, tree and matrix), a live agent dot (`agblink`), "Initializing…" (`agBlinkTxt`), add-host busy (`hpulse`), the warning triangle and a rebooting rig (`warn-tri`) | the section badge flash (`Sidebar.tsx`, WAAPI) |
+| `pulse` | yes | blinking states: blocked session (`ss-blink`, tree and matrix), a live agent dot (`agblink`), "Initializing…" (`agBlinkTxt`), add-host busy (`hpulse`), a sign that waits (`ui-state-blink`) and a rebooting rig (`rig-blink`) | the section badge flash (`Sidebar.tsx`, WAAPI) |
 | `scan` | yes | hover light passes: + NEW RUN / NEW WORKTREE / OPEN REPOSITORY (`tr-scan`, `tr-pulse`), section plates and QuotaBar (`q-scan`) | — |
 | `reveal` | yes | entrances of new chat messages (`msgOpen`, `agFadeIn`) and agent rows (`agLine`, `agEdge`, `agSweep`, `agOpen`), the dialog boot beam (`.rv-beam`) | the agents' staged entrance (`entrance.ts`), Reveal's `window` boot |
 | `cycle` | yes | the working glyph's frames (`think`), now apart from `glitch` so a calm family keeps its turning glyph | — |

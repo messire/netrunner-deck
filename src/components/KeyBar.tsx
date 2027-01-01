@@ -2,6 +2,7 @@ import { Show, type JSX } from "solid-js";
 import type { Account, Tree } from "../api";
 import { localId } from "../servers";
 import { accountLabel } from "../api";
+import { Icon } from "../ui";
 import { buildLine } from "../build";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -22,7 +23,7 @@ export default function KeyBar(p: { tree?: Tree; selectedPane: string | null; ac
       <Key cap="CTRL+,">{lexicon.sections.deckConfig}</Key>
       <Show when={p.deck}><Key cap="R-CLICK">{wording.keys.menu}</Key></Show>
       <Show when={p.waiting}><Key cap="F2" waits>{wording.keys.input(p.waiting)}</Key></Show>
-      <div class="right"><Show when={p.deck}><span class="where">{where()}</span></Show><span class="who d">◆ {p.account ? accountLabel(p.account) : lexicon.empty.activeIdentity}</span>
+      <div class="right"><Show when={p.deck}><span class="where">{where()}</span></Show><span class="who d"><Show when={p.account}><Icon name="action.check" /> </Show>{p.account ? accountLabel(p.account) : lexicon.empty.activeIdentity}</span>
         <span class="build" title={`Netrunner Deck ${__DECK_VERSION__}, commit ${__DECK_COMMIT__}, built ${new Date(__DECK_BUILT__).toLocaleString()}${p.server ? `
 ${p.server.name}: ${p.server.kind} ${p.server.version ?? "?"}` : ""}`}>
           {buildLine(__DECK_VERSION__, __DECK_COMMIT__, import.meta.env.DEV)}{p.server?.version ? ` · ${p.server.kind} ${p.server.version}` : ""}

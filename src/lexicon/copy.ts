@@ -95,7 +95,7 @@ export function buildWording(t: Terms) {
       found: `${phrases.detected}, NO ${entities.link.one}`,
       noAccess: "no access",
       establish: `+ ${actions.link.establish}`,
-      manage: `⚙ ${sections.nodes}…`,
+      manage: `${sections.nodes}…`,
     },
 
     sidebar: {
@@ -217,7 +217,7 @@ export function buildWording(t: Terms) {
     },
 
     errors: {
-      noLinks: `${empty.activeLinks} — ⚙ ${path(sections.deckConfig, sections.nodes)}`,
+      noLinks: `${empty.activeLinks} — ${path(sections.deckConfig, sections.nodes)}`,
       autoSwitch: (e: unknown) => `auto-switch: ${String(e)}`,
       removeIdentity: (e: unknown) => `remove ${identity}: ${String(e)}`,
       groupHasWorktrees: "space has linked worktrees — right-click again and confirm to close the group",
@@ -244,8 +244,8 @@ export function buildWording(t: Terms) {
       ignoredGo: "Ignored files (.env, local databases) do not travel and are deleted too.",
       doneTitle: `TRANSFER ${states.complete}`,
       phase: { complete: "Complete" },
-      stopped: `✕ ${states.failed.toLowerCase()}`,
-      finished: `✓ ${states.complete.toLowerCase()}`,
+      stopped: `${states.failed.toLowerCase()}`,
+      finished: `${states.complete.toLowerCase()}`,
       noConversation: "no conversation yet — nothing to transfer",
       noRuns: `${empty.runs} in this branch — only the branch goes`,
       runFallback: run,
@@ -1480,7 +1480,7 @@ export function buildWording(t: Terms) {
       timeout: `The ${node} did not answer in time. It may be busy or hung.`,
     },
 
-    fault: (e: string) => `◇ DECK ${states.flatlined} — ${e}`,
+    fault: (e: string) => `DECK ${states.flatlined} — ${e}`,
   } as const;
 }
 

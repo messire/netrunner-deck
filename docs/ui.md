@@ -296,18 +296,18 @@ action came to.
 | `choice.on`, `choice.off` | a mark of a choice | `■`, `□`, `●` |
 | `nav.fold`, `nav.filter` | fold, filter | `▸`, `▾`, `.arr` |
 | `nav.deck`, `nav.loadout`, `nav.uplink`, `nav.archive`, `nav.telemetry` | the screens | `.vseal` |
-| `nav.settings`, `nav.search`, `nav.quickhacks`, `nav.constructs`, `nav.tasks`, `nav.daemons`, `nav.bookmark` | the other places | `⚙`, `⌕`, `⚡`, dock drawings, `★` |
+| `nav.settings`, `nav.quickhacks`, `nav.constructs`, `nav.tasks`, `nav.daemons`, `nav.bookmark` | the other places | `⚙`, `⚡`, dock drawings, `★` |
 | `nav.folder`, `nav.branch`, `nav.file` | a main worktree, a worktree of a branch, a file | diamond, `⎇`, `▤` |
 | `action.close`, `action.remove` | close, take away | `✕`, `×` |
 | `action.add`, `action.less` | add, less | `+`, `−` |
 | `action.refresh`, `action.play`, `action.edit`, `action.reply`, `action.copy`, `action.check` | do that | `↻`, `▶`, `✎`, `↩`, `⧉`, `✓` |
+| `action.maximize` | the window over the whole screen | `▢` |
 | `action.pin`, `action.hide`, `action.more`, `action.mode`, `action.bookmarked` | pin, hide a panel, more, permission mode, is a bookmark | pin drawing, `▶`, `⋯`, `⏵⏵`, `★` |
 | `action.up`, `action.down`, `action.left`, `action.right`, `action.swap` | there | `↑`, `↓`, `←`, `→`, `⇄` |
 | `action.show`, `action.conceal`, `action.enter` | show or hide a secret, the key Enter | `◉`, `◎`, `↵` |
 
-Signs that say nothing (`▞` before a title) are dropped, not redrawn. Still characters, until their
-screen is redone: the title bar, tabs, key bar and side dock (#235); Archives, Uplink, Deck Config, the
-command interface, menus and dialogs (#243), and with them `.arr`, `.vseal`, `.dot` and `.warn-tri`.
+Signs that say nothing (`▞` before a title) are dropped, not redrawn. A server's link is `LINK_STATE` of
+its `dotOf`. On a filled plate (the tab on screen) a state is an `Icon` in the plate's ink.
 
 ## Scale
 

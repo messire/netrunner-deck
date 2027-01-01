@@ -1,7 +1,7 @@
 import { Show, createSignal } from "solid-js";
 import { api, type AccountList } from "../api";
 import { wording } from "../lexicon/copy";
-import { ActionCard, Button, CardActions, Dialog, Notice } from "../ui";
+import { ActionCard, Button, CardActions, Dialog, Notice, StateIcon } from "../ui";
 
 /** A sign-in started per server and not finished yet: survives the card being shown again (another tab, a refresh). */
 const pending = new Map<string, { id: string; url: string }>();
@@ -54,7 +54,7 @@ export default function SignInCard(p: {
     p.onDone(list);
   });
   const copy = () => { const l = login(); if (l) api.clipboardWriteText(l.url).catch(() => {}); };
-  const title = () => <>{p.dialog ? "▞" : "▲"} {p.title ?? "SIGN IN TO CLAUDE"}{p.where && !p.dialog ? ` · ${p.where.toUpperCase()}` : ""}</>;
+  const title = () => <><Show when={!p.dialog}><StateIcon state="input" /></Show>{p.title ?? "SIGN IN TO CLAUDE"}{p.where && !p.dialog ? ` · ${p.where.toUpperCase()}` : ""}</>;
   const Cancel = () => <Show when={p.onCancel}><Button disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>;
   const Go = () => (
     <Show when={login()} fallback={<Button variant="primary" disabled={busy()} onClick={start}>{busy() ? "STARTING…" : "SIGN IN"}</Button>}>

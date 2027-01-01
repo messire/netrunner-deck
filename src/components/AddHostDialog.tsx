@@ -85,7 +85,7 @@ export default function AddHostDialog(p: {
   return (
     <Dialog onClose={() => p.onClose()} layer="over-panel" class="addhost" label={wording.addNode.title} dismiss="press" keys="box"
       onEnter={onEnter} initialFocus={() => user} focus="next-tick"
-      title={<>▞ {wording.addNode.title}</>} crumb={wording.addNode.about} hint="Enter · Esc"
+      title={wording.addNode.title} crumb={wording.addNode.about} hint="Enter · Esc"
       actions={<>
         <Button onClick={() => p.onClose()}>CANCEL</Button>
         <Button disabled={!!busy()} onClick={check}>{busy() === "check" ? "CHECKING…" : "CHECK"}</Button>

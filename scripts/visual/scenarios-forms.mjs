@@ -12,7 +12,7 @@ const body = ".prefs .pbody:not([hidden])";
 const addNode = [...config(0), { click: ".prefs .ui-btn.v-primary >> nth=-1" }];
 const node = (user, host) => [...addNode, { fill: ".addhost input >> nth=0", value: user }, { fill: ".addhost input >> nth=1", value: host }, { press: "Enter", settle: 1500 }];
 /** The menu of a row, its entry `n` with a submenu (0 COPY TO, 1 MOVE TO), the first target. */
-const transfer = (row, n) => [{ rightClick: row }, { hover: `.menu .menu-item:has(.arr) >> nth=${n}` }, { click: ".menu.sub .menu-item >> nth=0" }];
+const transfer = (row, n) => [{ rightClick: row }, { hover: `.menu .menu-item:has(.ui-fold) >> nth=${n}` }, { click: ".menu.sub .menu-item >> nth=0" }];
 const S = (name, query = "", storage = {}, steps = [], o = {}) => ({ name, query, storage, steps, ...o });
 export const scenarios = [
   S("archives-open", "", {}, [view(4), { click: ".wt-hd.awt >> nth=0" }, { click: ".wt-hd.awt >> nth=1" }]),
@@ -32,7 +32,7 @@ export const scenarios = [
   S("palette-keys", "", TERM, [{ press: "Control+k" }, { press: "ArrowDown" }, { press: "ArrowDown" }]),
   S("palette-identities", "", CHAT, [{ press: "F1" }], { expect: ".palette" }),
   S("menu-keys", "", TERM, [{ rightClick: ".side .wt-hd >> nth=0" }, { press: "ArrowDown" }, { press: "ArrowDown" }]),
-  S("menu-sub", "?xfer=1", TERM, [{ rightClick: `${trial} >> .wt-hd >> nth=0` }, { hover: ".menu .menu-item:has(.arr) >> nth=0" }], { expect: ".menu.sub" }),
+  S("menu-sub", "?xfer=1", TERM, [{ rightClick: `${trial} >> .wt-hd >> nth=0` }, { hover: ".menu .menu-item:has(.ui-fold) >> nth=0" }], { expect: ".menu.sub" }),
   S("dialog-tab", "", TERM, [{ click: ".tabs .tab.add" }], { expect: ".dlgbox" }),
   S("dialog-worktree", "?xfer=1", TERM, [{ click: `${trial} >> .tr-btn.wt >> nth=0` }], { expect: ".dlgbox" }),
   S("dialog-clone", "", TERM, [{ click: ".side .tr-btn.repo >> nth=0" }, { type: "https://github.com/o/a-repository-with-a-long-name-for-the-field.git" }], { expect: ".dlgbox" }),

@@ -538,7 +538,7 @@ const samePaths = () => { window.__deckAnswer = (cmd, a) => (cmd !== "uplink_syn
 await run("uplink-of-node", { storage: CHAT, query: "?xfer=1&node=mixed", init: samePaths }, async (t) => {
   await t.settle(9000);
   const behind = (await t.page.locator(".side .wt-hd .git.behind").allTextContents()).join();
-  check("uplink: the same path on two nodes, each with its own count", behind === "↓1,↓5", behind);
+  check("uplink: the same path on two nodes, each with its own count", behind === "1,5", behind);
 });
 
 // Deck Config › NODES: REMOVE MACHINE? takes the focus and disarms when it leaves.
@@ -592,7 +592,7 @@ await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
 
 // ARCHIVES: a run is shown whole by the pointer and by the keyboard, one at a time; an action in the row does not choose it.
 await run("archive-rows", { storage: TERM }, async (t) => {
-  await t.page.locator(".vtab:has([data-view=archive])").click(); await t.settle();
+  await t.page.locator(".vtab:has([data-icon='nav.archive'])").click(); await t.settle();
   await t.page.locator(".wt-hd.awt").first().click(); await t.settle();
   const full = ".ss.as.is-full", more = t.page.locator(".ss.as .ac-more");
   await more.nth(0).focus(); await t.page.keyboard.press("Enter"); await t.settle();
@@ -1186,7 +1186,7 @@ await runReal("title-sections", { query: "", storage: { ...TERM, "deck.dock": '{
     for (let x = 0; x < innerWidth; x++) { run = document.elementFromPoint(x, 20)?.hasAttribute("data-tauri-drag-region") ? run + 1 : 0; bare = Math.max(bare, run); }
     return {
       bare, fixed: [...bar.querySelectorAll(".gear, .win button")].every(hit), on: tabs.filter((x) => x.classList.contains("on")).every(hit),
-      shown: tabs.filter((x) => !x.classList.contains("out")).every(hit), out: tabs.filter((x) => x.classList.contains("out")).map((x) => x.querySelector(".vseal").dataset.view),
+      shown: tabs.filter((x) => !x.classList.contains("out")).every(hit), out: tabs.filter((x) => x.classList.contains("out")).map((x) => x.querySelector("[data-icon^=nav]").dataset.icon.slice(4)),
       more: !bar.querySelector(".vmore").classList.contains("out"), notes: !bar.querySelector(".vtabs.brief"), focus: document.activeElement?.className ?? "",
     };
   });
@@ -1202,7 +1202,7 @@ await runReal("title-sections", { query: "", storage: { ...TERM, "deck.dock": '{
     }
   }
   await appearance(t, ["setThemePreference", "netrunner"]); await appearance(t, ["setLexiconPreference", "netrunner"]);
-  await p.click(".vtab:has([data-view=telemetry])");
+  await p.click(".vtab:has([data-icon='nav.telemetry'])");
   const narrow = [];
   for (const w of [1000, 900, 800, 700, 600, 500]) { await resize(w); narrow.push(await look()); }
   const outs = narrow.map((l) => l.out.length);
@@ -1354,7 +1354,7 @@ await runReal("tab-strip", { query: "?tabs=30", storage: { "deck.selectedPane": 
     const widths = {};
     for (const s of ["idle", "working", "blocked"]) {
       await status(12, s);
-      widths[s] = await p.locator(tab(10)).evaluate((n) => [n.textContent.trim()[0], n.getBoundingClientRect().width]);
+      widths[s] = await p.locator(tab(10)).evaluate((n) => [n.querySelector("[data-icon]").dataset.icon, n.getBoundingClientRect().width]);
     }
     const w = Object.values(widths);
     check(`tab strip: ${theme}: a tab is as wide in every state`, new Set(w.map((x) => x[0])).size === 3 && w.every((x) => Math.abs(x[1] - w[0][1]) < 0.01), JSON.stringify(widths));
@@ -1838,9 +1838,9 @@ await run("telemetry-narrow", { ...TELE, query: "?telemetry=nodes,many,partial",
   await t.page.keyboard.press("Tab"); await t.page.locator(".uc-col").last().focus(); await t.settle();
   const inside = await t.page.evaluate(() => { const a = document.querySelector(".uc-call").getBoundingClientRect(), b = document.querySelector(".uc").getBoundingClientRect(); return a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom; });
   check("telemetry, smallest window: the callout of the last day is inside the chart", inside);
-  await t.page.locator(".vtab:has([data-view=archive])").click(); await t.settle();
-  check("telemetry: ARCHIVES is there beside it and opens", (await t.live(".vtab.on [data-view=archive]")) === 1 && (await t.live(".telemetry")) === 0 && (await t.live(".arc-q")) > 0);
-  await t.page.locator(".vtab:has([data-view=telemetry])").click(); await t.settle(1500);
+  await t.page.locator(".vtab:has([data-icon='nav.archive'])").click(); await t.settle();
+  check("telemetry: ARCHIVES is there beside it and opens", (await t.live(".vtab.on [data-icon='nav.archive']")) === 1 && (await t.live(".telemetry")) === 0 && (await t.live(".arc-q")) > 0);
+  await t.page.locator(".vtab:has([data-icon='nav.telemetry'])").click(); await t.settle(1500);
   check("telemetry: and back", (await t.live(".telemetry")) === 1 && /23\.78M/.test(await t.page.textContent(TOTAL)));
 });
 
@@ -1869,7 +1869,7 @@ await run("telemetry-waste", { ...TELE, query: "?telemetry=nodes,bots,waste" }, 
   check("telemetry, worth a look: only usage was asked for, nothing was told to a bot", (await calls()).every(([, m]) => ["report", "bots", "bot", "detail"].includes(m)));
   await t.page.locator(".tm-head > button").last().click(); await t.settle(1000);
   check("telemetry, worth a look: REFRESH asks each node once more", (await calls("bots")).length === 8);
-  await t.page.locator(".vtab:has([data-view=archive])").click(); await t.settle(120_000);
+  await t.page.locator(".vtab:has([data-icon='nav.archive'])").click(); await t.settle(120_000);
   check("telemetry, worth a look: closed, it asks nothing", (await calls("bots")).length === 8);
 });
 

@@ -1,17 +1,10 @@
 /* servers and DECK CONFIG, adding nodes and repositories, transfers. */
 /* ---- servers: server menu, preferences ---- */
-.dot{width:8px;height:8px;display:inline-block;transform:rotate(45deg);flex:none;border:var(--border-marker) solid var(--status-link-off);background:transparent;mask:var(--mask-mark) 0 0/100% 100% no-repeat}
-.dot.ok{background:var(--status-link-online);border-color:var(--status-link-online)}
-.dot.wait{border-color:var(--status-link-connecting)}
-.dot.warn{border-color:var(--status-link-degraded);background:var(--status-link-degraded)}
-.dot.bad{border-color:var(--status-link-offline)}
-.dot.off{border-color:var(--status-link-off)}
-.dot.off.new{border-color:var(--status-link-new)}
 .srv-anchor{position:fixed;z-index:45}
 .srv-menu{min-width:320px;max-width:min(460px,92vw)}
 .srv-menu .ui-pop-t{margin:0}
 .srv-menu hr{border:0;border-top:var(--border-hairline) solid var(--line-default);margin:5px 0}
-.srv-menu button{display:grid;grid-template-columns:14px 12px 1fr auto;gap:10px;width:100%;min-height:36px;padding:2px var(--space-2);cursor:pointer}
+.srv-menu button{display:grid;grid-template-columns:16px 16px 1fr auto;gap:10px;width:100%;min-height:36px;padding:2px var(--space-2);cursor:pointer}
 .srv-menu .chk{color:var(--selected-marker);font-weight:var(--weight-heavy)}
 .srv-menu .txt{display:flex;flex-direction:column;min-width:0}
 .srv-menu .nm{font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -70,8 +63,7 @@
 .acc-server{margin-top:var(--space-2);padding-top:2px;border-top:var(--border-hairline) solid var(--line-divider)}
 .acc-server>summary{display:flex;align-items:center;gap:var(--space-2);min-height:26px;color:var(--text-accent);cursor:pointer;list-style:none}
 .acc-server>summary::-webkit-details-marker{display:none}
-.acc-server>summary .arr{width:10px;height:10px}
-.acc-server[open]>summary .arr{transform:rotate(90deg)}
+.acc-server[open]>summary .ui-fold{transform:rotate(90deg)}
 .acc-server>summary:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
 .acc-order{max-width:640px;margin-top:2px}
 .set-row+.set-h{margin-top:var(--space-2)}
