@@ -677,6 +677,15 @@ export default function App() {
     await api.sendKeys(paneId, ["enter"]);
   };
   const createTab = createOnce();
+  /** A new chat is there to be written to: the keyboard goes to its composer once the chat is on the screen. */
+  let toCompose: string | null = null;
+  createEffect(() => {
+    const picked = selectedPane(), shown = currentPane();
+    if (picked !== toCompose) toCompose = null;
+    if (!toCompose || shown !== toCompose || !headless(toCompose)) return;
+    toCompose = null;
+    focusSoon(() => (document.activeElement?.matches("input,textarea,.dlgbox *") ? null : document.querySelector(".chat-field")?.querySelector("textarea")));
+  });
   const openTab = async (target: { workspaceId: string; pane?: string; main?: boolean }, kind: TabKind | null) => {
     if (kind) remember("deck.newTabKind", kind.id === "custom" ? "claude" : kind.id);
     const named = nameOf(target.workspaceId);
@@ -687,6 +696,7 @@ export default function App() {
         paneId = r?.root_pane?.pane_id;
       }
       if (!paneId) return;
+      if (!kind) toCompose = paneId;
       setSelectedPane(paneId);
       if (target.main) void assignMain(paneId);
       if (kind?.command) await startIn(paneId, kind.command);

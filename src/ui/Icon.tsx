@@ -28,6 +28,17 @@ export function Icon(p: { name: IconKey; size?: IconSize; class?: string }) {
 }
 
 /**
+ * The same drawing as a picture in one colour, for the signs that a long list repeats hundreds of times:
+ * a background costs no element and no layer of its own. A seal (a picture file) has none.
+ */
+export function iconPicture(name: IconKey, color: string): string {
+  const { drawings, weight, cap, join } = iconArt(), d = drawings[name];
+  const path = (x: string | undefined, paint: string) => (x ? `<path d="${x}" ${paint}/>` : "");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">${path(d.fill, `fill="${color}" fill-rule="evenodd"`)}${path(d.ink, `fill="${color}"`)}${path(d.line, `stroke="${color}" stroke-width="${weight}" stroke-linecap="${cap}" stroke-linejoin="${join}"`)}</svg>`;
+  return d.mask ? "none" : `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+/**
  * What is known of a run, a bot, a task or a link, as its shape in the state's colour: the one mark
  * for it, wherever it stands. The shape says it without the colour; the word stands beside it or in
  * the control's name. `pulse`: it waits for the user and blinks as the theme does.

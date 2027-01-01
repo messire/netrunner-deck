@@ -46,6 +46,8 @@
 /* A sent message being edited, and its EDIT link (on hover). */
 .msg.user.editing .bub{opacity:.45}
 .msg .who .msg-edit{visibility:hidden;margin-left:10px;color:var(--text-link);font:400 var(--size-meta-compact) var(--font-mono);letter-spacing:0;cursor:pointer}
+/* The sign's room, until it is drawn. */
+.msg .who .msg-edit.is-far{padding-left:calc(16px + 1ch)}
 .msg.user:hover .who .msg-edit{visibility:visible}
 .msg .who .msg-edit:hover{text-decoration:underline}
 .chat-editing{display:flex;gap:8px;min-height:24px;box-sizing:border-box;padding:2px 12px;font:var(--size-meta-compact) var(--font-mono);color:var(--entity-user);border-top:var(--border-hairline) solid var(--line-default)}
@@ -80,8 +82,8 @@
 .step b{color:var(--text-default);font-size:var(--size-text-dense)}
 .step .sum{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;font:var(--size-code-small) var(--font-mono)}
 .step .bad{color:var(--text-danger);font:var(--size-meta-compact) var(--font-mono)}
-.step .when,.step-end{color:var(--dim);font:var(--size-meta-compact) var(--font-mono)}
-.step-end{display:flex;align-items:center;gap:6px}
+.step :is(.when,.took){color:var(--dim);font:var(--size-meta-compact) var(--font-mono)}
+.step :is(.when,.ui-fold),.took+.ui-state{margin-left:calc(6px - var(--space-2))}
 .step:hover .sum{color:var(--text-default)}
 .steps{margin-left:var(--space-4)}
 .tool-why{margin:0 var(--space-3) 4px 34px;color:var(--text-danger);font:var(--size-code-small)/var(--leading-dense) var(--font-mono);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
@@ -90,6 +92,9 @@
 .msg.sys{font-size:var(--size-text-small);color:var(--text-muted);padding:2px 4px}.msg.sys .who{display:inline;font-size:var(--size-label-small);color:var(--text-label);margin-right:6px}
 .chat-note{font-size:var(--size-label);color:var(--text-muted);text-align:center;letter-spacing:var(--tracking-label)}.chat-note.err{color:var(--text-danger)}
 .chat-fault{width:var(--msg-wide);text-align:left;letter-spacing:0;overflow-wrap:anywhere}
+/* A sign of the log as a picture (`logSigns` in ChatView): many of them, no layer each. */
+.sign{--g:none;flex:none;width:16px;height:16px;background:var(--g)}
+.turn-foot::before{content:"";flex:none;width:16px;height:16px;background:var(--g-done)}
 .turn-foot{display:flex;align-items:center;gap:5px;color:var(--dim);font:var(--size-meta-compact) var(--font-mono);padding:0 1px;margin-bottom:var(--space-2)}
 /* The "working" glyph: the glitching triangle sprite (60 frames, 15 fps, 4 s loop), drawn via background-position steps. */
 .think{position:relative;display:inline-block;width:28px;height:28px;flex:none;vertical-align:middle;background:var(--glyph-working) 0 0/28px auto no-repeat;animation:think 4s steps(60) infinite;filter:drop-shadow(0 0 4px var(--glow-brand))}

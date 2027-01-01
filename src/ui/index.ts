@@ -23,7 +23,7 @@ export { focusSoon } from "./focus";
 export { holdFocus, modalOpen } from "./modalFocus";
 export { TaskProgress } from "./TaskProgress";
 export { InlineEdit, type InlineEditBlur } from "./InlineEdit";
-export { FoldIcon, Icon, Outcome, StateIcon, type IconSize } from "./Icon";
+export { FoldIcon, Icon, Outcome, StateIcon, type IconSize, iconPicture } from "./Icon";
 export { BOT_STATE, LINK_STATE, RUN_STATE, TASK_STATE, type ServerLink } from "./states";
 export type { IconKey, StateName } from "../theme/icons";
 export { Scale } from "./Scale";
