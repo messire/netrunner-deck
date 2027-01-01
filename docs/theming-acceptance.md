@@ -46,12 +46,13 @@ size and line height of chat and terminal are unchanged.
 
 Known deviations:
 
-- Not tried in a real Tauri window: dragging, maximize by double click, resize at the edges, the
-  window's buttons.
-- A chat of 400 entries takes 14 % more memory; opening it and typing in it cost what they did.
+- The real window (#248) was tried on a Windows Server 2025 with WebView2 at 100 % and 125 %: buttons, drag, double click, edges and corners, minimize, close. Not
+  tried: the installed release, a desktop Windows, several monitors, another scale while it runs. The narrowest window gives the page about 1085 px, not 1100.
+- Idle (#246): the blinking sign of INPUT REQUIRED and the title's glitch still draw; in Zen the soft blink and the working mark do so at 60 frames/s. The limit bars stand still.
+- Memory (#247): the app holds 0.9 MiB more JS heap than before the redesign when no chat is open; a chat of 400 entries adds 9.6 MiB, as it did (9.4). The process is not larger.
 - FAILED stands first among the bots' groups, before ACTIVE and PAUSED.
-- At 1100 the callout of USAGE's first column lies over the next day labels. In Zen both nodes of SYNC
-  can shorten to the same name; the whole names stand below.
+- In Zen the two selects of SYNC show only the distinct part of long node names; the whole names stand below and in the list.
+- Masking in LOADOUT knows places and shapes of secrets, not meanings: `docs/ui.md` lists what it does not cover.
 
 ## Contracts and the checks that hold them
 
