@@ -24,6 +24,8 @@ export interface QuotaBarProps {
   label: string;
   /** 0..100; null when there is no figure (not the same as 0 %). */
   pct: number | null;
+  /** What stands for a figure there is not ("--"). */
+  none?: string;
   /** The time to reset, in its own column right of the figure; "" keeps the column empty. */
   reset?: string;
   resetTitle?: string;
@@ -154,7 +156,7 @@ export function QuotaBar(p: QuotaBarProps) {
             </Show>
           </span>
         </span>
-        <span class={`ui-q-pc ${tier()}`}>{p.pct != null ? `${p.pct}%` : "--"}</span>
+        <span class={p.pct != null ? `ui-q-pc ${tier()}` : "ui-q-pc is-none"}>{p.pct != null ? `${p.pct}%` : p.none ?? "--"}</span>
         <Show when={p.reset !== undefined}><span class="ui-q-rs" title={p.resetTitle}><Show when={p.reset}><Icon name="action.refresh" /> {p.reset}</Show></span></Show>
       </div>
     </div>

@@ -97,7 +97,9 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     };
   // ?hotquota: the second identity near its limits (yellow and red bars, which glitch), for
   // scripts/visual/behaviour.mjs; the captures never set it.
-  if (new URLSearchParams(location.search).has("hotquota") && accounts.accounts[1]) accounts.accounts[1].usage = { fiveHour: { pct: 93 }, sevenDay: { pct: 76 } };
+  // ?hotquota=none: it has no figure for one window.
+  const hot = new URLSearchParams(location.search).get("hotquota");
+  if (hot !== null && accounts.accounts[1]) accounts.accounts[1].usage = hot === "none" ? { sevenDay: { pct: 24 } } : { fiveHour: { pct: 93 }, sevenDay: { pct: 76 } };
 
   // A Claude Code-like transcript that grows a line every few seconds.
   const DIM = "\x1b[2m", RST = "\x1b[0m", BAND = "\x1b[48;2;40;40;40m";

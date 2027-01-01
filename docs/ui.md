@@ -77,8 +77,22 @@ One native button: `mark`, `name`, `meta`, `selected`, `tone` (`attention`, `suc
 edge's colour, the words beside it say why), `run` (selected, it is the plate), and any button attribute. A row that holds
 buttons of its own is an element with the class `ui-row`, `sel` when selected, `is-attention` /
 `is-success` / `is-error` / `is-run`, `is-own` (it belongs to the chat on screen: its contour), `is-bare`
-(no fill at rest: + NEW RUN); its parts may take `ui-row-n` (the name) and `ui-row-m` (the meta). `.ui-row` is at
+(no fill at rest: + OPEN REPOSITORY); its parts may take `ui-row-n` (the name) and `ui-row-m` (the meta). `.ui-row` is at
 least `row-tree` high and grows with a text of several lines.
+
+## The sidebar: runs, the matrix, identities
+
+`Sidebar.tsx`, `Orchestrators.tsx`, `Bookmarks.tsx`, `Cells.tsx` (#236).
+
+- **Levels** are told by the indent and by one hue for a heading: server, repository, worktree. A run is plain text. The chosen run is the plate; its state stands beside the plate, never on it.
+- **Beside a name** stands one state, the first that is true of: input required, failed, working, waiting. What else is known (agent, context, folder, owner, primary checkout, git) is in the tip.
+  Counts stand at the right, in the order count, `+`, fold.
+- **The name is a button** (`.rn`): Tab reaches it, Enter opens, the menu key opens the row's menu, the focus opens the tip. The ring is the row's. One tip serves the sidebar (`createRunTip`); `spoken()`
+  gives the same facts as the control's name.
+- **`AddButton`** is the `+` of a head: a run in a worktree, a worktree in a repository, a repository on a server, a MAIN. Always shown. A create button with words stays where there is no such head.
+- **`CellGrid`** is the matrix of one MAIN and the map of all tabs: one stop for Tab, arrows, Home and End between cells. From 49 cells on they stand close, without frames and still; seven lines at most, then it
+  scrolls. `Legend` counts each state that occurs, what asks for the user first, and filters the matrix.
+- A limit without a figure says NO DATA over a broken line, never 0 or a full bar.
 
 ## The title bar, the tab strip, the key bar
 
@@ -366,7 +380,7 @@ To look at it: `?constructs=life` and the other kinds in `src/standin-life.ts`; 
 
 One usage bar of a 5h / 7d window: label, segmented bar, figure and, optionally,
 the time to reset. `compact` is the folded block's small bar (label and figure
-above, square segments below, effects scaled down); the default is the card row
+above, square segments below, effects scaled down); `none` is the word for a figure there is not; the default is the card row
 (leaning segments). Pass `muted` for an identity that is not the active one.
 
 - The number of segments follows the bar's own width (ResizeObserver):
@@ -571,7 +585,7 @@ changed then (#233 changed the look on purpose).
 | Job progress | NewRepoBox clone, transfer dialogs | class name only (`.clone-progress` / `.xfer-progress`, the same rules) | `TaskProgress`, one class `.task-progress` | both. `QuotaBar` stays apart: a level with tiers and effects, not a task meter |
 | Tabs | TabBar, the view rail, Deck Config nav, Key Vault machines, CATALOGUE / SYNC, Daemons tabs | semantics from none to full ARIA, counts, look per place | — | apart: the shapes differ, and giving them one markup changes roles and attributes. The terminal tab strip is a `tablist` of buttons with one Tab stop (`choiceAfter`; the arrows move the focus, Enter or Space opens), without `tabpanel`: its tabs are open documents (close, status) shown in one pane view that is not theirs, so there is no panel to name with `aria-controls` |
 | Status pips and labels | tree, session map, chat header, daemons, links, sync pills | the same state has different colours per surface | — | apart; #18 names the paints by kind, not surface (`status-run-*`, `-soft`, `-emphasis`, `-faint`) |
-| Creation buttons | NEW RUN, NEW WORKTREE, OPEN REPOSITORY, `+` | glyph, shape, hover sweep per entity | — | since #233 one quiet row (`tr-btn ui-row`), told apart by its words |
+| Creation buttons | NEW RUN, NEW WORKTREE, OPEN REPOSITORY, `+` | glyph, shape, hover sweep per entity | — | since #236 a `+` on the head of what it adds to (`AddButton`), with its words in the title and name; `tr-btn` where there is no head |
 | Pane headers | TerminalView, ChatView | status colours inline, popovers | — | apart: two places with different content; the inline colours go with #18 |
 | Inline rename | Sidebar identity name, Deck Config node name | blur saves vs blur cancels; the sidebar stops every key and its clicks (the tree's own keys), Deck Config only Esc | `InlineEdit` `blur` save / cancel | both; the sidebar passes its key and click stops as handlers. Both now end once and prevent Esc's default |
 | Glitch and Think | Glitch (tab pulse), Think sprite | — | — | apart: two effects, gated by the theme's effects |

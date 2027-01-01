@@ -1,10 +1,10 @@
 /* account cards, the session map. */
 /* An identity: a block of its panel, parted from the next by a line. The active one has the edge a
    selected row has, in the colour of what runs. */
-.bio{position:relative;padding:6px var(--space-2) 8px 10px;cursor:default}
-.bio:not(.fold)+.bio{border-top:var(--border-hairline) solid var(--line-divider)}
-.bio:not(.off,.fold):before{content:"";position:absolute;left:0;top:6px;bottom:8px;width:var(--row-edge-width);background:var(--success)}
-.bio .hd{display:flex;align-items:center;gap:var(--space-2);min-height:24px;margin-bottom:2px}
+.bio{position:relative;padding:3px var(--space-2) 4px 10px;cursor:default}
+.bio:not(.is-folded)+.bio{border-top:var(--border-hairline) solid var(--line-divider)}
+.bio:not(.off,.is-folded):before{content:"";position:absolute;left:0;top:4px;bottom:5px;width:var(--row-edge-width);background:var(--success)}
+.bio .hd{display:flex;align-items:center;gap:var(--space-2);min-height:24px;margin-bottom:0}
 .bio .nt{flex:1;display:flex;align-items:center;gap:var(--space-2);min-width:0}
 .bio .num{flex:none;color:var(--text-dim);font:var(--size-meta) var(--font-mono)}
 .bio .acc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-accent);font:var(--weight-strong) var(--size-name-large) var(--font-display);letter-spacing:var(--tracking-label)}
@@ -16,26 +16,46 @@
 .bio-qs{flex:1 1 auto;min-width:0}
 @container (max-width:230px){.bio-q .ui-enso{display:none}}
 /* Folded: the active account's name, then 5H and 7D as compact bars (QuotaBar compact) in one line. */
-.bio.fold{container-type:inline-size;display:flex;align-items:center;gap:14px;min-height:34px;padding:4px var(--space-2) 2px 10px;cursor:pointer}
-.bio.fold .tm-name{display:flex;align-items:center;flex:0 100 auto;min-width:0;max-width:46%}
-.bio.fold .tm-q{flex:1 1 auto;display:flex;align-items:center;gap:14px;min-width:0}
-.bio.fold .ui-quota{flex:1 1 0}
+.bio.is-folded{container-type:inline-size;display:flex;align-items:center;gap:14px;min-height:34px;padding:2px var(--space-2) 6px 10px;cursor:pointer}
+.bio.is-folded .tm-name{display:flex;align-items:center;flex:0 100 auto;min-width:0;max-width:46%}
+.bio.is-folded .tm-q{flex:1 1 auto;display:flex;align-items:center;gap:14px;min-width:0}
+.bio.is-folded .ui-quota{flex:1 1 0}
 /* Narrow: the name ellipsizes; labels, figures and bars stay (the bars hold fewer segments). */
-@container (max-width:250px){.bio.fold .tm-q{gap:10px}.bio.fold .ui-q-pc{padding-left:5px}}
-/* Session map: header counts, then one indicator per tab. */
-.map{padding:2px var(--space-2) 0 10px}
-.map .hd{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 10px;font:var(--size-meta) var(--font-mono);white-space:nowrap}
-.map .hd .y{color:var(--entity-repo)}.map .hd .g{color:var(--entity-worktree)}.map .hd .t{color:var(--entity-session)}
+@container (max-width:250px){.bio.is-folded .tm-q{gap:10px}.bio.is-folded .ui-q-pc{padding-left:5px}}
+/* The matrix of a MAIN and the map of all tabs (Cells.tsx): what there is, a cell per run, the legend. */
+.map{padding:0 0 0 6px}
+.map .hd{display:flex;flex-wrap:wrap;gap:0 12px;margin:0 0 2px 5px;font:var(--size-meta) var(--font-mono);color:var(--text-dim);white-space:nowrap}
+.map .hd b{color:var(--text-default);font-weight:var(--weight-strong)}
+/* Its corners are marked where the theme cuts rows (as long as the cut, so elsewhere there are none) */
+.cells-box{--k:linear-gradient(var(--line-accent),var(--line-accent));--l:calc(var(--cut-row)*1.6);padding:5px;
+  background:var(--k) left top/var(--l) 1px,var(--k) left top/1px var(--l),var(--k) right top/var(--l) 1px,var(--k) right top/1px var(--l),
+    var(--k) left bottom/var(--l) 1px,var(--k) left bottom/1px var(--l),var(--k) right bottom/var(--l) 1px,var(--k) right bottom/1px var(--l);background-repeat:no-repeat}
 /* Fixed-size cells with a fixed gap, packed from the left; a wider panel only leaves more room on the right. */
-.cells{display:grid;grid-template-columns:repeat(auto-fill,24px);grid-auto-rows:24px;justify-content:start;gap:3px;margin-top:6px}
-.cells b{--pc:var(--line-field);position:relative;display:block;width:24px;height:24px;cursor:pointer}
-.cells b:before{content:"";position:absolute;inset:0;box-sizing:border-box;border:1px solid var(--pc);background:linear-gradient(315deg,var(--pc) calc(var(--cut-state) * .7071 + 1px),transparent calc(var(--cut-state) * .7071 + 1.3px)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state) - 1px),calc(100% - var(--cut-state) - 1px) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--mask-mark-frame) 0 0/100% 100% no-repeat;opacity:var(--cell-frame-weight)}
-.cells .ui-state{position:absolute;inset:0;margin:auto}
-.cells b:hover{--pc:var(--line-accent)}
-.cells b:hover:before{opacity:var(--cell-frame-weight-hover)}
+.cells{display:grid;grid-template-columns:repeat(auto-fill,24px);grid-auto-rows:24px;justify-content:start;gap:3px;max-height:calc(7 * 27px);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+.cell{--pc:var(--line-field);position:relative;display:block;width:24px;height:24px;padding:0;border:0;background:none;cursor:pointer}
+.cell:before{content:"";position:absolute;inset:0;box-sizing:border-box;border:1px solid var(--pc);background:linear-gradient(315deg,var(--pc) calc(var(--cut-state) * .7071 + 1px),transparent calc(var(--cut-state) * .7071 + 1.3px)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state) - 1px),calc(100% - var(--cut-state) - 1px) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--mask-mark-frame) 0 0/100% 100% no-repeat;opacity:var(--cell-frame-weight)}
+.cell .ui-state{position:absolute;inset:0;margin:auto}
+.cell:hover{--pc:var(--line-accent)}
+.cell:hover:before{opacity:var(--cell-frame-weight-hover)}
+.cell:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px}
 /* The current session: its frame in the selection colour, and the active stroke under the cell
    (a family without one keeps the frame only), apart from any state's shape. */
-.cells b.cur{--pc:var(--selected-marker);background:var(--stroke-active) center bottom/72% var(--stroke-active-height) no-repeat}
-.cells b.cur:before{opacity:1}
-.map .lg{flex-wrap:wrap;gap:4px 12px;margin-top:8px}.map .lg>span{white-space:nowrap}
-.acc-where{color:var(--text-dim);margin:0 0 4px 10px;font-size:var(--size-label-tiny)}
+.cell.cur{--pc:var(--selected-marker);background:var(--stroke-active) center bottom/72% var(--stroke-active-height) no-repeat}
+.cell.cur:before{opacity:1}
+/* Hundreds: close together, a frame only on the one that is current or pointed at */
+.cells.is-dense{grid-template-columns:repeat(auto-fill,18px);grid-auto-rows:18px;gap:0;max-height:calc(7 * 18px)}
+.is-dense>.cell{width:18px;height:18px}
+.is-dense>.cell:not(.cur,:hover):before{content:none}
+.cells-lg{display:flex;flex-wrap:wrap;gap:0 4px;margin:2px 0}
+.cells-lg>*{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:0 5px;border:0;background:none;font:var(--size-caption) var(--font-mono);color:var(--text-muted);white-space:nowrap}
+.cells-lg b{color:var(--text-default);font-weight:var(--weight-strong)}
+.cells-lg>button{cursor:pointer}
+.cells-lg>button:hover{background:var(--interactive-hover-bg-soft)}
+.cells-lg>button:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
+.cells-lg>button[aria-pressed=true]{background:linear-gradient(var(--choice-line),var(--choice-line)) left bottom/100% 2px no-repeat,var(--choice-fill);color:var(--choice-ink)}
+/* Whose identities these are, and + ADD IDENTITY */
+.acc-where{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);margin:0 0 2px 10px}
+.ui-region.is-folded>.acc-where{margin-top:4px}
+.acc-where>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim);font:var(--size-label-tiny) var(--font-mono)}
+.acc-where>.tr-btn{flex:none;min-height:24px;padding:0 var(--space-2);border:0;background:none;cursor:pointer}
+.acc-where>.tr-btn:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}

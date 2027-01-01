@@ -13,8 +13,10 @@ import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, FoldIcon, Icon, InlineEdit, QuotaBar, QuotaEnso, RegionHead, RUN_STATE, ServerSection, StateIcon } from "../ui";
 import { effectOn, tokenValue } from "../theme/engine";
-import Orchestrators, { NodeBadge, type MainRetry, type NodeNote, type OrchestraSection } from "./Orchestrators";
+import type { StateName } from "../theme/icons";
+import Orchestrators, { AddButton, ServerMark, type MainRetry, type NodeNote, type OrchestraSection } from "./Orchestrators";
 import Bookmarks from "./Bookmarks";
+import { CellGrid, Legend, createRunTip, runTipView, spoken, type About, type RunTip } from "./Cells";
 import type { Bookmark } from "../nav";
 import { loadView, orchestraServers, saveView, stateOf, type RunsView } from "../orchestra";
 
@@ -93,9 +95,6 @@ type Node = RootNode | TabNode;
 /** The two views of RUNS, left to right. */
 const VIEWS: RunsView[] = ["orchestrators", "repositories"];
 
-// Only the words the dot cannot carry: working/idle are the dot alone.
-const statusWord = (s: AgentStatus, shell: boolean) =>
-  shell ? "SHELL" : s === "blocked" || s === "done" ? runState(s) : "";
 const storage = () => (typeof localStorage === "undefined" ? undefined : localStorage);
 
 /**
@@ -242,24 +241,28 @@ export default function Sidebar(p: Props) {
     const root = ws?.worktree?.checkout_path;
     if (root) p.onNewWorktree(r.label, root, serverOf(ws.workspace_id) || undefined);
   };
-  /** Claude Code is CC; other agents their first two letters; a shell SH. */
-  const kindTag = (k: string | null) => (!k ? "SH" : /claude/i.test(k) ? "CC" : k.slice(0, 2).toUpperCase());
+  const tip = createRunTip();
+  /** Panes whose last turn failed, as their server says (`Tree.roles`). */
+  const failed = createMemo(() => failedPanes(p.tree));
+  const markOf = (status: AgentStatus, ids: string[]) => RUN_STATE[stateOf(status, ids.some((id) => failed().has(id)))];
+  const wordOf = (status: AgentStatus, mark: StateName) => (mark === "failed" ? lexicon.states.failed : runState(status));
 
   const SessionRow = (q: { s: SessionNode; level: "tab" | "pane"; tab: Tab }) => {
     const ctx = () => ctxPct(q.s.agent?.tokens ?? q.s.pane.tokens);
     const shell = () => !q.s.agent && !q.s.pane.agent;
-    const word = () => statusWord(q.s.status, shell());
+    const mark = (): StateName => (shell() ? "shell" : markOf(q.s.status, [q.s.id]));
+    const word = () => (shell() ? "SHELL" : wordOf(q.s.status, mark()));
+    const name = () => (q.level === "tab" ? q.tab.label : q.s.label);
+    const about = (): About => ({ name: name(), state: mark(), word: word(), lines: [q.s.main && wording.sidebar.mainHint, [q.s.agentKind, ctx() !== null && `context ${ctx()}%`].filter(Boolean).join(" · "), q.s.pane.cwd] });
     return (
       <div class="ss-line">
         <div class={`ss ui-row is-run ${q.s.id === p.selectedPane ? "sel" : ""}`}
-             title={[q.s.main ? wording.sidebar.mainHint : "", q.s.pane.cwd, word(), ctx() !== null ? `context ${ctx()}%` : ""].filter(Boolean).join(" · ") || undefined}
              onClick={() => p.onSelectPane(q.s.id)}
              onContextMenu={(e) => { e.preventDefault(); q.level === "tab" ? p.onTabMenu(e, q.tab) : p.onPaneMenu(e, q.s.pane); }}>
-          <span class={`nm ${shell() ? "sh" : ""}`}>{q.level === "tab" ? q.tab.label : q.s.label}</span>
+          <button type="button" class={`nm rn ${shell() ? "sh" : ""}`} aria-label={spoken(about())} aria-current={q.s.id === p.selectedPane ? "true" : undefined} {...tip.handlers(about)}>{name()}</button>
           <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => p.onSplit(q.s.id))}><Icon name="action.add" /></button>
-          <span class="kd">{kindTag(q.s.agentKind)}</span>
         </div>
-        <span class="ss-st" title={word() || runState(q.s.status)}><StateIcon state={shell() ? "shell" : RUN_STATE[stateOf(q.s.status, false)]} pulse={q.s.status === "blocked"} /></span>
+        <span class="ss-st" title={word()}><StateIcon state={mark()} pulse={q.s.status === "blocked"} /></span>
       </div>
     );
   };
@@ -269,12 +272,12 @@ export default function Sidebar(p: Props) {
       <div class="ss-line">
         <div class={`ss ui-row is-run split ${!isOpen(q.t) && q.t.sessions.some((s) => s.id === p.selectedPane) ? "sel" : ""}`}
              onClick={(e) => select(q.t, e)} onContextMenu={(e) => { e.preventDefault(); p.onTabMenu(e, q.t.tab); }}>
-          <span class="nm">{q.t.tab.label}</span>
+          <button type="button" class="nm rn">{q.t.tab.label}</button>
           <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => { const pane = firstPane(q.t); if (pane) p.onSplit(pane.pane_id); })}><Icon name="action.add" /></button>
           <span class="kd">{q.t.sessions.length}</span>
           <button class="tg" title={isOpen(q.t) ? "collapse" : "expand"} onClick={(e) => toggle(q.t, e)}><FoldIcon open={isOpen(q.t)} /></button>
         </div>
-        <span class="ss-st"><StateIcon state={RUN_STATE[stateOf(q.t.status, false)]} pulse={q.t.status === "blocked"} /></span>
+        <span class="ss-st"><StateIcon state={markOf(q.t.status, q.t.sessions.map((s) => s.id))} pulse={q.t.status === "blocked"} /></span>
       </div>
       <Reveal when={isOpen(q.t)}>
         <div class="ss-kids"><Rows each={q.t.sessions}>{(s) => <Reveal when={shows(q.m, s())}><SessionRow s={s()} level="pane" tab={q.t.tab} /></Reveal>}</Rows></div>
@@ -284,31 +287,34 @@ export default function Sidebar(p: Props) {
 
   const SpaceRow = (q: { s: SpaceNode; repo?: RepoNode }) => {
     const m = () => spaceMode(q.s, q.repo);
+    const about = (): About => {
+      const w = q.s.workspace.worktree, g = gitOf(q.s);
+      return { name: w?.branch ?? q.s.workspace.label, lines: [q.s.root ? "primary checkout" : q.s.linked && "linked worktree",
+        g?.behind ? `${g.behind} commit(s) behind ${g.upstream ?? "upstream"} · right-click → PULL` : "", g?.ahead ? `${g.ahead} commit(s) ahead of ${g.upstream ?? "upstream"}` : "", w?.checkout_path] };
+    };
     return (
       <div class="wt-grp">
         <div class={`wt-hd ui-row ${m() === "closed" && contains(q.s, p.selectedPane) ? "sel" : ""}`}
-             title={q.s.workspace.worktree?.checkout_path ?? undefined}
              onClick={(e) => selectSpace(q.s, m(), e)} onContextMenu={(e) => { e.preventDefault(); p.onWorkspaceMenu(e, q.s.workspace); }}>
           <span class="wt-tab">
-            <span class="wt-mk" classList={{ on: isActive(q.s) }} title={q.s.linked ? "linked worktree" : undefined}><Icon name={q.s.linked ? "nav.branch" : "nav.folder"} /></span>
-            <span class="nm">{q.s.workspace.worktree?.branch ?? q.s.workspace.label}</span>
-            <Show when={q.s.root}><Badge size="compact" title="primary checkout">ROOT</Badge></Show>
+            <span class="wt-mk" classList={{ on: isActive(q.s) }}><Icon name={q.s.linked ? "nav.branch" : "nav.folder"} /></span>
+            <button type="button" class="nm rn" aria-label={spoken(about())} {...tip.handlers(about)}>{about().name}</button>
           </span>
           <Show when={gitOf(q.s)}>{(g) => (
             <>
-              <Show when={g().behind}><span class="git behind" title={`${g().behind} commit(s) behind ${g().upstream ?? "upstream"} · right-click → PULL`}><Icon name="action.down" />{g().behind}</span></Show>
-              <Show when={g().ahead}><span class="git ahead" title={`${g().ahead} commit(s) ahead of ${g().upstream ?? "upstream"}`}><Icon name="action.up" />{g().ahead}</span></Show>
+              <Show when={g().behind}><span class="git behind"><Icon name="action.down" />{g().behind}</span></Show>
+              <Show when={g().ahead}><span class="git ahead"><Icon name="action.up" />{g().ahead}</span></Show>
             </>
           )}</Show>
-          <span class="wt-line" />
-          <span class="wt-cnt">{String(q.s.tabs.length).padStart(2, "0")}</span>
+          <span class="wt-sp" />
+          <span class="wt-cnt">{two(q.s.tabs.length)}</span>
+          <AddButton label={wording.sidebar.newRun} hint={wording.sidebar.newRunHint} onClick={() => p.onNewTab(q.s.id)} />
           <button class="tg" title={modeHint(m())} onClick={(e) => cycleNode(q.s.id, m(), e)}><ModeIcon m={m()} /></button>
         </div>
         <Reveal when={m() !== "closed"}>
           <div class="wt-body">
             <Rows each={q.s.tabs}>{(t) => <Reveal when={shows(m(), t())}><TabRow t={t()} m={m()} /></Reveal>}</Rows>
             <Reveal when={m() === "active" && !isActive(q.s)}><div class="micro wt-none">{wording.sidebar.none}</div></Reveal>
-            <button class="tr-btn ss-new ui-row is-bare" title={wording.sidebar.newRunHint} onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}>{wording.sidebar.newRun}</button>
           </div>
         </Reveal>
       </div>
@@ -323,12 +329,12 @@ export default function Sidebar(p: Props) {
              onClick={(e) => cycleNode(q.r.id, m(), e)} onContextMenu={(e) => { e.preventDefault(); p.onRepoMenu?.(e, q.r); }}>
           <span class="nm">{q.r.label}</span>
           <span class="cnt">{q.r.spaces.length}·{q.r.agents}</span>
+          <AddButton label="New worktree" hint="new worktree in this repo (worktree.create)" onClick={() => newWorktree(q.r)} />
           <button class="tg" title={modeHint(m())} onClick={(e) => cycleNode(q.r.id, m(), e)}><ModeIcon m={m()} /></button>
         </div>
         <Reveal when={m() !== "closed"}>
           <div class="rp-body">
             <Rows each={q.r.spaces}>{(s) => <Reveal when={shows(m(), s())}><SpaceRow s={s()} repo={q.r} /></Reveal>}</Rows>
-            <button class="tr-btn wt ui-row is-bare" title="new worktree in this repo (worktree.create)" onClick={(e) => stop(e, () => newWorktree(q.r))}>+ New worktree</button>
           </div>
         </Reveal>
       </div>
@@ -341,10 +347,10 @@ export default function Sidebar(p: Props) {
 
   return (
     <aside class="side" ref={(el) => (aside = el)}>
-      <Bookmarks tree={p.tree} list={p.bookmarks ?? []} selectedPane={p.selectedPane} serverName={(id) => p.sections?.find((s) => s.id === id)?.name} isOffline={p.isOffline}
+      <Bookmarks tip={tip} tree={p.tree} list={p.bookmarks ?? []} selectedPane={p.selectedPane} serverName={(id) => p.sections?.find((s) => s.id === id)?.name} isOffline={p.isOffline}
         onSelect={p.onSelectPane} onRemove={(id) => p.onUnmark?.(id)} onMenu={p.onPaneMenu} />
       <section class={`ui-region ${mode() !== "closed" ? "" : "is-folded"}`}>
-        <RegionHead title={lexicon.sections.runs} seal="runs" open={mode() !== "closed"} meta={mode() !== "closed" && modeLabel(mode()) ? <span class="md" ref={(el) => (modeBadge = el)}>{modeLabel(mode())}</span> : undefined} hint={modeHint(mode())} onFold={cycleMode} />
+        <RegionHead title={lexicon.sections.runs} seal="runs" open={mode() !== "closed"} meta={mode() !== "closed" ? <>{two(totals().sessions)} <span class="md" ref={(el) => (modeBadge = el)}>{modeLabel(mode())}</span></> : undefined} hint={modeHint(mode())} onFold={cycleMode} />
         <Reveal when={mode() === "closed"} as="menu">
           <div class="fold-stats" onClick={cycleMode}>
             <span class="y"><b>{totals().repos}</b> repo</span><span class="g"><b>{totals().spaces}</b> worktree</span><span class="d"><b>{totals().sessions}</b> {wording.sidebar.runWord}</span>
@@ -377,8 +383,7 @@ export default function Sidebar(p: Props) {
                 <div class={`row ui-row is-attention ${w().id === p.selectedPane ? "sel" : ""}`} onClick={() => p.onSelectPane(w().id)}
                      onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, w().session.pane); }}>
                   <StateIcon state="input" />
-                  <span class="nm"><span class="path">{w().path.slice(0, at())}</span>{w().path.slice(at())}</span>
-                  <span class="kind">{w().session.agentKind?.toUpperCase() ?? ""}</span>
+                  <button type="button" class="nm rn"><span class="path">{w().path.slice(0, at())}</span>{w().path.slice(at())}</button>
                 </div>
               );
             }}
@@ -391,7 +396,7 @@ export default function Sidebar(p: Props) {
         {/* Both views stay mounted: a switch keeps searches, filters and folds. */}
         <Show when={orchestras().length > 0}>
           <div id="rv-panel-orchestrators" role="tabpanel" aria-labelledby="rv-tab-orchestrators" class="tree oc-view" hidden={shownView() !== "orchestrators"}>
-            <Orchestrators sections={orchestraSections()} multi={(p.sections?.length ?? 0) > 1} mode={mode() === "active" ? "active" : "all"}
+            <Orchestrators tip={tip} sections={orchestraSections()} multi={(p.sections?.length ?? 0) > 1} mode={mode() === "active" ? "active" : "all"}
               selectedPane={p.selectedPane} onSelectPane={p.onSelectPane} onPaneMenu={p.onPaneMenu}
               onNewMain={(id) => p.onNewMain?.(id)} onNewRun={(id) => (p.onNewRun ? p.onNewRun(id) : p.onNewRepo(id))}
               mainRetry={p.mainRetry} onRetryMain={p.onRetryMain} srvFolded={srvFolded()} onFoldServer={foldServer} />
@@ -414,19 +419,16 @@ export default function Sidebar(p: Props) {
                 <ServerSection variant="tree" name={sec().name} link={sec().error ? "bad" : sec().connecting ? "wait" : "ok"} down={!!sec().error}
                   folded={!!srvFolded()[id]} onFold={(e) => foldServer(id, e)} title={`${sec().error ?? sec().name} · click to ${srvFolded()[id] ? "unfold" : "fold"}`}
                   marks={<>
-                    <Show when={sec().error}><Badge tone="warning">{lexicon.states.offline}</Badge></Show>
-                    <NodeBadge mark={sec().mark} />
-                    <button class="add" title={`open a repository on ${sec().name}`} onClick={(e) => stop(e, () => p.onNewRepo(id))}><Icon name="action.add" /></button>
+                    <ServerMark error={sec().error} mark={sec().mark} />
+                    <Show when={!sec().error}><AddButton label="Open repository" hint={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)} /></Show>
                   </>} count={panes()}>
                   <Roots roots={secRoots()} />
                   <Show when={!secRoots().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
-                  <button class="tr-btn repo ui-row is-bare" title={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)}>+ Open repository</button>
                 </ServerSection>
               );
             }}</For>
           </div>
         </Show>
-        <div class="lg tree-lg"><span class="y">REPO</span><span class="g">WORKTREE</span><span class="d">{lexicon.entities.run.one}</span><span class="sh">SHELL</span></div>
         </div>
       </Show>
       </Show>
@@ -434,18 +436,23 @@ export default function Sidebar(p: Props) {
       </section>
 
       <section class={`ui-region ${accountsFolded() ? "is-folded" : ""}`}>
-      <RegionHead title={lexicon.sections.identities} seal="identities" open={!accountsFolded()} hint={wording.sidebar.identitiesHint(p.accountsServer)} onFold={() => setAccountsFolded(!accountsFolded())} />
-      <Show when={p.accountsServer}>{(name) => <div class="micro acc-where" title={wording.sidebar.identitiesWhere}>ON {name().toUpperCase()}</div>}</Show>
-      <Reveal when={accountsFolded() && p.accounts}>
+      <RegionHead title={lexicon.sections.identities} seal="identities" open={!accountsFolded()} meta={p.accounts?.accounts.length ? two(p.accounts.accounts.length) : undefined} hint={wording.sidebar.identitiesHint(p.accountsServer)} onFold={() => setAccountsFolded(!accountsFolded())} />
+      <div class="acc-where">
+        <span title={p.accountsServer ? wording.sidebar.identitiesWhere : undefined}>{p.accountsServer ? `ON ${p.accountsServer.toUpperCase()}` : ""}</span>
+        <Show when={!accountsFolded() && p.onAddAccount && p.accounts?.managed !== false && p.accounts?.accounts.length}>
+          <button class="tr-btn repo cy" title={wording.sidebar.addIdentityHint} onClick={() => p.onAddAccount?.()}>{wording.sidebar.addIdentity}</button>
+        </Show>
+      </div>
+      <Reveal when={accountsFolded() && p.accounts?.managed !== false && p.accounts?.accounts.length ? p.accounts : undefined}>
         {(acc) => {
           const active = () => acc().accounts.find((a) => a.active);
           const u = () => (active() ? usageOf(active()!) : null);
           return (
-            <div class="bio fold" onClick={() => setAccountsFolded(false)} title={active()?.email ?? ""}>
+            <div class="bio is-folded" onClick={() => setAccountsFolded(false)} title={active()?.email ?? ""}>
               <div class="tm-name"><span class="acc">{active() ? accountLabel(active()!) : "—"}</span></div>
               <div class="tm-q">
-                <QuotaBar compact id={`${active()?.email ?? ""}:5H:fold`} label="5H" pct={u()?.five ?? null} />
-                <QuotaBar compact id={`${active()?.email ?? ""}:7D:fold`} label="7D" pct={u()?.week ?? null} />
+                <QuotaBar none={lexicon.phrases.noData} compact id={`${active()?.email ?? ""}:5H:fold`} label="5H" pct={u()?.five ?? null} />
+                <QuotaBar none={lexicon.phrases.noData} compact id={`${active()?.email ?? ""}:7D:fold`} label="7D" pct={u()?.week ?? null} />
               </div>
             </div>
           );
@@ -486,8 +493,8 @@ export default function Sidebar(p: Props) {
                   <div class="bio-q">
                     <QuotaEnso pct={u.five} label="5H" />
                     <div class="bio-qs">
-                      <QuotaBar id={`${a.email}:5H`} label="5H" pct={u.five} reset={a.active ? (u.fiveReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
-                      <QuotaBar id={`${a.email}:7D`} label="7D" pct={u.week} reset={a.active ? (u.weekReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
+                      <QuotaBar none={lexicon.phrases.noData} id={`${a.email}:5H`} label="5H" pct={u.five} reset={(a.active && u.fiveReset) || ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
+                      <QuotaBar none={lexicon.phrases.noData} id={`${a.email}:7D`} label="7D" pct={u.week} reset={(a.active && u.weekReset) || ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
                     </div>
                   </div>
                 </div>
@@ -496,13 +503,11 @@ export default function Sidebar(p: Props) {
           </For>
         )}
       </Show>
-      <Show when={p.onAddAccount && p.accounts?.managed !== false && p.accounts?.accounts.length}>
-        <button class="tr-btn repo cy ui-row is-bare" title={wording.sidebar.addIdentityHint} onClick={() => p.onAddAccount?.()}>{wording.sidebar.addIdentity}</button>
-      </Show>
       </Reveal>
       </section>
 
-      <SessionMap tree={p.tree} repos={roots().filter((r) => r.kind === "repo").length} selectedPane={p.selectedPane} activity={p.activity} now={p.now} onSelectPane={p.onSelectPane} folded={mapFolded()} onFold={setMapFolded} />
+      <SessionMap tip={tip} failed={failed()} tree={p.tree} repos={roots().filter((r) => r.kind === "repo").length} selectedPane={p.selectedPane} activity={p.activity} now={p.now} onSelectPane={p.onSelectPane} folded={mapFolded()} onFold={setMapFolded} />
+      {runTipView(tip)}
     </aside>
   );
 }
@@ -525,24 +530,29 @@ function pulseBadge(el: HTMLElement): Animation | undefined {
   return el.animate([calm, { textShadow: `0 0 8px ${tokenValue("fx-badge-glow")}`, filter: "brightness(1.7)", offset: 0.3 }, calm], { duration: 420, easing: "ease-out" });
 }
 
-/** What the map says of a tab: working, waiting for you, stopped a short while ago, idle longer, or a plain shell. */
-type MapState = "running" | "input" | "recent" | "idle" | "shell";
-function cellState(c: { pane?: Pane; status: AgentStatus; last: number }, now: number): MapState {
+/** Chats whose last turn failed (ADR 0011): only the server says so. */
+const failedPanes = (t?: Tree) => new Set(t?.roles?.filter((r) => r.failed === true).map((r) => r.pane_id));
+
+/** What the map says of a tab: waiting for you, failed, working, stopped a short while ago, idle longer, or a plain shell. */
+type MapState = "input" | "failed" | "running" | "recent" | "idle" | "shell";
+function cellState(c: { panes: Pane[]; pane?: Pane; status: AgentStatus; last: number }, now: number, failed: ReadonlySet<string>): MapState {
   if (!c.pane?.agent) return "shell";
-  if (c.status === "working") return "running";
-  if (c.status === "blocked") return "input";
+  const s = stateOf(c.status, c.panes.some((x) => failed.has(x.pane_id)));
+  if (s === "run") return "running";
+  if (s === "input" || s === "failed") return s;
   return c.last && now - c.last < ACTIVE_MS ? "recent" : "idle";
 }
+const mapWord = (s: MapState) => ({ input: lexicon.states.inputRequired, failed: lexicon.states.failed, running: lexicon.states.executing, recent: lexicon.states.active, idle: lexicon.states.standby, shell: "SHELL" })[s];
 
-/** A count as two digits, as the session map's header shows it. */
+/** A count as two digits. */
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** An agent that stopped less than this long ago is "active" (teal), later "idle" (dark). */
 const ACTIVE_MS = 15 * 60_000;
-/** Session map order: the legend's, left to right. */
-const CELL_RANK: Record<MapState, number> = { running: 0, input: 1, recent: 2, idle: 3, shell: 4 };
+/** The map's order and its legend's: what needs the user first. */
+const MAP_STATES: MapState[] = ["input", "failed", "running", "recent", "idle", "shell"];
 
-function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null; activity?: Map<string, number>; now?: number; onSelectPane: (id: string) => void; folded: boolean; onFold: (v: boolean) => void }) {
+function SessionMap(p: { tip: RunTip; failed: ReadonlySet<string>; tree?: Tree; repos: number; selectedPane: string | null; activity?: Map<string, number>; now?: number; onSelectPane: (id: string) => void; folded: boolean; onFold: (v: boolean) => void }) {
   /** What stands where; the states below change more often. */
   const places = createMemo(() => {
     const t = p.tree;
@@ -551,46 +561,38 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
     const spaces = new Map(t?.workspaces.map((w) => [w.workspace_id, w.label]));
     return (t?.tabs ?? []).map((tab, order) => {
       const panes = inTab.get(tab.tab_id) ?? [];
-      return { id: tab.tab_id, tab, order, panes, pane: panes.find((x) => x.agent) ?? panes[0], title: `${spaces.get(tab.workspace_id) ?? ""} / ${tab.label}` };
+      const pane = panes.find((x) => x.agent) ?? panes[0];
+      return { id: pane?.pane_id ?? tab.tab_id, tab, order, panes, pane, space: spaces.get(tab.workspace_id) };
     });
   });
   const cells = createMemo(() => {
     const act = p.activity ?? new Map<string, number>();
     const now = p.now ?? Date.now();
     return places().map((c) => ({ ...c, last: c.panes.reduce((n, x) => Math.max(n, act.get(x.pane_id) ?? 0), 0), status: c.tab.agent_status }))
-      // Grouped in the legend's order (working, waiting, active, idle, shell);
-      // inside a group the most recent message first, then Herdr's order.
-      .map((c) => ({ ...c, state: cellState(c, now) }))
-      .sort((a, b) => CELL_RANK[a.state] - CELL_RANK[b.state] || b.last - a.last || a.order - b.order);
+      // Grouped in the legend's order; inside a group the most recent message first, then Herdr's order.
+      .map((c) => ({ ...c, state: cellState(c, now, p.failed) }))
+      .sort((a, b) => MAP_STATES.indexOf(a.state) - MAP_STATES.indexOf(b.state) || b.last - a.last || a.order - b.order)
+      .map((c) => ({ ...c, about: (): About => ({ name: c.tab.label, state: c.state, word: mapWord(c.state), lines: [c.space,
+        c.last > 0 && new Date(c.last).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }), c.pane?.cwd] }) }));
   });
-  // Folded: the same cells grouped by state, as counts.
   const byState = createMemo(() => {
-    const n: Record<MapState, number> = { running: 0, input: 0, recent: 0, idle: 0, shell: 0 };
+    const n: Record<MapState, number> = { running: 0, input: 0, failed: 0, recent: 0, idle: 0, shell: 0 };
     for (const c of cells()) n[c.state] += 1;
-    return n;
+    return MAP_STATES.map((s) => ({ key: s, state: s, count: n[s], word: mapWord(s) }));
   });
   return (
     <section class={`ui-region ${p.folded ? "is-folded" : ""}`}>
-      <RegionHead title={lexicon.sections.activityMatrix} seal="map" open={!p.folded} hint="click to fold / unfold" onFold={() => p.onFold(!p.folded)} />
-        <Reveal when={p.folded} as="menu">
-          <div class="fold-stats map-stats" onClick={() => p.onFold(false)}>
-            <span class="r"><b>{byState().running}</b> {wording.sidebar.map.executing}</span><span class="y"><b>{byState().input}</b> {wording.sidebar.map.input}</span><span class="t"><b>{byState().recent}</b> {wording.sidebar.map.active}</span><span class="m"><b>{byState().idle}</b> {wording.sidebar.map.standby}</span><span><b>{byState().shell}</b> shell</span>
+      <RegionHead title={lexicon.sections.activityMatrix} seal="map" open={!p.folded} meta={two(cells().length)} hint="click to fold / unfold" onFold={() => p.onFold(!p.folded)} />
+      <div class="map">
+        <Reveal when={!p.folded}>
+          <div>
+            <div class="hd"><span><b>{two(p.repos)}</b> REPOS</span><span><b>{two(p.tree?.workspaces.length ?? 0)}</b> SPACES</span><span><b>{two(p.tree?.tabs.length ?? 0)}</b> TABS</span><span><b>{two(p.tree?.agents.length ?? 0)}</b> {lexicon.entities.agent.many}</span></div>
+            <CellGrid cells={cells()} total={cells().length} label={lexicon.sections.activityMatrix} selected={p.selectedPane} tip={p.tip}
+              onSelect={(id) => { if (p.tree?.panes.some((x) => x.pane_id === id)) p.onSelectPane(id); }} />
           </div>
         </Reveal>
-      <Reveal when={!p.folded}>
-      <div class="map">
-        <div class="hd"><span class="y">{two(p.repos)} REPOS</span><span class="g">{two(p.tree?.workspaces.length ?? 0)} SPACES</span><span class="t">{two(p.tree?.tabs.length ?? 0)} TABS</span><span class="t">{two(p.tree?.agents.length ?? 0)} {lexicon.entities.agent.many}</span></div>
-      <div class="cells">
-        <Rows each={cells()}>
-          {(c) => (
-            <b class={c().pane?.pane_id === p.selectedPane ? "cur" : ""}
-               title={`${c().title}${c().last ? ` · ${new Date(c().last).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}`} onClick={() => { const pane = c().pane; if (pane) p.onSelectPane(pane.pane_id); }}><StateIcon state={c().state} pulse={c().state === "input"} /></b>
-          )}
-        </Rows>
+        <Legend items={byState()} />
       </div>
-      <div class="lg"><span class="r"><StateIcon state="running" />{lexicon.states.executing}</span><span class="y"><StateIcon state="input" />{lexicon.states.inputRequired}</span><span class="t"><StateIcon state="recent" />{lexicon.states.active}</span><span class="m"><StateIcon state="idle" />{lexicon.states.standby}</span><span class="sh"><StateIcon state="shell" />SHELL</span></div>
-      </div>
-      </Reveal>
     </section>
   );
 }

@@ -1,13 +1,13 @@
 /* bookmarks, BACK, LATEST. */
 /* Moving between sessions: bookmarks above the sidebar, BACK and the star beside the tabs, LATEST over a chat. */
 .bm{margin:0 0 var(--panel-gap);padding-bottom:var(--space-1);border-bottom:var(--border-hairline) solid var(--line-divider)}
-.bm-hd{padding:2px var(--space-2) 4px 10px;font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-label)}
+.bm-hd{display:flex;align-items:center;gap:var(--space-2);min-height:24px;padding:0 var(--space-2) 0 10px;font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-label)}
+.bm-hd .cnt{margin-left:auto;font:var(--size-meta) var(--font-mono);color:var(--text-dim);letter-spacing:0}
 .bm-line{padding:0;gap:0;margin-bottom:var(--row-tree-gap)}
 .bm-it{flex:1;align-self:stretch;min-width:0;min-height:var(--row-tree);display:flex;align-items:center;gap:var(--space-2);padding:0 4px 0 10px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.bm-it .nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bm-it .nm{font:var(--weight-medium) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label);flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bm-it .from{flex:0 1000 auto;min-width:0;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim);font-size:var(--size-caption)}
 .bm-line.sel .nm{font-weight:var(--weight-strong)}
-/* A lone mark, not a cell in a grid: hollow needs the ink that stands out on the panel. */
 .bm-it:focus-visible,.bm-x:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
 .bm-x{flex:none;width:26px;border:0;background:none;color:var(--text-muted);cursor:pointer;opacity:0}
 .bm-line:hover .bm-x,.bm-x:focus-visible{opacity:1}

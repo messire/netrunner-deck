@@ -51,7 +51,7 @@
 /* drift: the mist over a panel's picture clears once when the picture appears, then stands */
 :root[data-fx-drift="on"] .hacks:before{animation:mist-clear 7s ease-out both}
 /* ink (ZEN-FIX-03 #33): a working session's mark breathes softly; off, it stands */
-:root[data-fx-ink="on"] .cells .ui-state.is-running{animation:smk-breathe 3.4s ease-in-out infinite}
+:root[data-fx-ink="on"] .cells:not(.is-dense) .ui-state.is-running{animation:smk-breathe 3.4s ease-in-out infinite}
 @keyframes smk-breathe{50%{opacity:.66}}
 @keyframes mist-clear{from{opacity:1;transform:translateX(-4%)}}
 .ask-from{display:flex;flex-direction:column;gap:4px}

@@ -49,6 +49,6 @@ export const scenarios = [
   S("config-look", "", {}, config(5)),
   S("palette", "", TERM, [{ press: "Control+k" }], { expect: ".palette" }),
   S("menu", "", TERM, [{ rightClick: ".side .wt-hd >> nth=0" }], { expect: ".menu" }),
-  S("dialog-repository", "", TERM, [{ click: ".side .tr-btn.repo >> nth=0" }], { expect: ".dlgbox" }),
+  S("dialog-repository", "", TERM, [{ click: ":is(.side .tr-btn.repo, .side .row.srv .add) >> nth=0" }], { expect: ".dlgbox" }),
   S("dialog-node", "", {}, [...config(0), { click: ".prefs .ui-btn.v-primary >> nth=-1" }], { expect: ".dlgbox" }),
 ];

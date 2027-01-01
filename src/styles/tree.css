@@ -12,6 +12,15 @@
 .tg:hover{color:var(--text-accent)}
 .tg:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
 .ui-row.sel .tg{color:inherit}
+/* A row's name is its button: Tab, Enter, the menu key and the tip by the focus; the ring is the row's */
+.rn{min-width:0;height:var(--row-tree);padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;outline:none}
+.ui-row:has(>.rn:focus-visible,>.wt-tab>.rn:focus-visible){outline:1px solid var(--focus-ring);outline-offset:-2px}
+.ui-row.is-run.sel:has(>.rn:focus-visible){outline-color:var(--text-on-selected)}
+/* The middle of the capitals stands on the row's middle in every font, so a name, its count and its marks are level */
+.side :is(.rn,.rp-hd .nm,.rp-hd .cnt,.wt-cnt,.oc-t,.oc-n,.oc-cnt,.row.srv :is(.nm,.cnt),.ss .kd,.oc-prob .nm,.bm-it :is(.nm,.from),.bio .hd :is(.num,span.acc)){text-box:trim-both cap alphabetic;height:auto;padding-block:8px}
+/* The levels of RUNS: each stands further in than what holds it; only a heading has a hue, a run is plain text */
+.side .srv-sec:not(.view-sec) .srv-body{margin-left:8px}
+.side .rp-body{margin-left:10px}
 /* A repository, then its worktrees, each with its sessions along a thin line */
 .rp+.rp,.rp+.wt-grp,.wt-grp+.rp{margin-top:6px}
 .rp-hd{white-space:nowrap}
@@ -24,8 +33,9 @@
 .wt-mk.on{color:var(--status-run-working)}
 .wt-tab .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--entity-worktree);font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label)}
 .wt-line{flex:1;min-width:8px;height:1px;background:var(--line-divider)}
+.wt-sp{flex:1}
 .wt-cnt{font:var(--size-meta) var(--font-mono);color:var(--text-dim)}
-.wt-body{margin-left:15px;padding:0 0 2px 4px;border-left:var(--border-hairline) solid var(--line-divider)}
+.wt-body{margin-left:17px;padding:0 0 2px 2px;border-left:var(--border-hairline) solid var(--line-divider)}
 .wt-none{margin:4px 0 4px 10px}
 .ss-line{display:flex;align-items:center;gap:var(--space-1);margin:0 0 var(--row-tree-gap)}
 .ss-kids{margin-left:14px}
@@ -38,72 +48,68 @@
 .rv-repos[hidden],.oc-view[hidden]{display:none}
 /* ORCHESTRATORS (#51): per server a MAIN header, a row per MAIN, then the standalone chats. */
 .oc{margin:0}
-.oc-hd,.oc-sa{color:var(--text-label);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
-.oc-sa{margin-top:6px}
+.oc-hd{color:var(--text-label);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
+.oc-hd:not(:first-child){margin-top:6px}
+.oc-t{overflow:hidden;text-overflow:ellipsis}
 .oc-n{color:var(--text-dim);font:var(--size-meta) var(--font-mono);letter-spacing:0}
 .oc-sp{flex:1}
-.oc-alarm,.oc-bang{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px;border:0;background:transparent;cursor:pointer;color:var(--status-run-blocked-label);font:var(--weight-strong) var(--size-caption) var(--font-mono)}
-.oc-alarm:hover,.oc-bang:hover{background:var(--interactive-hover-bg-soft)}
-.oc-bang-sp{width:22px;flex:none}
+.oc-alarm{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px;border:0;background:transparent;cursor:pointer;color:var(--status-run-blocked-label);font:var(--weight-strong) var(--size-caption) var(--font-mono)}
+.oc-alarm:hover{background:var(--interactive-hover-bg-soft)}
 .oc-none{margin:4px 0 6px 10px;color:var(--text-dim)}
 .oc-row{padding:0 4px 0 2px;gap:4px}
 .oc-row .oc-chev{margin:0}
-.oc-row .oc-name{flex:1;min-width:0;height:100%;border:0;background:none;padding:0;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.oc-cnt{flex:none;font:var(--size-meta) var(--font-mono);color:var(--text-dim);font-variant-numeric:tabular-nums;min-width:40px;text-align:right}
-.ss.sel :is(.oc-cnt,.oc-bang){color:inherit}
-.oc :is(.oc-alarm,.oc-bang,.oc-name,.oc-more,.oc-lgi,.oc-sq):focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
+.oc-cnt{flex:none;font:var(--size-meta) var(--font-mono);color:var(--text-dim);font-variant-numeric:tabular-nums}
+.ss.sel :is(.oc-cnt,.oc-alarm){color:inherit}
+.oc :is(.oc-alarm,.oc-more,.oc-sq):focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
 .ss.sel button:focus-visible{outline-color:var(--text-on-selected)}
 /* ACTIVITY MATRIX (#52): under its owner's row, along its line. */
-.oc-frame{margin:2px 0 6px 13px;padding:2px 0 4px 10px;border-left:var(--border-hairline) solid var(--line-divider)}
-.oc-mhd{display:flex;align-items:center;gap:6px;margin:0 0 2px;font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-label)}
-.oc-sq{position:relative;display:grid;place-items:center;width:16px;height:16px;flex:none;padding:0;border:0;background:none;color:var(--text-label);cursor:pointer}
-.oc-sq:before{content:"";position:absolute;inset:-5px}
-.oc-find{width:100%;margin:2px 0 4px}
-.oc-grid{display:grid;grid-template-columns:repeat(auto-fill,16px);grid-auto-rows:16px;max-height:calc(7 * 16px);overflow:auto;padding:2px;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
-.oc-cell{display:block;width:16px;height:16px;padding:0;border:0;background:none;cursor:pointer}
-.oc-cell:hover{box-shadow:0 0 0 1px var(--line-frame-hover)}
-.oc-cell.cur{outline:1px solid var(--selected-marker)}
-.oc-cell:focus-visible{outline:2px solid var(--focus-ring)}
-.oc-peek{min-height:1.4em;margin:2px 0;font:var(--size-caption-tiny) var(--font-mono);color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.oc-lg{display:flex;flex-wrap:wrap;gap:0 6px;margin:2px 0}
-.oc-lgi{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:0 4px;border:0;background:none;cursor:pointer;font:var(--size-caption) var(--font-mono);color:var(--text-dim)}
-.oc-lgi b{color:var(--text-default);font-weight:var(--weight-strong)}
-.oc-lgi:hover{background:var(--interactive-hover-bg-soft)}
-.oc-lgi.on{background:linear-gradient(var(--choice-line),var(--choice-line)) left bottom/100% 2px no-repeat,var(--choice-fill);color:var(--choice-ink)}
+.oc-frame{margin:0 0 6px 13px;padding:0 0 2px 8px;border-left:var(--border-hairline) solid var(--line-divider)}
+.oc-mhd{display:flex;align-items:center;gap:var(--space-2);min-height:24px;margin:0 0 2px}
+.oc-sq{display:flex;align-items:center;gap:4px;min-height:24px;flex:none;padding:0 4px 0 0;border:0;background:none;color:var(--text-label);font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);cursor:pointer}
+.oc-sq:hover{color:var(--text-accent)}
+.oc-find{flex:1 1 0;min-width:0;height:22px;min-height:0}
 /* What waits for the user: a row each, the first five, then + N MORE. */
 .oc-probs{display:flex;flex-direction:column;gap:var(--row-tree-gap);margin:2px 0}
 .oc-probs.all{max-height:240px;overflow:auto}
-.oc-prob{width:100%;flex:none;cursor:pointer;font:var(--size-caption) var(--font-mono)}
+.oc-prob{width:100%;flex:none;font:var(--weight-medium) var(--size-control) var(--font-display);letter-spacing:var(--tracking-label)}
 .oc-prob .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.oc-tag{flex:none;font:var(--weight-strong) var(--size-caption-tiny) var(--font-mono)}
-.oc-tag.input{color:var(--status-run-blocked-label)}
-.oc-tag.failed{color:var(--text-danger)}
 .oc-more{align-self:flex-start;min-height:24px;border:0;background:none;padding:0 10px;cursor:pointer;color:var(--text-accent);font:var(--weight-strong) var(--size-caption-tiny) var(--font-mono)}
 .oc-more:hover{color:var(--text-highlight)}
 .oc-retry{margin:0 0 6px}.oc-retry p{margin:0 0 4px}
 /* A session */
 .ss{flex:1;white-space:nowrap}
-.ss .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--entity-session);font:var(--weight-medium) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label)}
-.ss .nm.sh{color:var(--entity-shell);font-weight:400}
-.ss .kd{font:var(--size-caption-tiny) var(--font-mono);color:var(--text-muted);flex:none}
+.ss .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font:var(--weight-medium) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label)}
+.side .ss:not(.sel) .nm{color:var(--text-default)}
+.side .ss:not(.sel) .nm.sh{color:var(--text-muted);font-weight:400}
+.ss:not(.sel) .nm{color:var(--entity-session)}
+.ss .kd{font:var(--size-meta) var(--font-mono);color:var(--text-muted);flex:none}
 .ss.sel .nm{color:inherit;font-weight:var(--weight-strong)}
 .ss.is-run.sel .kd{color:var(--text-on-selected-muted)}
-/* + on a line, seen while it is pointed at */
+/* + on a line. On a head it makes a run, a worktree or a repository there and always shows; on a run it splits and shows
+   while the run is pointed at or the keyboard is on it. */
 .ui-row>.add{opacity:0;display:grid;place-items:center;width:20px;height:24px;margin:0 -4px;border:0;background:none;color:var(--text-accent);font:var(--weight-strong) var(--size-glyph-small) var(--font-mono);line-height:1;padding:0;cursor:pointer;flex:none}
 .ui-row:hover>.add,.ui-row>.add:focus-visible{opacity:1}
+.ui-row>.add.new{opacity:1;width:24px;color:var(--text-dim)}.add.new .ui-icon{width:12px;height:12px}
+.row.srv>.add.new{order:1}
+.ui-row>.add.new:is(:hover,:focus-visible){color:var(--text-accent)}
 .ui-row.sel>.add{color:inherit}
 .ui-row>.add:focus-visible{outline:1px solid currentColor;outline-offset:-2px}
 /* A session's state: its mark beside the row. */
 .ss-st{display:grid;place-items:center;width:20px;height:var(--row-tree);flex:none}
-/* + NEW …: a quiet row at the end of what it adds to; its sign stands where a row's name begins. */
-.tr-btn{width:100%;text-transform:var(--case-display);color:var(--text-dim);font:var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
+/* A create button with its words: + OPEN REPOSITORY where there is no head for it, + ADD IDENTITY */
+.tr-btn{text-transform:var(--case-display);color:var(--text-dim);font:var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
+.tr-btn.ui-row{width:100%}
 .tr-btn:is(:hover,:focus-visible){color:var(--text-accent)}
-.ss-new{margin-bottom:var(--row-tree-gap)}
+/* The tip of a run */
+.run-tip{display:flex;flex-direction:column;gap:3px;font:var(--size-meta)/var(--leading-body) var(--font-mono);color:var(--text-muted)}
+.run-tip b{font:var(--weight-strong) var(--size-name)/var(--leading-dense) var(--font-text);color:var(--text-default)}
+.run-tip .st{display:flex;align-items:center;gap:6px;color:var(--text-default)}
 .tag.w{color:var(--text-success)}.tag.b{color:var(--text-warning)}
 /* What waits for the user, above the repositories */
 .pin{margin:0 0 var(--space-2);padding-bottom:var(--space-1);border-bottom:var(--border-hairline) solid var(--line-divider)}
 .pin .pl{display:flex;justify-content:space-between;padding:0 var(--space-2) 4px 10px;font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-warning)}
 .pin .row{margin-bottom:var(--row-tree-gap)}
+.pin .rn{flex:1;font-weight:var(--weight-strong)}
 .pin .path{color:var(--text-dim);font-weight:400}
 .tab.add{color:var(--text-accent);padding:0 10px;font-weight:var(--weight-strong)}
 .toast{color:var(--text-danger);max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

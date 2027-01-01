@@ -121,7 +121,6 @@ export function buildWording(t: Terms) {
         header: (mains: number) => `MAIN ${runs} on this ${node}: ${mains} · click to fold / unfold`,
         attention: (n: number) => `${n} ${n === 1 ? run : runs} ${states.inputRequired.toLowerCase()} or ${states.failed.toLowerCase()} · click: list`,
         progress: (busy: number, total: number) => `${busy} of ${total} ${runs} under it ${states.executing.toLowerCase()}`,
-        cardHint: (name: string) => `${name} · click: open this ${run} · arrow: ${sections.activityMatrix}`,
         expand: `show the ${sections.activityMatrix}`,
         collapse: `hide the ${sections.activityMatrix}`,
         gridFold: `fold / unfold the grid (the list below stays)`,
@@ -142,7 +141,6 @@ export function buildWording(t: Terms) {
         mainFailed: (name: string, e: string) => `MAIN not set on ${name}: ${e}`,
         retryMain: "SET MAIN AGAIN",
         unknown: states.unknown,
-        cell: (name: string, state: string, chain: string, where: string) => [name, state, chain, where].map(String).filter((x) => x !== "").join(" · "),
       },
       newRun: `+ ${actions.run.new}`,
       newRunHint: `new ${run} in this worktree (tab.create)`,
@@ -165,9 +163,6 @@ export function buildWording(t: Terms) {
       relogin: "SIGN-IN LOST · SIGN IN AGAIN",
       reloginHint: `the stored sign-in of this ${identity} no longer works: sign in again, the name stays`,
       quotaReset: `${quota} resets in`,
-      map: {
-        executing: states.executing.toLowerCase(), input: states.inputRequired.toLowerCase(), active: states.active.toLowerCase(), standby: states.standby.toLowerCase(),
-      },
     },
 
     /** Moving between sessions (src/nav.ts). */
