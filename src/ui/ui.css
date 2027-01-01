@@ -73,6 +73,8 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
 .ui-row{display:flex;align-items:center;gap:var(--space-2);min-width:0;min-height:var(--row-tree);padding:0 var(--space-2) 0 10px;border:0;background:none;color:var(--text-default);font:inherit;text-align:left}
 :is(.ui-row,.menu-item,.cm-opt)::after{content:"";position:absolute;z-index:-1;left:0;top:calc((100% - min(100%,var(--row-edge-height))) / 2);width:var(--row-edge-width);height:min(100%,var(--row-edge-height));background:var(--ui-edge);pointer-events:none}
 .ui-row.is-bare{--ui-fill:transparent}
+/* an unfolded row: a mark that is shorter than the row stands at its first line */
+.ui-row.is-tall::after{top:min((100% - min(100%,var(--row-edge-height))) / 2,7px)}
 :is(.ui-row,.menu-item,.cm-opt):is(:hover,[data-force~=hover]){--ui-fill:var(--row-fill-hover)}
 :is(.ui-row,.menu-item,.cm-opt):is(.sel,.cur,[aria-selected=true]){--ui-fill:var(--row-fill-selected);--ui-line:var(--row-line-selected);--ui-edge:var(--row-edge)}
 .ui-row:is(.sel,.cur,[aria-selected=true]){color:var(--row-ink-selected)}
