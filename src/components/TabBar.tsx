@@ -9,7 +9,7 @@ import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 
 /** One tab as the strip shows it. */
-interface TabItem { tab_id: string; pane?: string; label: string; agent: string; status: AgentStatus; on: boolean }
+interface TabItem { tab_id: string; pane?: string; label: string; agent: string; name: string; status: AgentStatus; on: boolean }
 const EDGE = { l: "‹", r: "›" };
 /** A state's sign on a tab and in the pulse. */
 const markOf = (s: AgentStatus) => RUN_STATE[stateOf(s, false)];
@@ -17,6 +17,8 @@ type Press = MouseEvent & { currentTarget: HTMLElement };
 
 /** How much of the strip's end fades where more is hidden (`--tab-fade` in tabs.css), px. */
 const FADE = 28;
+/** The longest name a tab shows whole (tabs.css), px. */
+const NAME_MAX = 236;
 
 /** A mouse press leaves no focus behind: a later Space or Enter must not press the tab again. */
 const letGo = (e: Press) => e.currentTarget.blur();
@@ -53,14 +55,26 @@ export default function TabBar(p: {
       .map((tab) => {
         const panes = inTab.get(tab.tab_id) ?? [];
         const agent = panes.find((x) => x.agent);
-        const kind = agent ? `${(agent.display_agent ?? agent.agent ?? "").toUpperCase()} · ` : "";
-        return { tab_id: tab.tab_id, pane: (agent ?? panes[0])?.pane_id, label: kind + tab.label, agent: kind, status: tab.agent_status, on: panes.some((x) => x.pane_id === p.selectedPane) };
+        const kind = agent ? `${(agent.display_agent ?? agent.agent ?? "").toUpperCase()}` : "";
+        return { tab_id: tab.tab_id, pane: (agent ?? panes[0])?.pane_id, label: kind ? `${kind} · ${tab.label}` : tab.label, name: tab.label, agent: kind, status: tab.agent_status, on: panes.some((x) => x.pane_id === p.selectedPane) };
       });
   }, "tab_id");
   const ids = createMemo(() => tabs().map((t) => t.tab_id));
   const active = createMemo(() => tabs().find((t) => t.on)?.tab_id ?? null);
 
-  let strip!: HTMLDivElement;
+  let strip!: HTMLDivElement, bar!: HTMLDivElement, nav!: HTMLDivElement;
+  // The whole tabs do not fit together: only then are their names cut. Asked of the whole sizes, which the
+  // answer does not change (a hidden agent's word keeps its own), so it never flips back by itself.
+  const [tight, setTight] = createSignal(false);
+  const fit = () => {
+    const all = [...strip.children] as HTMLElement[];
+    const whole = all.reduce((sum, el) => {
+      const n = el.querySelector<HTMLElement>(".tab-n")!;
+      return sum + el.offsetWidth - n.offsetWidth + Math.min(NAME_MAX, [...n.children].reduce((w, x) => w + x.scrollWidth, 0)) + parseFloat(getComputedStyle(el).marginRight);
+    }, 0);
+    const beside = [...bar.children].filter((el) => el !== strip).reduce((w, el) => w + (el as HTMLElement).offsetWidth, 0);
+    setTight(whole > bar.clientWidth - beside - parseFloat(getComputedStyle(bar).paddingLeft));
+  };
   // More tabs before or after what is seen: that side fades and has its arrow.
   const [more, setMore] = createSignal({ l: false, r: false }, { equals: (a, b) => a.l === b.l && a.r === b.r });
   const edges = () => setMore({ l: strip.scrollLeft > 1, r: strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 1 });
@@ -82,10 +96,11 @@ export default function TabBar(p: {
   // came, went or was renamed) and when the room or its own size does (the window, BACK, an offer,
   // a theme's type). A refresh that changes nothing leaves the strip where the user scrolled it.
   const names = createMemo(() => JSON.stringify(tabs().map((t) => [t.tab_id, t.label])));
-  createEffect(() => { names(); reveal(active()); });
+  createEffect(() => { names(); fit(); });
+  createEffect(() => { names(); tight(); reveal(active()); });
   onMount(() => {
-    const ro = new ResizeObserver(() => reveal(active()));
-    ro.observe(strip);
+    const ro = new ResizeObserver(() => { fit(); reveal(active()); });
+    for (const el of [strip, bar, nav]) ro.observe(el);
     createEffect(() => {
       const el = els.get(active() ?? "");
       if (!el) return;
@@ -135,7 +150,7 @@ export default function TabBar(p: {
   };
 
   return (
-    <div class="tabs" onKeyDown={onKey}>
+    <div class="tabs" classList={{ tight: tight() }} ref={bar} onKeyDown={onKey}>
       <i class="tab-edge l" classList={{ on: more().l }} aria-hidden="true">{EDGE.l}</i>
       <div class="tab-list" classList={{ "more-l": more().l, "more-r": more().r }} ref={strip} role="tablist" aria-label={wording.nav.tabs} onWheel={onWheel} onScroll={edges}>
         <For each={tabs()}>{(t) => {
@@ -147,7 +162,7 @@ export default function TabBar(p: {
               onFocus={() => setFocused(t.tab_id)} onBlur={() => setFocused(null)}
               onClick={(e) => { if (e.detail > 0) letGo(e); if (t.pane) p.onSelectPane(t.pane); }}
               onContextMenu={(e) => menu(e, t.tab_id)}>
-              <i class="tab-seal" aria-hidden="true" /><Show when={t.on} fallback={<StateIcon state={markOf(t.status)} />}><Icon name={`state.${markOf(t.status)}`} /></Show><span class="tab-n"><span class="tab-a">{t.agent}</span><span>{t.label.slice(t.agent.length).toUpperCase()}</span></span>
+              <i class="tab-seal" aria-hidden="true" /><Show when={t.on} fallback={<StateIcon state={markOf(t.status)} />}><Icon name={`state.${markOf(t.status)}`} /></Show><span class="tab-n"><Show when={t.agent}><span class="tab-a">{t.agent}</span><span class="tab-sep"> · </span></Show><span class="tab-w">{t.name.toUpperCase()}</span></span>
             </button>
           );
         }}</For>
@@ -157,7 +172,7 @@ export default function TabBar(p: {
         <button type="button" class="tab add" aria-label={wording.nav.newTab} title={wording.nav.newTabHint}
           onClick={(e) => { if (e.detail > 0) letGo(e); p.onNewTab(id()); }}><Icon name="action.add" /></button>
       )}</Show>
-      <div class="tab-nav">
+      <div class="tab-nav" ref={nav}>
         <Show when={p.offer}>{(o) => (
           <span class={`nav-offer ${o().kind}`}>
             <button class="nav-b" title={wording.nav.offerHint(o().name)} aria-label={wording.nav.offerHint(o().name)} onClick={() => p.onOffer(o().pane)}><StateIcon state={o().kind === "request" ? "input" : "done"} /><span class="nm">{o().name}</span><Icon name="action.right" /></button>
