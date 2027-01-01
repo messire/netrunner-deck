@@ -1,5 +1,7 @@
 /* TELEMETRY (#153): the screen, its chart (UsageChart) and ShareBar. Tokens only, as everywhere (docs/theming.md). */
 .telemetry{grid-column:1/-1;overflow:auto;padding:var(--space-2) var(--space-3) var(--space-3);font-size:var(--size-text);background:linear-gradient(var(--overlay-wash-main),var(--overlay-wash-main)),var(--backdrop-main) var(--backdrop-main-place)}
+/* A picture behind the screen ends at a region's edge, in both views: nothing of it stands behind figures. */
+:is(.tm-by,.tm-chart,.tm-sheet,.tw,.hl-answer,.hl-time,.hl-top,.hl-events,.hl-calls){background:linear-gradient(var(--surface-app),var(--surface-app)) center/calc(100% - 12px) calc(100% - 12px) no-repeat}
 /* Small explanations, ages and reasons are read here, not skimmed: the stronger of the two quiet inks (contrast.mjs measures it, #224) */
 .telemetry :is(.micro,.arc-empty){color:var(--text-dim)}
 .tm-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);min-height:var(--control-height)}
@@ -10,7 +12,7 @@
 .tm-ask label{display:flex;flex-direction:column;gap:5px;font:var(--size-meta) var(--font-mono);color:var(--text-dim);letter-spacing:var(--tracking-meta)}
 /* The field's own contour changes too little in some themes: the ring goes round it and its name */
 .tm-ask label:focus-within{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:4px}
-.tm-fail{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-2);margin-top:var(--space-3)}
+.tm-fail{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-2)}
 /* The figures of the period before, until the new one has its first answer: the bars fade, the figures step back and stay readable */
 .tm-body{margin-top:var(--space-2);container-type:inline-size}
 .tm-body.stale :is(.uc-fill,.uc-mark,.sb-scale){opacity:.35}
@@ -55,7 +57,7 @@
 /* No data is no zero: thin lines in ink over the whole height, where a zero leaves the empty column */
 .uc-col.none .uc-empty{visibility:hidden}
 .uc-col.none:before{content:"";position:absolute;inset:0 var(--uc-in);pointer-events:none;background:repeating-linear-gradient(135deg,var(--text-muted) 0 1.5px,transparent 1.5px 9px)}
-.uc-col .uc-day{left:0;right:0;bottom:auto;top:calc(100% + 4px);display:flex;justify-content:center;white-space:nowrap;font:var(--size-code)/var(--leading-dense) var(--font-mono);color:var(--text-accent)}
+.uc-col .uc-day{left:0;right:0;bottom:auto;top:calc(100% + 9px);display:flex;justify-content:center;white-space:nowrap;font:var(--size-code)/var(--leading-dense) var(--font-mono);color:var(--text-accent)}
 .uc-day>span{padding:1px 6px}
 .uc-col.on .uc-day>span{color:var(--choice-ink);background:linear-gradient(var(--choice-line),var(--choice-line)) left bottom/100% 2px no-repeat,var(--choice-fill)}
 .uc-lead{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}

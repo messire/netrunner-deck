@@ -287,9 +287,6 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
       </div>
 
       <Show when={nodes().length} fallback={<div class="arc-empty">{wording.telemetry.noNodes}</div>}>
-        <Show when={!failed()} fallback={
-          <div class="tm-fail"><Notice tone="danger">{wording.telemetry.notIncluded(view()!.missing.map((m) => `${m.name} (${reason(m.error)})`).join(", "))}</Notice><Button onClick={again}>{wording.telemetry.retry}</Button></div>
-        }>
           <div class="tm-body" ref={body} classList={{ stale: stale() }}>
             <div class="tm-top">
             <Region class="tm-by" title={wording.telemetry.groupBy}>
@@ -297,6 +294,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
                 <For each={SLICES}>{(s) => <Choice class="tm-slice" mark={<Icon name={MARK[s]} />} name={wording.telemetry.slices[s]} title={wording.telemetry.slices[s]} selected={slice() === s} onClick={() => setSlice(s)} />}</For>
               </div>
             </Region>
+            <Show when={!failed()} fallback={<div class="tm-fail"><Notice tone="danger">{wording.telemetry.notIncluded(view()!.missing.map((m) => `${m.name} (${reason(m.error)})`).join(", "))}</Notice><Button onClick={again}>{wording.telemetry.retry}</Button></div>}>
             <section class="ui-region tm-chart" aria-label={wording.telemetry.totals[metric()]}>
             <div class="ui-region-hd tm-sum" title={metric() === "tokens" && view()?.answered ? count(view()!.value) : undefined}>
               <RegionTitle>{wording.telemetry.totals[metric()]}</RegionTitle>
@@ -316,8 +314,9 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
             </Show>
             <UsageChart columns={loading() ? [] : view()?.columns ?? []} metric={metric()} week={week()} missing={missing()} />
             </section>
+            </Show>
             </div>
-            <Show when={!none()} fallback={<div class="arc-empty">{wording.telemetry.none}</div>}>
+            <Show when={!failed()}><Show when={!none()} fallback={<div class="arc-empty">{wording.telemetry.none}</div>}>
               <Show when={slice() === "consumers" && view()?.answered ? shown() : null}>{(s) => (
                 <TelemetryWaste replies={(rev(), usage.bots())} period={{ from: s().edges[0], to: s().edges[s().edges.length - 1] }} periodText={periodText()} nodeName={nodeLabel()} tooOld={tooOld} reason={reason}
                   away={[...view()!.missing.map((m) => `${m.name} (${reason(m.error)})`), ...view()!.waiting]} onOpen={openBot} onRetry={usage.againBots} />
@@ -368,9 +367,8 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
                 }}</Rows>
                 <Show when={items().length > MAX_LINES}><div class="tm-row note ui-tr" role="row"><span role="cell" class="micro">{wording.telemetry.cut(MAX_LINES)}</span></div></Show>
               </div></div></section>
-            </Show>
+            </Show></Show>
           </div>
-        </Show>
       </Show>
       {tip.view("top", (row) => <Show when={labelOfRow(row)}>{(l) => <div class="tm-tip"><b>{l().text}</b><code>{l().id}</code></div>}</Show>)}
     </section>

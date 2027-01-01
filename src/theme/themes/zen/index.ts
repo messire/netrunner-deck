@@ -135,7 +135,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "text-accent": p("vermilion-ink"),
     "text-label": p("ochre-ink"),
     "text-heading": p("ink-strong"),
-    "text-figure": p("ink-dim"),
+    "text-figure": p("ink-strong"),
     "text-highlight": p("vermilion-ink"),
     "text-on-highlight": p("on-fill"),
     "text-on-brand": p("on-fill"),
