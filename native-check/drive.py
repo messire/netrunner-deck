@@ -119,6 +119,14 @@ class App:
                 s.br.close()
             if time.time() > end: raise RuntimeError(f"no page over CDP: {l}")
             time.sleep(1)
+        s.log = R["env"].setdefault("console", [])
+        s.page.on("console", lambda m: s.log.append(f"{m.type}: {m.text}"[:400]) if m.type in ("error", "warning") and len(s.log) < 60 else None)
+        s.page.on("pageerror", lambda e: s.log.append(f"pageerror: {e}"[:900]))
+        s.page.on("requestfailed", lambda q: s.log.append(f"failed: {q.url} {q.failure}"[:300]))
+        for t in range(4):
+            try: s.page.goto(URL, timeout=30000); s.page.wait_for_selector(".titlebar .win", timeout=15000); break
+            except Exception as e:
+                print("the page did not come:", str(e)[:200]); print("\n".join(s.log[-20:])); print(s.page.evaluate("[document.readyState, document.documentElement.outerHTML.slice(0, 200), document.body?.innerHTML.slice(0, 900), performance.getEntriesByType('resource').length]")); save()
         for h in others(s.proc.pid): u.ShowWindow(h, 6)
         key(0x12); key(0x12, True); u.SetForegroundWindow(s.hwnd); time.sleep(.5)
     def find(s):
