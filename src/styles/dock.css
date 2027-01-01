@@ -3,7 +3,11 @@
 /* Over the terminal rows (7): the panels' own dialogs live in here. */
 .dock{position:relative;z-index:8;display:flex;justify-content:flex-end;min-height:0;min-width:0}
 .dock-panel{flex:none}
-.dock-region{flex:1;display:flex;flex-direction:column;min-height:0;margin:var(--panel-inset);padding-inline:0}
+.dock-region{flex:1;display:flex;flex-direction:column;min-height:0;margin:var(--panel-inset);padding-inline:0;overflow:clip;overflow-clip-margin:1px}
+/* The region's paper lies under what there is to read and ends with it: below, the panel's picture is seen as it is. */
+.dock-region>.hk-list{flex:0 1 auto}
+.dock-rest{position:relative;z-index:-1;order:1;flex:1 0 0;pointer-events:none}
+.dock-rest::before{content:"";position:absolute;inset-inline:0;bottom:calc(100% - 40px);height:100vh;background:linear-gradient(to top,transparent,var(--panel-fill) 40px);mask:var(--panel-mask)}
 .dock-region>.ui-region-hd{margin-inline:0;padding-right:var(--space-1)}
 .dock.over>.dock-panel{position:absolute;right:30px;top:0;bottom:0;z-index:4;background-color:var(--surface-app);box-shadow:var(--shadow-popover)}
 .dock-strip{flex:none;width:30px;display:flex;flex-direction:column;gap:2px;padding-top:var(--panel-inset);border-left:var(--border-hairline) solid var(--line-default);background:var(--surface-side-panel);overflow:hidden}
@@ -15,33 +19,41 @@
 /* the open panel's tab: the theme's own plate; its alarms keep their words, in the plate's ink */
 .dock-tab.on,.dock-tab.on:hover{background:var(--dock-current-fill);color:var(--dock-current-ink)}
 .dock-tab.on:focus-visible{outline-color:var(--dock-current-ink)}
-/* CONSTRUCTS: a row per bot, in groups that fold (#76) */
-.ct-list{gap:10px}
+/* CONSTRUCTS and tasks: groups that fold, a row each (#76, #239) */
+.hk-list.ct-list{gap:var(--row-tree-gap)}
+.ct-list>:is(.ct-group+.ct-group,.ct+.ct-gh,.dc+.ct-group,.ct-report+.ct-gh){margin-top:var(--space-1)}
 .ct-group{display:flex;flex-direction:column;gap:var(--row-tree-gap)}
-.ct-gh{display:flex;align-items:center;gap:6px;border:0;background:none;min-height:24px;padding:0 4px;color:var(--text-label);cursor:pointer;font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-align:left}
+.ct-gh{flex:none;display:flex;align-items:center;gap:6px;border:0;background:var(--stroke-heading) left 2px bottom/45% 3px no-repeat;min-height:24px;padding:0 var(--space-2) 0 var(--space-1);color:var(--text-label);cursor:pointer;font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-align:left}
 .ct-gh:hover{color:var(--text-highlight)}
 .ct-gh b{margin-left:auto;font:var(--weight-strong) var(--size-label-small) var(--font-mono)}
-.ct-gh:focus-visible,.ct-main:focus-visible,.ct-broken:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
-.ct-group.is-failed .ct-gh{color:var(--text-danger)}
-/* A bot: a row of a few lines; its state is the edge at its left and its seal */
-.ct{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:4px var(--space-2) 4px 10px;cursor:default}
+.ct-gh:focus-visible,.ct-fold:focus-visible,.ct-broken:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
+.ct-gh.is-failed{color:var(--text-danger)}
+/* A bot: name and node, its button and menu, one quiet line; the rest unfolds. Its state is the edge and the sign. */
+.ct{flex:none;display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:0 6px;padding:3px var(--space-1) 3px 10px}
 .ct.is-unknown,.ct.is-stopped{color:var(--text-muted)}
-.ct-seal{display:grid;place-items:center;width:22px;height:24px;color:var(--text-accent)}
-.ct.is-failed .ct-seal{color:var(--text-danger)}
-.ct.is-paused .ct-seal,.ct.is-stopped .ct-seal,.ct.is-unknown .ct-seal{color:var(--text-muted)}
-.ct-main{display:flex;flex-direction:column;gap:1px;min-width:0;border:0;background:none;padding:0;text-align:left;color:inherit;cursor:pointer;font:inherit}
-.ct-main>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
-.ct-n{font-weight:var(--weight-strong);color:var(--text-highlight)}
+.ct-seal{display:grid;place-items:center;height:24px}
+.ct-main{display:flex;align-items:baseline;gap:6px;min-width:0;border:0;background:none;padding:0;text-align:left;color:inherit;cursor:pointer;font:inherit;outline:none}
+/* the whole card opens its details; what lies on it keeps its own press */
+.ct-main::after{content:"";position:absolute;inset:0}
+.ct:has(>.ct-main:focus-visible){outline:1px solid var(--focus-ring);outline-offset:-1px}
+.ct-main>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct-n{flex:0 1 auto;min-width:0;font-weight:var(--weight-strong);color:var(--text-highlight)}
 .ct.is-unknown .ct-n,.ct.is-stopped .ct-n{color:var(--text-default)}
-.ct-w,.ct-s{font:var(--size-caption) var(--font-mono);color:var(--text-muted)}
-.ct-main>.ct-w,.ct-main>.ct-s.bad,.ct-main>.ct-s.ask{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
-.ct-more{grid-column:2/-1;display:flex;flex-direction:column;gap:1px;min-width:0;padding-top:2px}
-.ct-more>*{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-.ct-s.bad,.ct-err{color:var(--text-danger)}
-.ct-s.ask{color:var(--text-warning)}
-.ct-ops{display:flex;align-items:center;gap:2px}
-.ct-err{grid-column:1/-1;margin:4px 0 0;font:var(--size-caption) var(--font-mono);overflow-wrap:anywhere}
-.ct-note{margin:0;overflow-wrap:anywhere}
+.ct-w{flex:0 1000 auto;min-width:5ch;max-width:45%}
+.ct-w,.ct-s,.ct-more{font:var(--size-caption)/var(--leading-loose) var(--font-mono);color:var(--text-muted)}
+.ct-s{grid-area:2/2/auto/-1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct-s:has(+.ct-fold){padding-right:26px}
+.ct-s b{font-weight:inherit}
+.ct-s .bad,.ct-err{color:var(--text-danger)}
+.ct-s .ask{color:var(--text-warning)}
+.ct.open .ct-s{white-space:normal;overflow-wrap:anywhere}
+.ct-ops{position:relative;z-index:1;display:flex;align-items:center}
+.ct-fold{grid-area:2/3;position:relative;z-index:1;justify-self:end;align-self:start;display:grid;place-items:center;width:24px;height:16px;padding:0;border:0;background:none;color:var(--text-muted);cursor:pointer}
+.ct-fold::before{content:"";position:absolute;inset:-3px 0 -5px}
+.ct-fold:hover{color:var(--text-highlight)}
+.ct-more{position:relative;z-index:1;grid-column:2/-1;display:flex;flex-direction:column;gap:2px;min-width:0;padding:2px 0;cursor:text;user-select:text;overflow-wrap:anywhere}
+.ct-err{position:relative;z-index:1;grid-column:1/-1;margin:2px 0 0;font:var(--size-caption) var(--font-mono);overflow-wrap:anywhere}
+.ct-note{margin:0;padding-inline:var(--space-1);overflow-wrap:anywhere}
 .ct-group .ct-note,.dc.is-lost .dc-a{color:var(--text-default)}
 /* Records a node could not load: text to read and copy, no card */
 .ct-broken{padding:0 4px;overflow-wrap:anywhere;user-select:text}
@@ -59,6 +71,10 @@
 .ct-ev p{margin:4px 0 6px}
 .ct-ev>b{display:block}
 .ct-ev .ct-row{gap:6px}
+/* one question, its button at the right */
+.ct-ev:has(>.ui-btn){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--space-3)}
+.ct-ev:has(>.ui-btn) p{margin:0}
+.ct-ev>.ui-btn{grid-area:1/2/3/3;align-self:center}
 .ct-runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:var(--size-meta)}
 .ct-runs li.bad b{color:var(--text-danger)}
 .ct-runs pre{margin:4px 0;padding:6px 8px;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--size-caption) var(--font-mono);background:var(--surface-app)}
@@ -67,11 +83,11 @@
 .ct-views{flex:none;padding:0 var(--space-2) var(--space-1)}
 .ct-views .ui-seg{display:flex}
 .ct-views .ui-seg>button{flex:1 1 auto}
-.ct-notice,.ct-report{padding-inline:var(--space-2);display:flex;align-items:center;gap:8px;justify-content:space-between}
-.ct-report .micro{color:var(--text-default);overflow-wrap:anywhere;min-width:0}
+.ct-notice,.ct-report{flex:none;padding-inline:var(--space-2);display:flex;align-items:center;gap:8px;justify-content:space-between}
+.ct-report .micro{font-size:var(--size-caption);color:var(--text-default);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ct-notice>:first-child{flex:1;min-width:0}
 /* A decision, a task, a role: a row of two or three lines; its edge says what it asks for */
-.dc{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:1px;width:100%;padding:5px var(--space-2) 6px 12px;border:0;cursor:pointer}
+.dc{display:flex;flex-direction:column;align-items:stretch;justify-content:center;flex:none;gap:0;width:100%;padding:3px var(--space-2) 4px 10px;border:0;cursor:pointer}
 .dc.is-lost,.dc.over{color:var(--text-muted)}
 .dc-h{display:flex;align-items:center;gap:6px;min-width:0}
 .dc-h b{font-weight:var(--weight-strong);font-size:var(--size-label);letter-spacing:var(--tracking-label);color:var(--text-highlight);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -79,8 +95,8 @@
 .dc-h .ui-badge{flex:none;margin-left:auto}
 .dc-t{flex:none;margin-left:auto;font:var(--size-caption) var(--font-mono);color:var(--text-muted)}
 .dc-h .ui-badge+.dc-t{margin-left:0}
-.dc-a{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:var(--size-text-small);line-height:var(--leading-body)}
-.dc-a.mono{font:var(--size-code-small)/var(--leading-body) var(--font-mono)}
+.dc-a{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:var(--size-text-small);line-height:var(--leading-dense)}
+.dc-a.mono{font:var(--size-code-small)/var(--leading-dense) var(--font-mono)}
 .dc-w,.dc-o{font:var(--size-caption) var(--font-mono);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dc-o{color:var(--text-success);white-space:normal}
 .dc-call{margin:0 0 10px;padding:8px 10px;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:var(--size-code)/var(--leading-body) var(--font-mono);color:var(--text-highlight);background:var(--surface-app);border:var(--border-hairline) solid var(--line-default)}
@@ -113,7 +129,10 @@
 .ct-prio{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
 .ui-notice p{margin:0}
 .ct-body .ui-notice p+.ui-btn{margin-top:6px}
-.ct-over summary{cursor:pointer;color:var(--text-label);font-size:var(--size-label);letter-spacing:var(--tracking-label)}
+.ct-body summary{display:flex;align-items:center;gap:var(--space-1);min-height:24px;cursor:pointer;list-style:none}
+.ct-body summary::-webkit-details-marker{display:none}
+.ct-body details[open]>summary>.ui-fold{transform:rotate(90deg)}
+.ct-over summary{color:var(--text-label);font-size:var(--size-label);letter-spacing:var(--tracking-label)}
 .ba{margin-top:14px}
 .ba>*+*{margin-top:8px}
 .ba summary:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
@@ -129,7 +148,7 @@
 .ct-facts.ba-sides{margin:4px 0 0}
 .mg .ct-facts{margin:6px 0 0}
 .ct-find{flex:none;min-width:0;margin:8px 0}
-.ct-list>.ct-find{margin:0}
+.ct-list>.ct-find{width:auto;margin:0 var(--space-1)}
 .arc-q.wide.ct-find{font-size:var(--size-text)}
 .ct-now{display:flex;align-items:center;gap:8px}
 .ct-log .micro:first-child{margin-right:4px}
@@ -138,6 +157,5 @@
 .ct-log li{padding-left:10px;border-left:2px solid var(--line-default);overflow-wrap:anywhere}
 .ct-log li.is-hold{border-left-color:var(--warning)}
 .ct-log p{margin:2px 0 0}
-.dock-foot{flex:none;display:flex;padding:6px var(--space-2) 2px}
+.dock-foot{order:2;flex:none;display:flex;padding:6px var(--space-2) 2px}
 .dock-foot>.ui-btn{flex:1}
-.dock-glyph{flex:none;vertical-align:-3px}
