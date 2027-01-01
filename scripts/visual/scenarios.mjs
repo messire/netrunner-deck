@@ -121,7 +121,7 @@ export const scenarios = [
   { name: "loadout-catalogue", steps: [{ click: vtab("LOADOUT") }] },
   { name: "loadout-catalogue-item", steps: [{ click: vtab("LOADOUT") }, { click: '.hf:has-text("deploy")' }] },
   { name: "loadout-catalogue-search", steps: [{ click: vtab("LOADOUT") }, { fill: ".arc-q", value: "release" }] },
-  { name: "loadout-tag-selected", steps: [{ click: vtab("LOADOUT") }, { click: '.ui-tag:has-text("#ops") >> nth=0' }] },
+  { name: "loadout-tag-selected", steps: [{ click: vtab("LOADOUT") }, { click: ".tf-open" }, { click: '.tf-list .ui-tag:has-text("#ops")' }] },
   { name: "loadout-new-group", expect: ".veil .dlgbox", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("GROUP")' }] },
   { name: "loadout-sync", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("SYNC")' }] },
   { name: "loadout-sync-xfer", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("SYNC")' }] },

@@ -132,15 +132,21 @@ One rule for the contour of what opens over the page: a popup that is used and g
 the palette, the settings, a tip) has the contour of interaction, `line-accent`; a dialog, which asks for an
 answer, has the theme's own, `dialog-frame` with its band. No screen colours either.
 
-## LOADOUT: the equipment of an area
+## LOADOUT: an area and its files
 
-`HarnessView` has three parts (#240): the areas (PERSONAL first, then the repositories in their groups, a row each), the board with the
-chosen area's equipment (`Equipment.tsx`), the file. `equipment()` in `harness.ts` lays the kinds out: what the agent is told and how it is
-set up over the area's plate, what it can do under it; two columns, or one under another where one is much longer. The line from a heading
-to the plate means "these files are its". A search or a tag puts a board of every area that matches there, its plate one line. Under 1200px
-of the screen's own width (`@container lo`) the groups are a list and the file opens in the board's place; its first button leads back to
-the row. `.lo-hd` is the heading of a group, here and in LOADOUT SYNC. Much data, long names,
-empty and lost nodes: `?loadout=many|long|empty|none|down|secrets` (`src/standin-loadout.ts`).
+`HarnessView` has the areas at the left (PERSONAL first, then the repositories in their groups, a row each) and beside them the files of the
+chosen one (`Equipment.tsx`, #260): one heading (`.eq-plate`), under it a `RegionHead` that folds for each kind, under that a line for each file.
+Both headings stay over the files while these scroll. A search or a tag puts every area that matches there, its heading one line.
+
+A line gives the room to the name; what the file is stands in what is left, the date and the size at the right. By the list's own width
+(`@container lo-board`) first the tags give way (under 1340px), then the description (800), then the date (560); `createFileTip` and the open file have
+everything whole. Until a file is chosen the list has all the room. It opens at the right, over a divider, and goes by its ×, Esc or, under 1200px
+of the screen's width, where it stands in the list's place, the way back: to the same row, scroll and filters. Arrows go along headings and
+files, right into the open file.
+
+`TagFilter` is the filter of tags: a button with their number, a popup with a field and a `Tag` with its count for each; `ChosenTags` keeps what is on over the
+list. Any of the chosen is enough (`matchHarness`). `.lo-hd` is the heading of a group of areas, and of a kind in LOADOUT SYNC. Much data, long names,
+empty and lost nodes: `?loadout=many|full|long|empty|none|down|secrets` (`src/standin-loadout.ts`).
 
 A repository is put into a group by dragging it onto one or from the list on its plate; both end in `moveRepo()`. Groups hold names, not
 checkouts: a repository of the same name on two nodes is moved on both. What is not stored is taken back and told in the head.

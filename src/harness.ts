@@ -59,40 +59,39 @@ export const kindLabel = (kind: string) => KIND_LABEL[kind] ?? kind.toUpperCase(
 const KIND_ORDER = ["claude_md", "settings", "mcp", "skill", "agent", "command", "rule", "hook"];
 
 /**
- * Items of one repo by kind, in a fixed order, kinds without items omitted; inside a kind by first tag, then name.
+ * Items of one repo by kind, in a fixed order, kinds without items omitted; inside a kind by name.
  * No label in the groups: a lexicon switch must not make new groups (`kindLabel` where shown).
  */
 export function byKind(items: HarnessItem[]): { kind: string; items: HarnessItem[] }[] {
   const m = new Map<string, HarnessItem[]>();
   for (const i of items) (m.get(i.kind) ?? m.set(i.kind, []).get(i.kind)!).push(i);
-  const order = (i: HarnessItem) => (i.tags[0] ?? "\uffff") + "\u0000" + i.name.toLowerCase();
-  return KIND_ORDER.filter((k) => m.has(k)).map((k) => ({ kind: k, items: [...m.get(k)!].sort((a, b) => order(a).localeCompare(order(b))) }));
+  return KIND_ORDER.filter((k) => m.has(k)).map((k) => ({ kind: k, items: [...m.get(k)!].sort((a, b) => a.name.localeCompare(b.name)) }));
 }
 
 export type KindGroup = ReturnType<typeof byKind>[number];
-/** What the agent is told and how it is set up stand over the area, what it can do under it; two columns each. */
-const SETUP = [["claude_md", "rule"], ["settings", "mcp"]], ABLE = [["skill"], ["agent", "command", "hook"]];
-
-/**
- * The files of an area as its equipment (#240): two halves of up to two columns, without the empty ones.
- * `stacked`: one column is so much longer than the other that the room beside it would stay empty, so the
- * groups stand one under another and share the whole width.
- */
-export function equipment(items: HarnessItem[]): Record<"setup" | "skills", { columns: KindGroup[][]; stacked: boolean }> {
-  const groups = byKind(items);
-  const half = (kinds: string[][]) => {
-    const columns = kinds.map((k) => k.flatMap((x) => groups.filter((g) => g.kind === x))).filter((c) => c.length);
-    const rows = columns.map((c) => c.reduce((n, g) => n + g.items.length + 1, 0));
-    return { columns, stacked: rows.length > 1 && Math.max(...rows) > 2 * Math.min(...rows) + 4 };
-  };
-  return { setup: half(SETUP), skills: half(ABLE) };
-}
 
 /** Tags used across a repo's items with their counts, most used first. */
 export function tagCounts(items: HarnessItem[]): { tag: string; n: number }[] {
   const m = new Map<string, number>();
   for (const i of items) for (const t of i.tags) m.set(t, (m.get(t) ?? 0) + 1);
   return [...m.entries()].map(([tag, n]) => ({ tag, n })).sort((a, b) => b.n - a.n || a.tag.localeCompare(b.tag));
+}
+
+/** What is typed in the filter of tags narrows them: every word is a part of the name, with or without its `#`. */
+export function findTags<T extends { tag: string }>(tags: readonly T[], typed: string): T[] {
+  const words = typed.toLowerCase().split(/\s+/).map((w) => w.replace(/^#/, "")).filter(Boolean);
+  return tags.filter((t) => words.every((w) => t.tag.toLowerCase().includes(w)));
+}
+
+/** The chosen tags with their counts, in the order they were chosen; one that no file carries any more (0) can still be taken off. */
+export const chosenTags = (chosen: ReadonlySet<string>, counts: readonly { tag: string; n: number }[]): { tag: string; n: number }[] =>
+  [...chosen].map((tag) => counts.find((t) => t.tag === tag) ?? { tag, n: 0 });
+
+/** The chosen tags after a press on one of them. */
+export function toggledTag(chosen: ReadonlySet<string>, tag: string): Set<string> {
+  const next = new Set(chosen);
+  if (!next.delete(tag)) next.add(tag);
+  return next;
 }
 
 /** Items CLASSIFY would still tag (markdown instructions without tags). */

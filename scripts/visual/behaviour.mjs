@@ -855,6 +855,60 @@ await run("loadout-equipment", { query: "?loadout=many,secrets" }, async (t) => 
   await t.page.fill(".arc-head .arc-q", ""); await t.settle();
 });
 
+// LOADOUT with 120 files (#260): the list has all the room until a file is opened, the tags are a filter that opens, and closing a file gives the place back.
+await run("loadout-list", { query: "?loadout=full", size: { width: 1440, height: 900 } }, async (t) => {
+  const q = (f, ...a) => t.page.evaluate(f, ...a), key = async (...k) => { for (const x of k) await t.page.keyboard.press(x); await t.settle(); };
+  const files = () => t.live(".eq .hf"), width = (sel) => t.page.locator(sel).first().evaluate((e) => e.clientWidth), at = () => q(() => document.activeElement.closest(".hf")?.dataset.path ?? document.activeElement.className);
+  await t.page.click(".titlebar .vtab:nth-of-type(2)"); await t.settle();
+  const whole = await width(".lo-board");
+  check("list: no file is open, the list has the room, one heading stands over all kinds", whole > 1100 && !(await t.live(".hview")) && (await t.live(".eq-plate")) === 1 && (await files()) === 120, `${whole} ${await files()}`);
+  const cut = () => q(() => [...document.querySelectorAll(".hf-open")].filter((e) => e.scrollWidth > e.clientWidth).length);
+  check("... no name is cut, and the dates stand in one column", (await cut()) === 0 && (await q(() => new Set([...document.querySelectorAll(".hf-when")].map((e) => Math.round(e.getBoundingClientRect().right))).size)) === 1, String(await cut()));
+  // The filter.
+  await t.page.locator(".tf-open").focus(); await key("Enter");
+  check("tags: the filter opens in its field and lists every tag", (await t.focusedIn(".tf-hd")) && (await t.live(".tf-list .ui-tag")) >= 35, String(await t.live(".tf-list .ui-tag")));
+  await t.page.keyboard.type("migr"); await t.settle();
+  check("... the field narrows them", (await t.page.locator(".tf-list .ui-tag").allInnerTexts()).every((x) => /migr/.test(x)) && (await t.live(".tf-list .ui-tag")) === 1);
+  await key("Enter");
+  check("... Enter takes the first found", (await t.live(".tf-list [aria-pressed=true]")) === 1 && (await files()) === 10, String(await files()));
+  await t.page.fill(".tf-hd input", ""); await key("ArrowDown", "ArrowRight", "Enter");
+  check("... arrows go between them, one more is any of both", (await t.live(".tf-list [aria-pressed=true]")) === 2 && (await files()) > 10, String(await files()));
+  await key("Escape");
+  check("... Esc closes it and gives the focus back; the chosen stay in sight", !(await t.live(".tf-pop")) && (await t.focusedIn(".tf-open")) && (await t.live(".tf-on .ui-tag")) === 2);
+  await t.page.locator(".tf-on .ui-tag").nth(1).focus(); await key("Enter");
+  check("... one is taken off in the line, the focus stays there", (await t.live(".tf-on .ui-tag")) === 1 && (await files()) === 10 && (await t.focusedIn(".tf-on")));
+  await t.page.click(".eq-hd >> nth=0"); await t.settle();
+  const folded = await files();
+  await t.page.click(".tf-on .ui-btn"); await t.settle();
+  check("... a kind of the finds folds, RESET shows all again", folded < 10 && !(await t.live(".tf-on")) && (await files()) === 120, `${folded} ${await files()}`);
+  // By the keyboard through the list.
+  await t.page.locator(".hf-open").first().focus(); await key("ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown");
+  const first = await at();
+  check("list: down goes over the headings to the files, a tip has what is cut", /customer-portal-accessibility-analyze/.test(first) && /with a link to the line/.test(await t.page.locator(".ui-tip").innerText()), first);
+  await key("End", "ArrowUp", "ArrowUp", "ArrowUp");
+  const row = await at(), box = () => q(() => { const r = document.activeElement.closest(".hf").getBoundingClientRect(), b = document.querySelector(".lo-board").getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom; });
+  check("... End goes to the last, in sight", await box(), row);
+  await key("Enter");
+  check("file: opens beside the list, the focus stays on its row", (await t.live(".hview")) === 1 && (await width(".lo-board")) < whole && (await at()) === row, await at());
+  await key("ArrowRight");
+  const inFile = await t.focusedIn(".hview");
+  await key("Escape");
+  check("... right goes into it, Esc closes it: back to the row, all the room", inFile && !(await t.live(".hview")) && (await at()) === row && (await width(".lo-board")) === whole, `${inFile} ${await at()}`);
+  await key("Enter"); await t.page.click(".lo-close"); await t.settle();
+  check("... and so does its button", !(await t.live(".hview")) && (await at()) === row);
+  // Narrow: in the list's place, and back to the same scroll and filter.
+  await t.page.setViewportSize({ width: 1100, height: 700 }); await t.settle();
+  await t.page.click(".tf-open"); await t.settle();
+  const inside = await t.page.locator(".tf-pop").evaluate((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; });
+  await t.page.click('.tf-list .ui-tag:has-text("#review")'); await key("Escape");
+  await q(() => { document.querySelector(".lo-board").scrollTop = 700; }); await t.settle();
+  const n = await files(), top = () => q(() => document.querySelector(".lo-board").scrollTop), was = await top();
+  const seen = await q(() => { const r = document.querySelector(".lo-board").getBoundingClientRect(); const e = [...document.querySelectorAll(".hf-open")].find((x) => x.getBoundingClientRect().top > r.top + 200); e.click(); return e.closest(".hf").dataset.path; }); await t.settle();
+  const alone = await t.page.locator(".lo-board").isVisible();
+  await key("Enter");
+  check("narrow: the filter stays in the window; a file stands in the list's place, the way back gives the scroll, the row and the filter", inside && !alone && was > 300 && (await top()) === was && (await at()) === seen && (await files()) === n, JSON.stringify([inside, alone, was, await top(), seen, await at()]));
+});
+
 // A repository goes into a group by drag and by the plate's list (#251): one result, and nothing where nothing was meant.
 await run("loadout-groups", { query: "?loadout=many", size: { width: 1440, height: 900 } }, async (t) => {
   const go = async (n) => { await t.page.click(`.titlebar .vtab:nth-of-type(${n})`); await t.settle(); };

@@ -1,11 +1,12 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import Reveal from "./Reveal";
 import PromptBox from "./PromptBox";
 import { md } from "../markdown";
 import { api, type HarnessItem, type HarnessRepo, type RepoGroup } from "../api";
-import { kindLabel, matchHarness, sectionHarness, splitFrontmatter, tagCounts } from "../harness";
+import { aboutOf, kindLabel, matchHarness, sectionHarness, splitFrontmatter, tagCounts, toggledTag } from "../harness";
 import { hideInFile } from "../harness-mask";
-import Equipment, { kb, when } from "./Equipment";
+import Equipment, { createFileTip, fileTipView, isCut, kb, when } from "./Equipment";
+import { ChosenTags, TagFilter } from "./TagFilter";
 import { groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup } from "../archive-tree";
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
@@ -17,7 +18,7 @@ import { orch } from "../orchPart";
 import type { RepoRef } from "../harness-sync";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, FoldIcon, Icon, Notice, Outcome, RegionTitle, Row, StateIcon, Tag } from "../ui";
+import { Badge, Button, FoldIcon, Icon, IconButton, Notice, Outcome, Region, RegionTitle, Row, StateIcon, Tag, cursorAfter } from "../ui";
 
 /**
  * HARNESS: Claude Code's configuration per repository — what the agent is
@@ -25,9 +26,10 @@ import { Badge, Button, FoldIcon, Icon, Notice, Outcome, RegionTitle, Row, State
  * do (skills, agents, commands). Personal (`~/.claude`, applies everywhere)
  * is pinned first; the repositories are the archive's, in its groups.
  * It is the picked server's machine that is read (one section per server
- * under ALL). Left the areas, in the middle the equipment of the chosen one
- * (a search shows every area that matches), right one file at a time; in a
- * narrow window the file opens in the equipment's place, with a way back.
+ * under ALL). Left the areas, beside them the files of the chosen one (a
+ * search or a tag shows every area that matches). A chosen file opens at the
+ * right and is closed again; in a narrow window it stands in the list's place,
+ * with a way back to the same row, scroll and filters (#260).
  */
 interface Props {
   sources: Source<HarnessRepo[]>[];
@@ -82,27 +84,45 @@ export default function HarnessView(p: Props) {
   const [areaKey, setAreaKey] = createSignal<string | null>(null);
   const filtering = () => !!query().trim() || tags().size > 0;
   const [current, setCurrentRaw] = createSignal<{ server: string; item: HarnessItem; area: string } | null>(null);
-  // Reading: in a narrow window the file stands where its area was; the way back returns to its row.
+  // Reading: the file is open, beside the list or, in a narrow window, in its place.
   const [reading, setReading] = createSignal(false);
-  let back!: HTMLDivElement, board!: HTMLDivElement;
-  const setCurrent = (server: string, item: HarnessItem, area: string) => { setCurrentRaw({ server, item, area }); setReading(true); back.querySelector("button")?.focus(); };
-  /** Back to the row it was opened from: two nodes may have the same path. */
+  let back: HTMLDivElement | undefined, paper: HTMLDivElement | undefined, board!: HTMLDivElement, split!: HTMLDivElement;
+  const narrow = () => split.clientWidth < 1200;
+  /** In a narrow window what changes the list shows the list. */
+  const toList = () => { if (narrow()) setReading(false); };
+  /** Where the list stood when a file took its place. */
+  let stood = 0;
+  const setCurrent = (server: string, item: HarnessItem, area: string) => {
+    tip.hide();
+    if (!reading()) stood = board.scrollTop;
+    setCurrentRaw({ server, item, area }); setReading(true);
+    if (paper) paper.scrollTop = 0;
+    if (narrow()) back?.querySelector("button")?.focus();
+  };
+  const rowOf = (c: { item: HarnessItem; area: string }) => {
+    const of = [...board.querySelectorAll<HTMLElement>(".eq")].find((x) => x.dataset.area === c.area);
+    return [...of?.querySelectorAll<HTMLElement>(".hf") ?? []].find((x) => x.dataset.path === c.item.path) ?? of;
+  };
+  /** Closes the file: the focus goes to the row it was opened from (two nodes may have the same path), the list stands where it stood. */
   const goBack = () => {
-    const c = current();
+    const c = current(), inPlace = narrow();
     setReading(false);
     if (!c) return;
-    if (!filtering()) setAreaKey(c.area);
-    const of = [...board.querySelectorAll<HTMLElement>(".eq")].find((x) => x.dataset.area === c.area);
-    ([...of?.querySelectorAll<HTMLElement>(".hf") ?? []].find((x) => x.dataset.path === c.item.path) ?? of ?? board).querySelector("button")?.focus();
+    if (inPlace && !filtering()) setAreaKey(c.area);
+    if (inPlace) board.scrollTop = stood;
+    const row = rowOf(c);
+    (row?.querySelector<HTMLElement>(".hf-open") ?? board.querySelector<HTMLElement>("button"))?.focus({ preventScroll: !!row });
+    if (inPlace) row?.scrollIntoView({ block: "nearest" });
   };
   const item = () => current()?.item ?? null;
   const [ask, setAsk] = createSignal<{ title: string; value: string; ok: (v: string) => void } | null>(null);
 
-  // Selected tag chips (any-of); the clouds stay complete so a tag can be deselected.
-  const [tags, setTags] = createSignal<Set<string>>(new Set());
-  const toggleTag = (t: string) => setTags((s) => { const n = new Set(s); if (n.has(t)) n.delete(t); else n.add(t); return n; });
+  // The chosen tags (any-of); the filter stays complete, so one more can be added.
+  const [tags, setTags] = createSignal<ReadonlySet<string>>(new Set<string>());
+  const toggleTag = (t: string) => { setTags(toggledTag(tags(), t)); toList(); };
+  const resetTags = () => setTags(new Set<string>());
   const all = () => p.sources.flatMap((s) => s.data ?? []);
-  // One tag cloud for the whole harness: counts across personal + every repository of every shown server.
+  // One filter for the whole harness: counts across personal + every repository of every shown server.
   const allTags = createMemo(() => tagCounts(all().flatMap((r) => r.items)));
   const [text] = createResource(() => current() ?? null, (c) => api.harnessRead(c.server, c.item.path));
   /** Empty after a failure: reading a failed resource throws, and that would take the whole window down. */
@@ -135,6 +155,9 @@ export default function HarnessView(p: Props) {
 
   // Kind groups of an area fold on their own (open by default), per area.
   const [kindShut, setKindShut] = createSignal<Record<string, boolean>>({});
+  /** What is folded of a search's finds lasts as long as the search: the next one hides nothing. */
+  const [foundShut, setFoundShut] = createSignal<Record<string, boolean>>({});
+  createEffect(on([query, tags], () => setFoundShut({}), { defer: true }));
 
   /** Every area on show: its server, the group it stands in, and its matching files. Groups hidden on this tab are out. */
   const layouts = createMemo(() => p.sources.map((src) => ({ src, ...sectionHarness(matchHarness(src.data ?? [], query(), tags()), p.groups) })));
@@ -147,7 +170,7 @@ export default function HarnessView(p: Props) {
   /** The boards in the middle, by key, so a new answer redraws only what changed: the chosen area, or all that match. */
   const boards = createMemo(() => (filtering() ? areas().map((a) => a.key) : area() ? [area()!.key] : []), undefined, { equals: (a, b) => a.join("\n") === b.join("\n") });
   const showArea = (key: string) => {
-    setAreaKey(key); setReading(false);
+    setAreaKey(key); toList();
     if (filtering()) [...board.querySelectorAll<HTMLElement>(".eq")].find((x) => x.dataset.area === key)?.scrollIntoView({ block: "start" });
     else board.scrollTop = 0;
   };
@@ -185,12 +208,30 @@ export default function HarnessView(p: Props) {
     );
   };
 
+  const tip = createFileTip();
+  /** Up and down go along the headings and the files in sight, right goes into the open file. */
+  const onBoardKey = (e: KeyboardEvent) => {
+    const stops = [...board.querySelectorAll<HTMLElement>("button.ui-region-t,.hf-open")], at = stops.indexOf(e.target as HTMLElement);
+    if (at < 0 || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === "ArrowRight" && reading() && paper) { e.preventDefault(); paper.focus(); return; }
+    const to = e.key === "Home" ? 0 : e.key === "End" ? stops.length - 1 : cursorAfter(e.key, at, stops.length, "clamp");
+    if (to === null) return;
+    e.preventDefault();
+    const el = stops[to], row = el.closest<HTMLElement>(".hf");
+    el.focus({ preventScroll: true });
+    (row ?? el).scrollIntoView({ block: "nearest" });
+    // Scrolling closes a tip: once it is over the row's own opens again.
+    const it = row && areas().find((a) => a.key === row.closest<HTMLElement>(".eq")?.dataset.area)?.r.items.find((x) => x.path === row.dataset.path);
+    if (it) requestAnimationFrame(() => { if (document.activeElement === el && isCut(row)) tip.show(it, row, true); });
+  };
+
   const Board = (q: { of: string }) => {
     const a = createMemo<ReturnType<typeof areas>[number]>((was) => areas().find((x) => x.key === q.of) ?? was!);
     const full = () => a().src.data?.find((x) => x.key === a().r.key) ?? a().r;
+    const shut = () => (filtering() ? foundShut() : kindShut()), fold = (k: string) => (filtering() ? setFoundShut : setKindShut)((s) => ({ ...s, [`${q.of}::${k}`]: !s[`${q.of}::${k}`] }));
     return (
-      <Equipment area={a().r} full={full()} node={a().src.name.toUpperCase()} id={q.of} hit={filtering()}
-        isOpen={(k) => filtering() || !kindShut()[`${q.of}::${k}`]} onFold={(k) => setKindShut((s) => ({ ...s, [`${q.of}::${k}`]: !s[`${q.of}::${k}`] }))}
+      <Equipment tip={tip} area={a().r} full={full()} node={a().src.name.toUpperCase()} id={q.of} hit={filtering()}
+        isOpen={(k) => !shut()[`${q.of}::${k}`]} onFold={fold}
         isPicked={(it) => current()?.server === a().src.id && item()?.path === it.path} onPick={(it) => setCurrent(a().src.id, it, q.of)}
         tags={tags()} onTag={toggleTag} onMenu={a().r.personal && p.onPersonalMenu ? (e, it) => p.onPersonalMenu!(a().src.id, e, it) : undefined}
         classifying={classifying().has(a().r.key)} onClassify={a().src.remote ? undefined : () => classify(a().src.id, full())}
@@ -203,8 +244,7 @@ export default function HarnessView(p: Props) {
     );
   };
 
-  // Equipment | file divider: dragged, remembered like the side panels' widths.
-  let split!: HTMLDivElement;
+  // List | file divider: dragged, remembered like the side panels' widths.
   const LIST_KEY = "deck.harness.listWidth";
   const [listWidth, setListWidth] = createSignal<number | null>((() => { try { return Number(localStorage.getItem(LIST_KEY)) || null; } catch { return null; } })());
   const clampList = (px: number) => Math.round(Math.max(380, Math.min(px, split.clientWidth - board.offsetLeft - 334)));
@@ -222,6 +262,8 @@ export default function HarnessView(p: Props) {
   const resetSplit = () => { setListWidth(null); try { localStorage.removeItem(LIST_KEY); } catch { /* storage unavailable */ } };
   // Hidden before anything is drawn from it (#251): the page never holds the file's own text.
   const doc = createMemo(() => { const text = hideInFile(item()?.path ?? "", got()); return isMd() ? splitFrontmatter(text) : { fields: [], body: text }; });
+  /** What the heading over the file already says is not said again under it. */
+  const fields = createMemo(() => doc().fields.filter((f) => !(f.value === item()?.name && f.key === "name") && !(f.key === "description" && f.value === (item() ? aboutOf(item()!) : ""))));
   const ext = (path: string) => /\.([A-Za-z0-9]+)$/.exec(path)?.[1].toUpperCase() ?? "FILE";
 
   return (
@@ -235,7 +277,8 @@ export default function HarnessView(p: Props) {
         <RegionTitle>{lexicon.sections.loadout}</RegionTitle>
         <ModeToggle />
         <SourceTag sources={p.sources} />
-        <input class="ui-field arc-q" title={wording.loadout.about} placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setReading(false); }} />
+        <input class="ui-field arc-q" title={wording.loadout.about} placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); toList(); }} />
+        <Show when={allTags().length || tags().size}><TagFilter tags={allTags()} chosen={tags()} onToggle={toggleTag} onReset={resetTags} /></Show>
         <span class="sp" />
         <Show when={p.sources.length === 1 && p.sources[0].error}>{(m) => <Outcome of={{ text: m(), bad: true }} />}</Show>
         <Show when={p.groupError}>{(m) => <Outcome of={{ text: m(), bad: true }} />}</Show>
@@ -243,14 +286,9 @@ export default function HarnessView(p: Props) {
         <Button onClick={newGroup} title={wording.loadout.groupHint} icon={<Icon name="action.add" />}>GROUP</Button>
         <Button onClick={p.onRefresh} icon={<Icon name="action.refresh" />}>{wording.loadout.scan}</Button>
       </div>
-      <Show when={allTags().length}>
-        <div class="htags">
-          <For each={allTags()}>{(t) => <Tag selected={tags().has(t.tag)} count={t.n} onClick={() => toggleTag(t.tag)} title={tags().has(t.tag) ? `#${t.tag} · click to deselect` : `show only #${t.tag}`}>#{t.tag}</Tag>}</For>
-          <Show when={tags().size}><Button variant="quiet" size="compact" icon={<Icon name="action.close" />} onClick={() => setTags(new Set())} title="deselect all">clear</Button></Show>
-        </div>
-      </Show>
+      <ChosenTags tags={allTags()} chosen={tags()} onToggle={toggleTag} onReset={resetTags} />
       <div class="lo">
-      <div class="lo-split" classList={{ "is-reading": reading() && !!item() }} ref={split} style={listWidth() ? { "--lo-board": `${listWidth()}px` } : undefined}>
+      <div class="lo-split" classList={{ "is-reading": reading() && !!item() }} ref={split} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && reading() && item()) { e.preventDefault(); e.stopPropagation(); goBack(); } }} style={listWidth() ? { "--lo-board": `${listWidth()}px` } : undefined}>
         <nav class="lo-areas" aria-label={lexicon.sections.loadout}>
           <ServerSections view="harness" narrow sources={p.sources} count={(s) => (s.data ?? []).reduce((n, r) => n + r.items.length, 0)}>{(src) => (
             <Show when={src.data} fallback={<div class="arc-empty">{src.error ? <Notice tone="danger">{src.error}</Notice> : wording.common.scanning}</div>}>
@@ -259,42 +297,45 @@ export default function HarnessView(p: Props) {
             </Show>
           )}</ServerSections>
         </nav>
-        <div class="lo-board" ref={board}>
+        <div class="lo-board" ref={board} onKeyDown={onBoardKey}>
           <For each={boards()}>{(key) => <Board of={key} />}</For>
           <Show when={!boards().length}><div class="arc-empty">{p.sources.some((s) => s.data) ? wording.common.nothingMatches : p.sources.some((s) => !s.error && !s.down) ? wording.common.scanning : ""}</div></Show>
         </div>
-        <div class="hgrip" title="drag to resize · double-click resets" onPointerDown={startSplitDrag} onDblClick={resetSplit} />
-        <div class="hview">
-          <div class="lo-back" ref={back}><Button size="compact" icon={<Icon name="action.left" />} onClick={goBack}>{backTo()}</Button></div>
-          <Show when={item()} fallback={<div class="arc-empty">PICK A FILE</div>}>
-            {(it) => (
-              <>
-                {/* Name and type, then path; tags; size and date in their own columns. */}
+        <Show when={reading() && item()}>
+          {(it) => (
+            <>
+              <div class="hgrip" title="drag to resize · double-click resets" onPointerDown={startSplitDrag} onDblClick={resetSplit} />
+              <div class="lo-view">
+                <div class="lo-back" ref={back}><Button size="compact" icon={<Icon name="action.left" />} onClick={goBack}>{backTo()}</Button></div>
+                <Region label={it().name} title={kindLabel(it().kind)} meta={`${kb(it().size)} · ${when(it().mtime_ms)}`} actions={<IconButton class="lo-close" size="compact" variant="quiet" label={wording.loadout.closeFile} title={wording.loadout.closeFile} onClick={goBack}><Icon name="action.close" /></IconButton>}>
+                <div class="hview" tabIndex={0} role="group" aria-label={it().name} ref={paper}>
+                {/* Here everything is whole: the name, what it is, the path, the tags, each a filter as in the list. */}
                 <div class="hvh">
-                  <div class="hvh-l">
-                    <div class="hvh-t"><span class="nm" title={it().name}>{it().name}</span><span class="hvh-k">{kindLabel(it().kind)}</span><Badge>{ext(it().path)}</Badge><Show when={it().local}><Badge>LOCAL</Badge></Show></div>
-                    <div class="hvh-p" title={it().path}>{it().path}</div>
-                    <Show when={areaOf(current()!.server, it())}>{(r) => <div class="hvh-o">{r().name} · {nodeOf(current()!.server)}</div>}</Show>
-                    <Show when={it().tags.length}><div class="hvh-tags"><For each={it().tags}>{(t) => <Tag title={`#${t}`}>#{t}</Tag>}</For></div></Show>
-                  </div>
-                  <div class="hvh-m"><span class="l">SIZE</span><span>{kb(it().size)}</span><span class="l">MODIFIED</span><span>{when(it().mtime_ms)}</span></div>
+                  <div class="hvh-t"><span class="nm">{it().name}</span><Badge>{ext(it().path)}</Badge><Show when={it().local}><Badge>LOCAL</Badge></Show></div>
+                  <Show when={aboutOf(it())}>{(d) => <div class="hvh-d">{d()}</div>}</Show>
+                  <div class="hvh-p">{it().path}</div>
+                  <Show when={areaOf(current()!.server, it())}>{(r) => <div class="hvh-o">{r().name} · {nodeOf(current()!.server)}</div>}</Show>
+                  <Show when={it().tags.length}><div class="hvh-tags"><For each={it().tags}>{(t) => <Tag selected={tags().has(t)} title={`show only #${t}`} onClick={() => toggleTag(t)}>#{t}</Tag>}</For></div></Show>
                 </div>
                 <Show when={!text.loading} fallback={<div class="chat-note">loading…</div>}>
                   <Show when={!text.error} fallback={<Notice tone="danger"><span role="alert">{String(text.error)}</span></Notice>}>
-                    <Show when={doc().fields.length}>
-                      <dl class="hfm"><For each={doc().fields}>{(f) => <><dt>{f.key}</dt><dd>{f.value}</dd></>}</For></dl>
+                    <Show when={fields().length}>
+                      <dl class="hfm"><For each={fields()}>{(f) => <><dt>{f.key}</dt><dd>{f.value}</dd></>}</For></dl>
                     </Show>
                     <Show when={isMd()} fallback={<pre class="hraw">{doc().body}</pre>}>
                       <div class="mdtext hmd" innerHTML={md(doc().body)} />
                     </Show>
                   </Show>
                 </Show>
-              </>
-            )}
-          </Show>
-        </div>
+                </div>
+                </Region>
+              </div>
+            </>
+          )}
+        </Show>
       </div>
       </div>
+      {fileTipView(tip)}
     </section>
     </Show>
   );

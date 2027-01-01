@@ -44,6 +44,11 @@ export const scenarios = [
   S("loadout-many", "?loadout=many", {}, [view(2), { click: ".hf >> nth=9" }]),
   S("loadout-list", "?loadout=many", {}, [view(2)]),
   S("loadout-search", "?loadout=many", {}, [view(2), { fill: ".arc-head .arc-q", value: "review" }]),
+  // #260: 120 files, 85 skills, more than 35 tags: the list alone, with a file, folded to its kinds, with the filter open and set.
+  S("loadout-full", "?loadout=full", {}, [view(2)]),
+  S("loadout-full-tags", "?loadout=full", {}, [view(2), { click: ".tf-open" }, { click: ".tf-list .ui-tag >> nth=1" }, { click: ".tf-list .ui-tag >> nth=9" }]),
+  S("loadout-full-chosen", "?loadout=full", {}, [view(2), { click: ".tf-open" }, { click: ".tf-list .ui-tag >> nth=6" }, { click: ".tf-list .ui-tag >> nth=9" }, { click: ".arc-head .ui-region-t" }]),
+  S("loadout-full-file", "?loadout=full", {}, [view(2), { click: ".hf-open >> nth=22" }]),
   S("loadout-long", "?loadout=long", {}, [view(2), { click: ".hf-open >> nth=3" }]),
   S("loadout-empty", "?loadout=empty", {}, [view(2)]),
   S("loadout-down", "?loadout=many,down", {}, [view(2), { click: ".hf >> nth=4" }]),
