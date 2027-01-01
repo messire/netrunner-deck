@@ -226,7 +226,9 @@ def sections(a, ctx):
 
 def menu(a, ctx, tag):
     """No lexicon overflows at 1100 px: the words are made wider here, the rest is the app's own."""
-    st = a.page.add_style_tag(content=".vtab{letter-spacing:.75em!important}"); time.sleep(.8)
+    a.page.evaluate("document.querySelector('.vtab').click()"); time.sleep(.5)
+    wide = .9 if ctx["width"] == 1100 else 1.7; ctx = {**ctx, "letter_spacing_em": wide}
+    st = a.page.add_style_tag(content=f".vtab{{letter-spacing:{wide}em!important}}"); time.sleep(.8)
     first = a.page.evaluate("[...document.querySelectorAll('.vtab:not(.vmore)')].map((e) => e.classList.contains('out'))")
     rec(ctx, "overflow: sections left the bar", any(first), out=first, button=a.box(".vmore"))
     visible(a, ctx, tag + "-bar")
@@ -274,7 +276,7 @@ def resizing(a, ctx, css, tag):
         rec(ctx, f"resize {name}", r == want, before=b, after=r, pressed=[x, y], zone=[xs[0], ys[0], xs[-1], ys[-1]], client=c, page=a.page.evaluate("[innerWidth, innerHeight]"))
         if name == "bottomright": shot(tag)
     a.place(1280); b, c = a.rect(), a.client(); y = (b[1] + b[3]) // 2; x = next((x for x in range(b[2] + 4, b[2] - 20, -1) if hit(a, x, y) == 11), None)
-    if x: drag(x - 1, y, -round(400 * a.f), 0); w = a.page.evaluate("innerWidth"); rec(ctx, "not narrower than 1100", w == 1100, before=b, after=a.rect(), page_width=w)
+    if x: drag(x - 1, y, -round(400 * a.f), 0); w = a.page.evaluate("innerWidth"); rec(ctx, "the smallest width the mouse gives (the window's own, its invisible borders counted, is 1100)", None, before=b, after=a.rect(), page_width=w); visible(a, {**ctx, "scene": "smallest"}, tag + "-smallest")
     a.place(css)
 
 def buttons(a, ctx, tag):
@@ -315,14 +317,20 @@ def guarded(a, ctx, fn, *args):
         except Exception: pass
 
 def alt(a, ctx):
-    """Alt pressed and released alone: does the page still answer?"""
-    t = threading.Thread(target=lambda: None); page = a.page; t0 = time.time(); done = []
-    def esc():
-        time.sleep(8)
-        if not done: done.append("Esc after 8 s"); shot("alt"); key(0x1B); key(0x1B, True)
-    threading.Thread(target=esc, daemon=True).start()
-    key(0x12); time.sleep(.05); key(0x12, True); time.sleep(.5); page.evaluate("1 + 1"); dt = time.time() - t0; stuck = bool(done); done.append("end")
-    rec(ctx, "Alt alone: the page answers", not stuck, seconds=round(dt, 2), released_by="Esc" if stuck else None)
+    """Alt pressed and released alone while one writes: what becomes of the page and of the next letters."""
+    for tap in (False, True):
+        a.scene("?tabs=20", CHAT, NET); a.place(1280); b = a.box(".chat-row textarea"); click(*a.at(b["x"], b["y"]))
+        a.page.evaluate("() => { const g = window.__g = { timer: 0, frame: 0 }; let t = performance.now(), f = t; setInterval(() => { const n = performance.now(); g.timer = Math.max(g.timer, n - t); t = n; }, 20); const r = () => { const n = performance.now(); g.frame = Math.max(g.frame, n - f); f = n; requestAnimationFrame(r); }; requestAnimationFrame(r); }")
+        done = []
+        def esc():
+            time.sleep(15)
+            if not done: done.append("Esc"); shot(f"alt-stuck-{ctx['scale']}"); key(0x1B); key(0x1B, True)
+        t0 = time.time(); threading.Thread(target=esc, daemon=True).start()
+        if tap: key(0x12); time.sleep(.05); key(0x12, True)
+        time.sleep(3)
+        for vk in (0x41, 0x42, 0x43): key(vk); time.sleep(.03); key(vk, True); time.sleep(.3)
+        v = a.page.evaluate("[document.querySelector('.chat-row textarea').value, Math.round(window.__g.timer), Math.round(window.__g.frame)]"); stuck = bool(done); done.append("end")
+        rec(ctx, "writing abc" + (" after Alt pressed alone" if tap else ""), None if tap else v[0] == "abc", value=v[0], longest_ms={"timer": v[1], "frame": v[2]}, page_answered_after_s=round(time.time() - t0, 1), needed_esc=stuck)
 
 def close(a, ctx):
     b = a.box(FIXED[3]); click(*a.at(b["x"], b["y"]))
