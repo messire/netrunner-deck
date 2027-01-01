@@ -247,13 +247,19 @@ export default function Sidebar(p: Props) {
   const markOf = (status: AgentStatus, ids: string[]) => RUN_STATE[stateOf(status, ids.some((id) => failed().has(id)))];
   const wordOf = (status: AgentStatus, mark: StateName) => (mark === "failed" ? lexicon.states.failed : runState(status));
 
+  /** A session's sign, and what is said of it in its tip and to a screen reader. */
+  const markOfSession = (s: SessionNode): StateName => (!s.agent && !s.pane.agent ? "shell" : markOf(s.status, [s.id]));
+  const aboutSession = (s: SessionNode, name: string, path?: string): About => {
+    const state = markOfSession(s), ctx = ctxPct(s.agent?.tokens ?? s.pane.tokens);
+    return { name, state, word: state === "shell" ? "SHELL" : wordOf(s.status, state), lines: [path, s.main && wording.sidebar.mainHint, [s.agentKind, ctx !== null && `context ${ctx}%`].filter(Boolean).join(" · "), s.pane.cwd] };
+  };
+
   const SessionRow = (q: { s: SessionNode; level: "tab" | "pane"; tab: Tab }) => {
-    const ctx = () => ctxPct(q.s.agent?.tokens ?? q.s.pane.tokens);
-    const shell = () => !q.s.agent && !q.s.pane.agent;
-    const mark = (): StateName => (shell() ? "shell" : markOf(q.s.status, [q.s.id]));
-    const word = () => (shell() ? "SHELL" : wordOf(q.s.status, mark()));
+    const mark = () => markOfSession(q.s);
+    const shell = () => mark() === "shell";
     const name = () => (q.level === "tab" ? q.tab.label : q.s.label);
-    const about = (): About => ({ name: name(), state: mark(), word: word(), lines: [q.s.main && wording.sidebar.mainHint, [q.s.agentKind, ctx() !== null && `context ${ctx()}%`].filter(Boolean).join(" · "), q.s.pane.cwd] });
+    const about = () => aboutSession(q.s, name());
+    const word = () => about().word;
     return (
       <div class="ss-line">
         <div class={`ss ui-row is-run ${q.s.id === p.selectedPane ? "sel" : ""}`}
@@ -267,23 +273,28 @@ export default function Sidebar(p: Props) {
     );
   };
 
-  const TabRow = (q: { t: TabNode; m: TreeMode }) => (
+  const TabRow = (q: { t: TabNode; m: TreeMode }) => {
+    const mark = () => markOf(q.t.status, q.t.sessions.map((s) => s.id));
+    const word = () => wordOf(q.t.status, mark());
+    const about = (): About => ({ name: q.t.tab.label, state: mark(), word: word(), lines: [q.t.sessions.map((s) => s.label).join(" · "), firstPane(q.t)?.cwd] });
+    return (
     <Show when={!q.t.single} fallback={<SessionRow s={q.t.single!} level="tab" tab={q.t.tab} />}>
       <div class="ss-line">
         <div class={`ss ui-row is-run split ${!isOpen(q.t) && q.t.sessions.some((s) => s.id === p.selectedPane) ? "sel" : ""}`}
              onClick={(e) => select(q.t, e)} onContextMenu={(e) => { e.preventDefault(); p.onTabMenu(e, q.t.tab); }}>
-          <button type="button" class="nm rn">{q.t.tab.label}</button>
+          <button type="button" class="nm rn" aria-label={spoken(about())} {...tip.handlers(about)}>{q.t.tab.label}</button>
           <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => { const pane = firstPane(q.t); if (pane) p.onSplit(pane.pane_id); })}><Icon name="action.add" /></button>
           <span class="kd">{q.t.sessions.length}</span>
           <button class="tg" title={isOpen(q.t) ? "collapse" : "expand"} onClick={(e) => toggle(q.t, e)}><FoldIcon open={isOpen(q.t)} /></button>
         </div>
-        <span class="ss-st"><StateIcon state={markOf(q.t.status, q.t.sessions.map((s) => s.id))} pulse={q.t.status === "blocked"} /></span>
+        <span class="ss-st" title={word()}><StateIcon state={mark()} pulse={q.t.status === "blocked"} /></span>
       </div>
       <Reveal when={isOpen(q.t)}>
         <div class="ss-kids"><Rows each={q.t.sessions}>{(s) => <Reveal when={shows(q.m, s())}><SessionRow s={s()} level="pane" tab={q.t.tab} /></Reveal>}</Rows></div>
       </Reveal>
     </Show>
-  );
+    );
+  };
 
   const SpaceRow = (q: { s: SpaceNode; repo?: RepoNode }) => {
     const m = () => spaceMode(q.s, q.repo);
@@ -379,11 +390,12 @@ export default function Sidebar(p: Props) {
             {(w) => {
               /** Where the session's own name begins. */
               const at = () => { const i = w().path.lastIndexOf(" / "); return i < 0 ? 0 : i + 3; };
+              const about = () => aboutSession(w().session, w().path.slice(at()), at() ? w().path : undefined);
               return (
                 <div class={`row ui-row is-attention ${w().id === p.selectedPane ? "sel" : ""}`} onClick={() => p.onSelectPane(w().id)}
                      onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, w().session.pane); }}>
                   <StateIcon state="input" />
-                  <button type="button" class="nm rn"><span class="path">{w().path.slice(0, at())}</span>{w().path.slice(at())}</button>
+                  <button type="button" class="nm rn" aria-label={spoken(about())} {...tip.handlers(about)}><span class="path">{w().path.slice(0, at())}</span>{w().path.slice(at())}</button>
                 </div>
               );
             }}
