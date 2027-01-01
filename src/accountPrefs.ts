@@ -126,6 +126,21 @@ export function accountsMode(deckServer: boolean, managed: boolean, server: Auto
   return server ? "server" : "local";
 }
 
+/**
+ * The last order each server confirmed, kept on this computer: IDENTITIES stands in it
+ * after a start while the server's settings cannot be read.
+ */
+const ORDERS_KEY = "deck.accountOrders";
+export function loadOrders(): Record<string, string[]> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(ORDERS_KEY) ?? "{}");
+    return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, o]) => Array.isArray(o) && o.every((e) => typeof e === "string"))) as Record<string, string[]> : {};
+  } catch { return {}; }
+}
+export function saveOrders(orders: Record<string, string[]>): void {
+  try { localStorage.setItem(ORDERS_KEY, JSON.stringify(orders)); } catch { /* storage unavailable */ }
+}
+
 /** The accounts sorted in the user's auto-switch order. */
 export function ordered<T extends { email: string }>(accounts: T[], order: string[]): T[] {
   const at = (e: string) => { const i = order.indexOf(e.toLowerCase()); return i < 0 ? order.length : i; };

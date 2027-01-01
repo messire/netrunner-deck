@@ -1,7 +1,7 @@
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, AccountList } from "./api";
-import { setLocalAutoSwitch, type AutoSwitch, type Switched } from "./accountPrefs";
+import { ordered, setLocalAutoSwitch, type AutoSwitch, type Switched } from "./accountPrefs";
 
 vi.mock("./tauri", () => ({}));
 const { createAccounts } = await import("./accountStore");
@@ -26,7 +26,7 @@ const start = (o: { ready?: boolean; managed?: boolean; watched?: string[] } = {
   });
   const accounts = createAccounts({
     server, ready: () => { servers(); return ready(); }, managed: () => { servers(); return managed(); },
-    watched: () => watched.map((id) => ({ id, name: id.toUpperCase() })),
+    watched: () => (servers(), watched).map((id) => ({ id, name: id.toUpperCase() })),
     api: {
       accountsList: (s) => call(`list ${s}`), accountsSwitch: (s, n) => call(`switch ${s} ${n}`), accountsRemove: (s, n) => call(`remove ${s} ${n}`),
       autoSwitchGet: (s) => call(`get ${s}`), autoSwitchSet: (s) => call(`set ${s}`),
@@ -286,6 +286,88 @@ describe("AUTO-SWITCH", () => {
     await x.of("list a").ok(list(ANN));
     await x.of("get a").ok({ ...KEEPS, configured: false });
     expect(x.waits()).not.toContain("set a");
+    x.dispose();
+  });
+});
+
+describe("the order of IDENTITIES (#254)", () => {
+  const keeps = (...order: string[]): AutoSwitch => ({ ...KEEPS, order });
+  const shown = (x: ReturnType<typeof start>) => ordered(x.accounts.list()?.accounts ?? [], x.accounts.order()).map((a) => `${a.email.split("@")[0]}${a.number}${a.active ? "*" : ""}`).join();
+  beforeEach(() => { const kept = new Map<string, string>(); vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) }); });
+  const open = async (order: string[], emails = [ANN, BOB, EVE]) => {
+    const x = start({ watched: ["a", "b"] });
+    await x.of("list a").ok(list(...emails));
+    await x.of("get a").ok(keeps(...order));
+    return x;
+  };
+  it("is asked for at the start, once, and each card keeps its own number in the server's list", async () => {
+    const x = await open([ANN, EVE, BOB]);
+    expect([shown(x), x.waits().filter((w) => w === "get a")]).toEqual(["ann1*,eve3,bob2", []]);
+    void x.accounts.switchTo("a", ordered(x.accounts.list()!.accounts, x.accounts.order())[1].number);
+    expect(x.waits()).toContain("switch a 3");
+    x.dispose();
+  });
+  it("new identities come last, removed ones leave no gap, and one switched off in AUTO-SWITCH keeps its place", async () => {
+    const x = start({ watched: ["a"] });
+    await x.of("list a").ok(list("new@example.com", BOB, ANN));
+    await x.of("get a").ok({ enabled: false, order: [ANN, "gone@example.com", BOB], excluded: [BOB], configured: true });
+    expect(shown(x)).toBe("ann3,bob2,new1*");
+    x.dispose();
+  });
+  it("a change stands at once; a refusal brings back what the server confirmed", async () => {
+    const x = await open([ANN, EVE, BOB]);
+    const save = x.accounts.saveSettings("a", keeps(EVE, ANN, BOB)).catch((e) => String(e));
+    expect(shown(x)).toBe("eve3,ann1*,bob2");
+    await x.of("set a").no("disk full");
+    expect([await save, shown(x)]).toEqual(["Error: disk full", "ann1*,eve3,bob2"]);
+    x.dispose();
+  });
+  it("of two quick changes the last one counts, whatever is answered first, and an older read changes nothing", async () => {
+    const x = await open([ANN, BOB, EVE]);
+    void x.accounts.readSettings("a");
+    void x.accounts.saveSettings("a", keeps(BOB, ANN, EVE));
+    void x.accounts.saveSettings("a", keeps(BOB, EVE, ANN));
+    await x.of("set a", true).ok(keeps(BOB, EVE, ANN));
+    await x.of("set a").ok(keeps(BOB, ANN, EVE));
+    await x.of("get a").ok(keeps(ANN, BOB, EVE));
+    expect(shown(x)).toBe("bob2,eve3,ann1*");
+    x.dispose();
+  });
+  it("each node has its own, and one's late answer does not touch the other", async () => {
+    const x = start({ watched: ["a", "b"] });
+    await x.of("list a").ok(list(ANN, BOB));
+    x.show("b");
+    await x.of("list b", true).ok(list(ANN, BOB));
+    await x.of("get b").ok(keeps(BOB, ANN));
+    await x.of("get a").ok(keeps(ANN, BOB));
+    expect(shown(x)).toBe("bob2,ann1*");
+    x.show("a");
+    await x.of("list a", true).ok(list(ANN, BOB));
+    expect(shown(x)).toBe("ann1*,bob2");
+    x.dispose();
+  });
+  it("is read again when the node is back; while it cannot be read the last one stays, over a restart too", async () => {
+    const x = await open([EVE, ANN, BOB]);
+    x.setWatched([]); x.serversEvent();
+    x.setWatched(["a"]); x.serversEvent();
+    await x.of("get a").no("the settings cannot be read");
+    expect(shown(x)).toBe("eve3,ann1*,bob2");
+    x.dispose();
+    const again = start({ watched: ["a"] });
+    await again.of("list a").ok(list(ANN, BOB, EVE));
+    await again.of("get a").no("the settings cannot be read");
+    expect(shown(again)).toBe("eve3,ann1*,bob2");
+    again.dispose();
+  });
+  it("a node too old to keep settings stands in Deck's own order", async () => {
+    setLocalAutoSwitch({ enabled: false, order: [BOB, ANN], excluded: [] });
+    const x = start({ watched: ["a"] });
+    await x.of("list a").ok(list(ANN, BOB));
+    expect(shown(x)).toBe("ann1*,bob2");
+    await x.of("get a").no("unknown method deck.accounts.autoswitch.get");
+    expect(shown(x)).toBe("bob2,ann1*");
+    setLocalAutoSwitch({ enabled: true, order: [ANN, BOB], excluded: [] });
+    expect(shown(x)).toBe("ann1*,bob2");
     x.dispose();
   });
 });

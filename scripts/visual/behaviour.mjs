@@ -553,6 +553,46 @@ await run("accounts-of-node", { storage: CHAT, query: "?xfer=1", init: twoNodes 
   check("identities: back on the first", (await names()) === "ANN,BOB", await names());
 });
 
+// IDENTITIES stands in the order of AUTO-SWITCH → ORDER (#254), without DECK CONFIG having been opened.
+const threeIdentities = () => {
+  const people = ["anna", "boris", "clara"].map((n, i) => ({ number: i + 1, email: `${n}@example.com`, alias: n.toUpperCase(), active: i === 0, usageStatus: "ok", usage: { fiveHour: { pct: 20 + 25 * i }, sevenDay: { pct: 10 + 20 * i } } }));
+  window.__gets = 0; window.__switched = []; window.__refuse = false;
+  const kept = () => JSON.parse(sessionStorage.getItem("order") ?? '["anna@example.com","clara@example.com","boris@example.com"]');
+  const said = () => ({ enabled: true, order: kept(), excluded: [], configured: true });
+  const list = () => ({ managed: true, signedIn: true, activeAccountNumber: people.find((a) => a.active).number, accounts: people.map((a) => ({ ...a })) });
+  window.__deckAnswer = (cmd, a) => {
+    if (cmd !== "accounts_call") return undefined;
+    if (a.method === "list") return list();
+    if (a.method === "switch") { window.__switched.push(a.params.number); for (const x of people) x.active = x.number === a.params.number; return list(); }
+    if (a.method === "autoswitch.get") { window.__gets++; return said(); }
+    if (a.method === "autoswitch.set") { if (window.__refuse) throw new Error("the disk is full"); sessionStorage.setItem("order", JSON.stringify(a.params.order)); return said(); }
+    return undefined;
+  };
+};
+await run("identities-order", { storage: CHAT, init: threeIdentities }, async (t) => {
+  const cards = () => t.page.evaluate(() => [...document.querySelectorAll(".side .bio")].map((b) => `${b.querySelector(".num").textContent} ${b.querySelector(".acc").textContent}${b.classList.contains("off") ? "" : "*"}`).join());
+  const settings = () => t.page.evaluate(() => [...document.querySelectorAll(".prefs .acc-order > *")].map((r) => /ANNA|BORIS|CLARA/.exec(r.textContent)?.[0]).join());
+  const is = async (label, want) => check(`identities order: ${label}`, (await cards()) === want, await cards());
+  await is("as in ORDER from the start", "01 ANNA*,02 CLARA,03 BORIS");
+  check("identities order: asked for once", (await t.page.evaluate(() => window.__gets)) === 1, String(await t.page.evaluate(() => window.__gets)));
+  await t.page.locator(".side .bio").nth(2).dblclick(); await t.settle();
+  await is("the active one keeps its place", "01 ANNA,02 CLARA,03 BORIS*");
+  await t.page.locator(".side .bio").nth(1).dblclick(); await t.settle();
+  await is("a double click on the second card switches to it", "01 ANNA,02 CLARA*,03 BORIS");
+  check("identities order: by its own number", JSON.stringify(await t.page.evaluate(() => window.__switched)) === "[2,3]");
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  await t.page.click('.prefs .pnav a:has-text("IDENTITIES")'); await t.settle();
+  check("identities order: DECK CONFIG shows the same", (await settings()) === "ANNA,CLARA,BORIS", await settings());
+  await t.page.locator('.prefs .acc-order button[aria-label="move up"]').nth(2).click(); await t.settle();
+  await is("an arrow moves the card at once", "01 ANNA,02 BORIS,03 CLARA*");
+  await t.page.evaluate(() => { window.__refuse = true; });
+  await t.page.locator('.prefs .acc-order button[aria-label="move up"]').nth(1).click(); await t.settle();
+  await is("a refused one goes back", "01 ANNA,02 BORIS,03 CLARA*");
+  check("identities order: and in DECK CONFIG", (await settings()) === "ANNA,BORIS,CLARA", await settings());
+  await t.page.reload(); await t.settle(1500);
+  await is("kept over a restart", "01 ANNA*,02 BORIS,03 CLARA");
+});
+
 // QUICKHACKS (#193): each step starts with an empty filter, and a wizard that was closed stays closed. `__trees` holds the answers with the worktrees.
 const heldTrees = () => {
   window.__trees = [];

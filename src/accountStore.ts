@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { UNMANAGED, accountLabel, type AccountList, type api } from "./api";
 import { accountsOf, afterFailure, answered, sameServer, type KeptAccounts } from "./accounts";
-import { localAutoSwitch, markMigrated, migrationFor, nextAccount, settingsOf, switchNotice } from "./accountPrefs";
+import { loadOrders, localAutoSwitch, markMigrated, migrationFor, nextAccount, saveOrders, settingsOf, switchNotice, type AutoSwitch } from "./accountPrefs";
 import { lexicon } from "./lexicon";
 import { wording } from "./lexicon/copy";
 
@@ -82,6 +82,51 @@ export function createAccounts(io: AccountsIo) {
     patch({ kept, error: null });
   };
 
+  // The AUTO-SWITCH settings of each server, as Deck knows them: what it confirmed last, null for one too old to keep any
+  // (Deck's own count there), and over it what is being saved. DECK CONFIG and IDENTITIES both read them here.
+  const [confirmed, setConfirmed] = createSignal<Record<string, AutoSwitch | null>>({});
+  const [saving, setSaving] = createSignal<Record<string, AutoSwitch>>({});
+  const [lastOrders, setLastOrders] = createSignal(loadOrders());
+  /** The number of the last save of a server, and of the last one it confirmed. */
+  const saves = new Map<string, number>(), saved = new Map<string, number>();
+  const asking = new Map<string, Promise<AutoSwitch | null>>();
+  const confirm = (id: string, settings: AutoSwitch | null) => {
+    setConfirmed((c) => ({ ...c, [id]: settings }));
+    const { [id]: was, ...rest } = lastOrders(), order = settings?.order;
+    if (was?.join("\n") === order?.join("\n")) return;
+    saveOrders(setLastOrders(order ? { ...rest, [id]: order } : rest));
+  };
+  /** Asks `id` for its settings, once at a time. An answer from before a save is not what counts now. */
+  const readSettings = (id: string): Promise<AutoSwitch | null> => {
+    const running = asking.get(id);
+    if (running) return running;
+    const since = saves.get(id);
+    const asked: Promise<AutoSwitch | null> = settingsOf(io.api.autoSwitchGet(id))
+      .then((s) => { if (!disposed && saves.get(id) === since) confirm(id, s); return s; })
+      .finally(() => { if (asking.get(id) === asked) asking.delete(id); });
+    asking.set(id, asked);
+    return asked;
+  };
+  /** Shown at once; a refusal, which is the caller's to show, brings back what the server confirmed. Of several saves the last one counts. */
+  const saveSettings = async (id: string, next: AutoSwitch) => {
+    const mine = (saves.get(id) ?? 0) + 1;
+    saves.set(id, mine);
+    asking.delete(id);
+    setSaving((s) => ({ ...s, [id]: next }));
+    try {
+      const said = await io.api.autoSwitchSet(id, next);
+      if (disposed || mine < (saved.get(id) ?? 0)) return;
+      saved.set(id, mine);
+      confirm(id, said);
+    } finally {
+      if (!disposed && saves.get(id) === mine) setSaving(({ [id]: _, ...rest }) => rest);
+    }
+  };
+  /** The server shown while it can be asked: its order is read when it comes on screen and when it is back. */
+  const asked = createMemo(() => { const at = target(); return at?.managed ? io.watched().find((x) => sameServer(x.id, at.server))?.id : undefined; });
+  createEffect(on(asked, (id) => { if (id !== undefined) readSettings(id).catch(() => { /* the last order known stays; the next round asks again */ }); }));
+  const orderOf = (id: string): string[] => saving()[id]?.order ?? (confirmed()[id] === null ? localAutoSwitch().order : lastOrders()[id] ?? []);
+
   /** `server` is the one whose list `n` is from: a menu may outlive the session it was opened in. */
   const switchTo = async (server: string | null, n: number) => {
     if (state().switching || accountsOf(state().kept, server)?.managed === false) return;
@@ -130,12 +175,12 @@ export function createAccounts(io: AccountsIo) {
       io.onSwitched(node.id);
     }
     if (l.managed === false) return;
-    const settings = await settingsOf(io.api.autoSwitchGet(node.id));
+    const settings = await readSettings(node.id);
     if (disposed) return;
     if (!settings) return switchLocally(node, l);
     const send = migrationFor(node.id, settings);
     if (send) {
-      await io.api.autoSwitchSet(node.id, send);
+      await saveSettings(node.id, send);
       if (disposed) return;
       io.onSettingsSent();
     }
@@ -163,6 +208,11 @@ export function createAccounts(io: AccountsIo) {
     /** The number that is being switched to; null: none. 0 is one of another server, and none here can start meanwhile. */
     switching: createMemo(() => state().switching && (ofShown(state().switching)?.number ?? 0)),
     switchError: createMemo(() => ofShown(state().switchError)),
+    /** The emails of the server shown in the order of AUTO-SWITCH → ORDER. */
+    order: createMemo(() => orderOf(io.server() ?? "")),
+    /** The settings of a server as they stand now, with what is being saved; undefined: not read yet. */
+    settings: (id: string) => saving()[id] ?? confirmed()[id] ?? undefined,
+    readSettings, saveSettings,
     refresh: () => void read(),
     /** A finished sign-in brought `server`'s list. */
     signedIn: (server: string | null, list: AccountList) => { accept(server, list); void read(); },

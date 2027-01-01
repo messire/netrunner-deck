@@ -5,7 +5,7 @@ import { getCurrentWindow, inTauri, invoke } from "./tauri";
 import { watchWindow } from "./windowLag";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, usageOf, accountLabel } from "./api";
 import { createAccounts } from "./accountStore";
-import { accountsMode, localAutoSwitch, setLocalAutoSwitch, setRenamingAccount, settingsOf, type AutoSwitch } from "./accountPrefs";
+import { accountsMode, localAutoSwitch, setLocalAutoSwitch, setRenamingAccount, type AutoSwitch } from "./accountPrefs";
 import Sidebar, { type NodeNote, type SidebarSection } from "./components/Sidebar";
 import type { MainRetry } from "./components/Orchestrators";
 import ServerMenu, { dotOf, type Scope } from "./components/ServerMenu";
@@ -341,29 +341,23 @@ export default function App() {
   // Preferences → ACCOUNTS: every connected server, with its accounts and
   // the AUTO-SWITCH settings of whoever keeps them (the server, or Deck for
   // an older deck-server).
-  const [accountPages, { refetch: refetchPages, mutate: setPages }] = createResource<AccountPage[], string | false>(
+  const [accountPages, { refetch: refetchPages }] = createResource<AccountPage[], string | false>(
     () => (prefsOpen() ? connected().map((x) => x.id).join("|") : false),
     () => Promise.all(connected().map(async (srv): Promise<AccountPage> => {
       const deck = onDeckServer(srv.id);
       const l = deck && !isDown(srv.id) ? await api.accountsList(srv.id).catch(() => null) : null;
-      const said = l && l.managed !== false ? await settingsOf(api.autoSwitchGet(srv.id)).catch((e) => ({ unread: plain(e) })) : null;
+      const said = l && l.managed !== false ? await accounts.readSettings(srv.id).catch((e) => ({ unread: plain(e) })) : null;
       const unread = said && "unread" in said ? said.unread : undefined;
       const server = said && !("unread" in said) ? said : null;
       const mode = unread === undefined ? accountsMode(!!l, l?.managed !== false, server) : "server";
       return { unread, id: srv.id, name: srv.name, mode, reachable: !deck || !!l, accounts: l?.accounts ?? [], settings: server ?? localAutoSwitch() };
     })));
+  const shownPages = createMemo(() => (accountPages() ?? []).map((x): AccountPage => ({ ...x, settings: x.mode === "local" ? localAutoSwitch() : accounts.settings(x.id) ?? x.settings })));
   const saveAutoSwitch = (id: string, next: AutoSwitch) => {
     const page = accountPages()?.find((x) => x.id === id);
     if (!page) return;
-    if (page.mode === "local") {
-      setLocalAutoSwitch(next);
-      setPages((ps) => ps?.map((x) => (x.mode === "local" ? { ...x, settings: next } : x)));
-      return;
-    }
-    setPages((ps) => ps?.map((x) => (x.id === id ? { ...x, settings: next } : x)));
-    api.autoSwitchSet(id, next)
-      .then((s) => setPages((ps) => ps?.map((x) => (x.id === id ? { ...x, settings: s } : x))))
-      .catch((e) => { showError(wording.errors.autoSwitch(e)); refetchPages(); });
+    if (page.mode === "local") { setLocalAutoSwitch(next); return; }
+    accounts.saveSettings(id, next).catch((e) => { showError(wording.errors.autoSwitch(e)); refetchPages(); });
   };
   const removeAccount = (server: string | null, a: Account) =>
     accounts.remove(server, a.number).catch((e) => showError(wording.errors.removeIdentity(e)));
@@ -1486,6 +1480,7 @@ export default function App() {
       <Sidebar
         tree={tree()}
         accounts={accounts.list()}
+        accountsOrder={accounts.order()}
         accountsError={accounts.error()}
         switching={accounts.switching()}
         switchError={accounts.switchError()}
@@ -1600,7 +1595,7 @@ export default function App() {
           onProbe={api.serverProbe} onAddHost={(u, h, port, sockets) => api.serverAddHost(u, h, port, sockets).then((v) => { setServers(v); setPrefsError(null); })}
           active={accountsServer()} notify={notifySettings()} onNotify={(n) => { setNotifySettings(n); saveNotify(n); }}
           onTestSound={(k) => { const a = sounds[k]; a.currentTime = 0; a.play().catch(() => {}); }}
-          accountPages={accountPages() ?? []} onAutoSwitch={saveAutoSwitch}
+          accountPages={shownPages()} onAutoSwitch={saveAutoSwitch}
           chatDefaults={chatDefaults()} onChatDefaults={(d) => { setChatDefaults(d); saveChatDefaults(d); }}
           models={nodes.modelNames()} nodeMark={nodeMark}
           onClose={closePrefs} />

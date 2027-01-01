@@ -4,7 +4,7 @@ import Reveal from "./Reveal";
 import { serverOf } from "../servers";
 import { syncAt, type SyncTable } from "../gitSync";
 import { accountLabel, usageOf, type AgentStatus, type Account, type AccountList, type Pane, type Tab, type Tree, type Workspace } from "../api";
-import { accountName, renamingAccount, setAccountName, setRenamingAccount } from "../accountPrefs";
+import { accountName, ordered, renamingAccount, setAccountName, setRenamingAccount } from "../accountPrefs";
 import {
   FOLDED_KEY, buildForest, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, saveMode, saveNodeModes, saveOpen, toggleFolded, waiting,
   type RepoNode, type RootNode, type SessionNode, type SpaceNode, type TabNode, type TreeMode,
@@ -38,6 +38,8 @@ export interface SidebarSection {
 interface Props {
   tree?: Tree;
   accounts?: AccountList;
+  /** Emails in the order of AUTO-SWITCH → ORDER on that server: the cards stand and are numbered in it. */
+  accountsOrder?: string[];
   /** Why the server's account list failed; shown in the Accounts block, the rest of the UI stays alive. */
   accountsError?: string | null;
   /** Name of the server (machine) whose accounts these are. */
@@ -482,7 +484,7 @@ export default function Sidebar(p: Props) {
       </Show>
       <Show when={p.accounts?.managed !== false ? p.accounts : undefined} fallback={<Show when={!p.accountsError && !p.accounts}><div class="row micro">{wording.sidebar.identitiesLoading}</div></Show>}>
         {(acc) => (
-          <For each={acc().accounts}>
+          <For each={ordered(acc().accounts, p.accountsOrder ?? [])}>
             {(a, i) => {
               const u = usageOf(a);
               const busy = () => p.switching === a.number;
