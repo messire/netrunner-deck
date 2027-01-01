@@ -48,7 +48,8 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
   const error = () => { rev(); return load.error(); };
   const stale = () => { rev(); return load.stale(); };
   const by = () => Math.max(0, now() - (shown()?.at ?? now()));
-  const late = () => by() > LATE_MS;
+  // Turns once; what reads it is not reckoned again every second.
+  const late = createMemo(() => by() > LATE_MS);
   const verdict = createMemo(() => { const v = view(); return v && verdictOf(v, late()); });
   const empty = () => { const v = view(); return !!v && v.cover.every((c) => c.age_ms === null) && !v.findings.length; };
   const whole = () => { const v = view(); return v ? v.to - v.from : 0; };
@@ -93,7 +94,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
     const x = verdict()!;
     return x.kind === "found" ? w().problems(x.now.filter((f) => freshFinding(view()!, f, late())).length) : x.kind === "seen" ? w().problemsSeen(x.now.length) : { clear: w().clear, partly: w().partly, unclear: w().unclear, unknown: w().unknown }[x.kind];
   };
-  const answerState = (): StationState => ({ found: "bad", seen: "unknown", clear: "ok", partly: "unknown", unclear: "slow", unknown: "unknown" } as const)[verdict()!.kind];
+  const answerState = createMemo((): StationState => ({ found: "bad", seen: "unknown", clear: "ok", partly: "unknown", unclear: "slow", unknown: "unknown" } as const)[verdict()?.kind ?? "unknown"]);
 
   /** What is the matter, where on the way, and why: one block, the way always at the same place. */
   const Now = (q: { v: View }) => (
@@ -115,18 +116,18 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
   /** How fresh a station's figures are. The queues go by the link beside them: its gaps are told there. */
   const Fresh = (q: { v: View; place: Place }) => (
     <Show when={coverOf(q.v, sideAt(q.place))}>{(c) => {
-      const x = () => coverText(c(), by()), old = () => c().stale || late();
-      return <p class="hl-fresh" classList={{ bad: x().bad || late() }} title={`${w().cover}: ${x().text}`}><Show when={old()}><Badge size="compact" tone="warning">{w().old}</Badge></Show><span>{x().age}</span><Show when={q.place !== "queues" && x().gaps}>{(gaps) => <span class="hl-gaps">{gaps()}</span>}</Show></p>;
+      const x = createMemo(() => coverText(c(), by()), undefined, { equals: (a, b) => a.text === b.text }), old = () => c().stale || late();
+      return <p class="hl-fresh" classList={{ bad: x().bad || late() }} title={w().cover}><Show when={old()}><Badge size="compact" tone="warning">{w().old}</Badge></Show><span>{x().age}</span><Show when={q.place !== "queues" && x().gaps}>{(gaps) => <span class="hl-gaps">{gaps()}</span>}</Show></p>;
     }}</Show>
   );
   const Chain = (q: { v: View }) => (
     <ol class="hl-chain" aria-label={w().chain}>
       <Index each={q.v.chain.map((s) => s.place)}>{(place) => {
-        const state = () => stateOf(q.v, place(), late());
+        const state = createMemo(() => stateOf(q.v, place(), late())), readings = createMemo(() => readingsOf(q.v, place(), late()));
         return (
           <li class={`hl-station ${state()}`}>
             <div class="hl-st-head" title={w().placeHint[place()]}><StateIcon state={MARK[state()]} /><b>{placeName(place())}</b><span>{w().state[state()]}</span><i aria-hidden="true" /></div>
-            <Index each={readingsOf(q.v, place(), late())} fallback={<div class="hl-fact old"><small>{w().noneYet}</small><b>{DASH}</b></div>}>{(f) => <Fig v={q.v} f={f()} />}</Index>
+            <Index each={readings()} fallback={<div class="hl-fact old"><small>{w().noneYet}</small><b>{DASH}</b></div>}>{(f) => <Fig v={q.v} f={f()} />}</Index>
             <Fresh v={q.v} place={place()} />
           </li>
         );
@@ -152,12 +153,12 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
         <Show when={topRows(top(), sort()).length} fallback={<p class="micro">{w().noTop}</p>}>
           <div class="hl-table" classList={{ old: oldSide(q.v, side()) }} role="table" aria-label={w().top}>
             <div class="hl-tr ui-tr is-head" role="row"><span role="columnheader">{w().topWho}</span><For each={["cpu", "rss", "io"] as const}>{(id) => <span role="columnheader" aria-sort={sort() === id ? "descending" : undefined} title={w().topNote[id]}>{w().by[id]}{sort() === id ? <> <Icon name="action.down" /></> : ""}</span>}</For></div>
-            <For each={topRows(top(), sort()).slice(0, 8)}>{(x) => (
-              <div class="hl-tr ui-tr" role="row" title={`${procName(x, side(), nameOf)} · ${w().procs(x.procs)}`}>
-                <span role="cell" class="hl-who"><Show when={x.kind === "agent"}><small>{w().agent}</small></Show><span>{procName(x, side(), nameOf)}</span></span>
-                <Cell x={x} col="cpu_pm" main={sort() === "cpu"} /><Cell x={x} col="rss_kib" main={sort() === "rss"} /><Cell x={x} col="io" main={sort() === "io"} />
+            <Index each={topRows(top(), sort()).slice(0, 8)}>{(x) => (
+              <div class="hl-tr ui-tr" role="row" title={`${procName(x(), side(), nameOf)} · ${w().procs(x().procs)}`}>
+                <span role="cell" class="hl-who"><Show when={x().kind === "agent"}><small>{w().agent}</small></Show><span>{procName(x(), side(), nameOf)}</span></span>
+                <Cell x={x()} col="cpu_pm" main={sort() === "cpu"} /><Cell x={x()} col="rss_kib" main={sort() === "rss"} /><Cell x={x()} col="io" main={sort() === "io"} />
               </div>
-            )}</For>
+            )}</Index>
           </div>
           <p class="micro"><Show when={oldSide(q.v, side()) && coverOf(q.v, side())}>{(c) => <span class="hl-old"><Badge size="compact" tone="warning">{w().old}</Badge> {coverText(c(), by()).age}<br /></span>}</Show>{w().topNote[sort()]} · {w().seen(top()!.seen, top()!.hidden)}</p>
         </Show>
@@ -170,9 +171,9 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
     return (
       <Region class="hl-events" title={w().events} meta={list().length ? w().many(list().length) : undefined}>
         <Show when={list().length} fallback={<p class="micro">{w().noEvents}</p>}>
-          <ul><For each={list().slice(0, EVENTS)}>{(e) => (
-            <li title={[eventText(e), ...e.facts.map(factText)].join("\n")}><MarkShape kind={markOf(e.kind)} /><time>{clock(e.began, whole())}</time><span>{eventText(e)}</span><small>{markOf(e.kind) !== "trouble" ? "" : e.ended === null ? (late() || coverOf(q.v, e.side)?.stale ? w().lastSeen.toLowerCase() : w().goesOn) : span(e.ended - e.began)}</small></li>
-          )}</For></ul>
+          <ul><Index each={list().slice(0, EVENTS)}>{(e) => (
+            <li title={[eventText(e()), ...e().facts.map(factText)].join("\n")}><MarkShape kind={markOf(e().kind)} /><time>{clock(e().began, whole())}</time><span>{eventText(e())}</span><small>{markOf(e().kind) !== "trouble" ? "" : e().ended === null ? (late() || coverOf(q.v, e().side)?.stale ? w().lastSeen.toLowerCase() : w().goesOn) : span(e().ended! - e().began)}</small></li>
+          )}</Index></ul>
         </Show>
       </Region>
     );
@@ -191,15 +192,15 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
               <span role="columnheader">{w().heads.group}</span><span role="columnheader">{w().heads.n}</span><span role="columnheader" title={w().p95Hint} aria-sort="descending">{w().heads.p95} <Icon name="action.down" /></span>
               <For each={CALL_PARTS}>{(part) => <span role="columnheader" title={w().partHint[part]}>{w().part[part]}</span>}</For><span role="columnheader">{w().heads.bad}</span>
             </div>
-            <For each={rows()}>{(r) => (
+            <Index each={rows()}>{(r) => (
               <div class="hl-tr ui-tr" role="row">
-                <span role="cell" class="hl-who"><span>{groupName(r.group)}</span></span>
-                <span role="cell">{r.n.toLocaleString("en-US")}</span>
-                <span role="cell" classList={{ "hl-main": r.p95 !== null, few: r.p95 === null }}>{r.p95 === null ? w().tooFew : figure("x_us", r.p95)}</span>
-                <For each={CALL_PARTS}>{(part) => <span role="cell" class="hl-share" classList={{ most: r.most === part, zero: !share(r, part) }} style={{ "--part": `${share(r, part) ?? 0}%` }} title={hint(r, part)}>{pc(share(r, part))}</span>}</For>
-                <span role="cell" classList={{ bad: !!failedText(r) }}>{failedText(r) || "0"}</span>
+                <span role="cell" class="hl-who"><span>{groupName(r().group)}</span></span>
+                <span role="cell">{r().n.toLocaleString("en-US")}</span>
+                <span role="cell" classList={{ "hl-main": r().p95 !== null, few: r().p95 === null }}>{r().p95 === null ? w().tooFew : figure("x_us", r().p95)}</span>
+                <For each={CALL_PARTS}>{(part) => <span role="cell" class="hl-share" classList={{ most: r().most === part, zero: !share(r(), part) }} style={{ "--part": `${share(r(), part) ?? 0}%` }} title={hint(r(), part)}>{pc(share(r(), part))}</span>}</For>
+                <span role="cell" classList={{ bad: !!failedText(r()) }}>{failedText(r()) || "0"}</span>
               </div>
-            )}</For>
+            )}</Index>
           </div>
         </Show>
       </Region>

@@ -18,17 +18,17 @@ const tokens = (): QuotaTokens => ({ seg: px("quota-segment"), gap: px("quota-ga
  * How much of a whole, in whole segments: as many as its width holds, lit by the rule of
  * `litSegments`. `pct` null is no figure, drawn as a thin broken line, not as 0 %. Decoration: the
  * exact figure stands beside it. The gauge of a usage window, with its tiers and effects, is
- * QuotaBar, of the same segments.
+ * QuotaBar, of the same segments. Only a segment that turns is written (`classList`): many scales stand on a screen that polls.
  */
 export function Scale(p: { /** 0..100; null: not known. */ pct: number | null; size?: "normal" | "compact" }) {
   let el!: HTMLSpanElement;
   const [width, setWidth] = createSignal(0);
   onMount(() => onCleanup(watch(el, setWidth)));
   const slots = createMemo(() => Array.from({ length: segmentCount(width(), tokens()) }, (_, k) => k));
-  const lit = () => litSegments(p.pct, slots().length);
+  const lit = createMemo(() => litSegments(p.pct, slots().length));
   return (
     <span ref={el} class="ui-scale" classList={{ "is-none": lit() === null, "is-compact": p.size === "compact" }} aria-hidden="true">
-      <Index each={slots()}>{(k) => <i class={k() < (lit() ?? 0) ? "on" : ""} />}</Index>
+      <Index each={slots()}>{(k) => <i classList={{ on: k() < (lit() ?? 0) }} />}</Index>
     </span>
   );
 }
