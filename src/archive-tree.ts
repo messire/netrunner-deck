@@ -113,9 +113,11 @@ export function groupRepos(repos: RepoNode[], groups: RepoGroup[]): GroupSection
   return [main, ...groups.map((g) => sections.get(g.id)!)];
 }
 
-/** Groups with `repoKey` moved into `groupId` (null = main group). */
+/** Groups with `repoKey` moved into `groupId` (null = main group); the very same list when it stands there already. */
 export function moveRepo(groups: RepoGroup[], repoKey: string, groupId: string | null): RepoGroup[] {
   const key = repoKey.toLowerCase();
+  const at = groups.filter((g) => g.repos.some((r) => r.toLowerCase() === key));
+  if (at.length === (groupId === null ? 0 : 1) && (groupId === null || at[0].id === groupId)) return groups;
   return groups.map((g) => ({
     ...g,
     repos: g.id === groupId ? [...g.repos.filter((r) => r.toLowerCase() !== key), key] : g.repos.filter((r) => r.toLowerCase() !== key),

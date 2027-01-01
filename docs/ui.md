@@ -140,6 +140,9 @@ of the screen's own width (`@container lo`) the groups are a list and the file o
 the row. `.lo-hd` is the heading of a group, here and in LOADOUT SYNC. Much data, long names,
 empty and lost nodes: `?loadout=many|long|empty|none|down|secrets` (`src/standin-loadout.ts`).
 
+A repository is put into a group by dragging it onto one or from the list on its plate; both end in `moveRepo()`. Groups hold names, not
+checkouts: a repository of the same name on two nodes is moved on both. What is not stored is taken back and told in the head.
+
 ### LOADOUT: what is hidden in a file
 
 What LOADOUT draws of a file goes through `hideInFile()` (`src/harness-mask.ts`, #251) first: the preview, the difference in SYNC

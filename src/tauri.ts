@@ -723,7 +723,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       }
       // "Personal" holds only repos of another machine: no server section here draws it.
       case "archive_groups_get": return standGroups;
-      case "archive_groups_set": standGroups = args.groups as typeof standGroups; return standGroups;
+      case "archive_groups_set": if ((window as any).__deckGroupsFail) throw new Error("the disk is full"); ((window as any).__deckGroupSaves ??= []).push(args.groups); standGroups = args.groups as typeof standGroups; return standGroups;
       // A fresh pull with PR links and a long title, and an older "already up to date" one.
       case "uplink_list": case "uplink_seen": case "uplink_remove": return { updates: [
         { id: "u2", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "af81b7e", to: "c41d09a", at_ms: Date.now() - 300_000, seen: cmd !== "uplink_list" ? true : false, server: "deck-server/try", commits: [

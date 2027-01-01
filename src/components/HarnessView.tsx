@@ -33,6 +33,8 @@ interface Props {
   sources: Source<HarnessRepo[]>[];
   groups: RepoGroup[];
   onGroups: (groups: RepoGroup[]) => void;
+  /** The last change of a group was not stored: it is taken back, and said. */
+  groupError?: string | null;
   onRefresh: () => void;
   /** Right-click on PERSONAL or one of its items of `server` (COPY TO / MOVE TO another server). */
   onPersonalMenu?: (server: string, e: MouseEvent, item?: HarnessItem) => void;
@@ -156,7 +158,8 @@ export default function HarnessView(p: Props) {
 
   // A repository is put into a group from its plate, or dragged onto the group's name.
   const [dragging, setDragging] = createSignal<string | null>(null), [over, setOver] = createSignal<string | null>(null);
-  const regroup = (repo: string, group: string | null) => p.onGroups(moveRepo(p.groups, repo, group));
+  const regroup = (repo: string, group: string | null) => { const next = moveRepo(p.groups, repo, group); if (next !== p.groups) p.onGroups(next); };
+  const dragEnd = () => { setDragging(null); setOver(null); };
 
   const Area = (q: { r: HarnessRepo; src: Source<HarnessRepo[]> }) => {
     const key = () => keyOf(q.src.id, q.r.key);
@@ -164,14 +167,14 @@ export default function HarnessView(p: Props) {
       <Row class={`lo-area${q.r.personal ? " personal" : ""}`} selected={!filtering() && area()?.key === key()} name={<span class="lo-an">{q.r.name}</span>} meta={q.r.exists ? q.r.items.length : "—"} title={`${q.r.name}\n${q.r.root}${q.r.exists ? "" : "\nCHECKOUT MISSING"}`}
         mark={q.r.exists ? undefined : <span class="lo-miss"><StateIcon state="warning" /></span>} onClick={() => showArea(key())}
         onContextMenu={(e) => { if (q.r.personal && p.onPersonalMenu) { e.preventDefault(); p.onPersonalMenu(q.src.id, e); } }}
-        draggable={!q.r.personal} onDragStart={(e) => { setDragging(q.r.key); e.dataTransfer?.setData("text/plain", q.r.key); }} onDragEnd={() => { setDragging(null); setOver(null); }} />
+        draggable={!q.r.personal} onDragStart={(e) => { setDragging(q.r.key); e.dataTransfer?.setData("text/plain", q.r.key); }} onDragEnd={dragEnd} />
     );
   };
   const Section = (q: { group: RepoGroup | null; repos: HarnessRepo[]; src: Source<HarnessRepo[]> }) => {
     const id = () => `${q.src.id}|${q.group?.id ?? ""}`, hid = () => !!q.group && hidden().has(q.group.id);
     return (
       <div class="lo-group" classList={{ "is-over": over() === id() }} onDragOver={(e) => { if (dragging()) { e.preventDefault(); setOver(id()); } }} onDragLeave={() => { if (over() === id()) setOver(null); }}
-        onDrop={(e) => { e.preventDefault(); const r = dragging(); setDragging(null); setOver(null); if (r) regroup(r, q.group?.id ?? null); }}>
+        onDrop={(e) => { e.preventDefault(); const r = dragging(); dragEnd(); if (r && e.dataTransfer?.getData("text/plain") === r) regroup(r, q.group?.id ?? null); }}>
         <Show when={q.group} fallback={<div class="lo-hd"><span class="nm">MAIN</span><span class="lo-n" title={plural(q.repos.length, "repo")}>{q.repos.length}</span></div>}>{(g) => (
           <button type="button" class="lo-hd" aria-expanded={!hid()} onClick={() => toggleGroup(g().id)} title={`${g().name}\n${hid() ? "hidden on this tab · click to show" : "click to hide on this tab"}`}>
             <span class="nm">{g().name.toUpperCase()}</span><span class="lo-n" title={plural(q.repos.length, "repo")}>{q.repos.length}</span><FoldIcon open={!hid()} />
@@ -235,6 +238,7 @@ export default function HarnessView(p: Props) {
         <input class="ui-field arc-q" title={wording.loadout.about} placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setReading(false); }} />
         <span class="sp" />
         <Show when={p.sources.length === 1 && p.sources[0].error}>{(m) => <Outcome of={{ text: m(), bad: true }} />}</Show>
+        <Show when={p.groupError}>{(m) => <Outcome of={{ text: m(), bad: true }} />}</Show>
         <Show when={notice()}>{(m) => <Outcome of={m()} />}</Show>
         <Button onClick={newGroup} title={wording.loadout.groupHint} icon={<Icon name="action.add" />}>GROUP</Button>
         <Button onClick={p.onRefresh} icon={<Icon name="action.refresh" />}>{wording.loadout.scan}</Button>

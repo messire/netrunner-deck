@@ -815,6 +815,45 @@ await run("loadout-equipment", { query: "?loadout=many,secrets" }, async (t) => 
   await t.page.fill(".arc-head .arc-q", ""); await t.settle();
 });
 
+// A repository goes into a group by drag and by the plate's list (#251): one result, and nothing where nothing was meant.
+await run("loadout-groups", { query: "?loadout=many", size: { width: 1440, height: 900 } }, async (t) => {
+  const go = async (n) => { await t.page.click(`.titlebar .vtab:nth-of-type(${n})`); await t.settle(); };
+  const saves = () => t.page.evaluate(() => window.__deckGroupSaves ?? []), last = async () => JSON.stringify((await saves()).at(-1)?.map((g) => [g.id, g.repos]));
+  const at = (g) => t.live(`.lo-group:has(.lo-hd:has-text("${g}")) .lo-area:has-text("atlas")`), stood = async () => [await at("TOOLS"), await at("SERVICES"), await at("MAIN")].join();
+  const area = t.page.locator(".lo-area", { hasText: "atlas" }).first(), head = (g) => t.page.locator(`.lo-hd:has-text("${g}")`).first(), clean = () => t.live(".lo-group.is-over");
+  const pull = async (x, y) => { await area.scrollIntoViewIfNeeded(); const b = await area.boundingBox(); await t.page.mouse.move(b.x + 40, b.y + 10); await t.page.mouse.down(); await t.page.mouse.move(b.x + 50, b.y + 16, { steps: 3 }); await t.page.mouse.move(x, y, { steps: 6 }); await t.settle(100); };
+  await go(2);
+  check("groups: a name on two nodes stands once on each", (await stood()) === "2,0,0", await stood());
+  await area.dragTo(head("SERVICES")); await t.settle();
+  const byDrag = await last();
+  check("... by drag it goes on both, once", (await stood()) === "0,2,0" && (await saves()).length === 1, `${await stood()} ${byDrag}`);
+  await area.click(); await t.settle();
+  await t.page.selectOption(".eq-do select", { label: "TOOLS" }); await t.settle(); await t.page.selectOption(".eq-do select", { label: "SERVICES" }); await t.settle();
+  check("... by the list the same is stored", (await last()) === byDrag && (await stood()) === "0,2,0", await last());
+  await go(1); await go(2);
+  check("... and stands there when the screen opens again", (await stood()) === "0,2,0");
+  const n = (await saves()).length;
+  await area.dragTo(head("SERVICES")); await t.settle();
+  check("... onto its own group: nothing is stored", (await saves()).length === n);
+  await area.scrollIntoViewIfNeeded(); const to = await head("SERVICES").boundingBox();
+  await pull(to.x + 30, to.y + 8);
+  const lit = await clean();
+  await t.page.keyboard.press("Escape"); await t.settle(); await t.page.mouse.up(); await t.settle();
+  check("... Esc in the middle changes nothing and leaves no mark", lit === 1 && (await clean()) === 0 && (await saves()).length === n && (await stood()) === "0,2,0", `${lit} ${await clean()} ${(await saves()).length - n}`);
+  await pull(900, 600); await t.page.mouse.up(); await t.settle();
+  check("... dropped outside: the same", (await clean()) === 0 && (await saves()).length === n && (await stood()) === "0,2,0");
+  await t.page.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "atlas"); document.querySelector(".lo-group").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: d })); }); await t.settle();
+  check("... and what is dropped later is not taken for it", (await saves()).length === n);
+  await area.click(); await t.settle();
+  await t.page.evaluate(() => { window.__deckGroupsFail = true; });
+  await t.page.selectOption(".eq-do select", { label: "TOOLS" }); await t.settle();
+  const shown = await t.page.locator(".eq-do select").evaluate((s) => s.selectedOptions[0].text), told = await t.page.locator(".arc-head").innerText();
+  check("groups: a save that failed is told and taken back, in the list too", (await stood()) === "0,2,0" && shown === "SERVICES" && /group not saved.*disk is full/i.test(told), `${await stood()} ${shown} ${told}`);
+  await t.page.evaluate(() => { window.__deckGroupsFail = false; });
+  await area.dragTo(head("TOOLS")); await t.settle();
+  check("... the next one clears it", (await stood()) === "2,0,0" && !/not saved/i.test(await t.page.locator(".arc-head").innerText()));
+});
+
 // SYNC shows the same files (#251): a difference in a secret alone is a difference, its value is not shown; what is sent is whole.
 await run("loadout-sync-secrets", { query: "?loadout=secrets&xfer=1", size: { width: 1440, height: 900 } }, async (t) => {
   await t.page.click(".titlebar .vtab:nth-of-type(2)"); await t.settle(); await t.page.click(".hs-mode button >> nth=1"); await t.settle();

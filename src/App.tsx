@@ -478,12 +478,22 @@ export default function App() {
     archiveRun(`${server}|${plan[0].id}`, (async () => { for (const step of plan) await api.archiveDelete(step.id, server, step.removeWorktree); })());
   };
   const archiveSummarize = (server: string, id: string) => archiveRun(`${server}|${id}`, api.archiveSummarize(id, server));
-  const [groups, { refetch: refetchGroups, mutate: setGroups }] = createResource<RepoGroup[]>(async () => {
+  const [groups, { mutate: setGroups }] = createResource<RepoGroup[]>(async () => {
     try { return await api.archiveGroupsGet(); } catch { return []; }
   }, { initialValue: [] });
+  // Shown at once; what is stored decides. Only the last save answers, and one that failed is taken back (#251).
+  let groupSave = 0, groupsStored: RepoGroup[] | null = null;
+  const [groupError, setGroupError] = createSignal<string | null>(null);
   const saveGroups = (next: RepoGroup[]) => {
-    setGroups(next);
-    api.archiveGroupsSet(next).then((saved) => setGroups(saved)).catch((e) => { setArchiveError(String(e)); refetchGroups(); });
+    const mine = ++groupSave;
+    groupsStored ??= groups();
+    setGroups(next); setGroupError(null);
+    const settle = (g: RepoGroup[]) => { if (mine === groupSave) { setGroups(g); groupsStored = null; } };
+    api.archiveGroupsSet(next).then((saved) => { groupsStored = saved; settle(saved); }, async (e) => {
+      const was = groupsStored ?? [];
+      if (mine === groupSave) setGroupError(`group not saved: ${String(e)}`);
+      settle(await api.archiveGroupsGet().catch(() => was));
+    });
   };
   // HARNESS: Claude Code config of each server's archive repositories (+ its
   // ~/.claude), read on that server's machine; rescanned when a repo set changes.
@@ -1461,13 +1471,13 @@ export default function App() {
 
       <Notices list={notices.list} right={view() === "deck" ? STRIP + (dock().open ? hacksWidthRaw() : 0) : 0} onClose={board.close} onFold={board.unfold} onHold={board.hold} onAway={board.away} />
       <Show when={view() === "harness"}>
-        <HarnessView nodes={catalogNodes()} asked={askedItem()} onAsked={() => setAskedItem(null)} onTask={showTask} sources={harnessSources()} groups={groups()} onGroups={saveGroups} onRefresh={() => refetchHarness()} onPersonalMenu={harnessMenu} machines={syncMachines()} onApplied={harnessApplied} reposOf={(id) => (harnessOf(id) ?? []).filter((r) => !r.personal && r.exists).map((r) => ({ key: r.key, name: r.name, root: r.root }))} />
+        <HarnessView nodes={catalogNodes()} asked={askedItem()} onAsked={() => setAskedItem(null)} onTask={showTask} sources={harnessSources()} groups={groups()} onGroups={saveGroups} groupError={groupError()} onRefresh={() => refetchHarness()} onPersonalMenu={harnessMenu} machines={syncMachines()} onApplied={harnessApplied} reposOf={(id) => (harnessOf(id) ?? []).filter((r) => !r.personal && r.exists).map((r) => ({ key: r.key, name: r.name, root: r.root }))} />
       </Show>
       <Show when={view() === "uplink"}>
         <UplinkView sources={uplinkSources()} fresh={freshPulls()} error={uplinkError()} onRemove={(id) => api.uplinkRemove(id).then((r) => setUplink(r.updates)).catch((e) => setUplinkError(String(e)))} onRefresh={() => { void scanPulls().then(() => refetchUplink()); }} />
       </Show>
       <Show when={view() === "archive"}>
-        <ArchiveView sources={archiveSources()} busy={archiveBusy()} error={archiveError()} onRestore={archiveRestore} onDeleteMany={archiveDeleteMany} onSummarize={archiveSummarize} onRefresh={() => refetchArchive()} groups={groups()} onGroups={saveGroups} />
+        <ArchiveView sources={archiveSources()} busy={archiveBusy()} error={groupError() ?? archiveError()} onRestore={archiveRestore} onDeleteMany={archiveDeleteMany} onSummarize={archiveSummarize} onRefresh={() => refetchArchive()} groups={groups()} onGroups={saveGroups} />
       </Show>
       <Show when={view() === "telemetry"}>
         <TelemetryView servers={viewServers()} chatName={(id, pane) => (fullIndex().panes.has(tagId(id, pane)) ? paneName(fullIndex(), tagId(id, pane)) || null : null)} />
