@@ -135,12 +135,12 @@ export default function NewRepoBox(p: {
       <div class="wiz-list">
         <Show when={!url()} fallback={
           <div class="clone-box">
-            <div class="clone-line">
+            <label class="wiz-field to">
               <span>Clone into</span>
               <input class="ui-field arc-q clone-target" value={cloneTarget()} disabled={!!cloning()} spellcheck={false}
                 onInput={(e) => setTarget(e.currentTarget.value)} title="the folder on that machine (a new or empty one)" />
-              <span>on <b>{p.where || wording.common.thisNode}</b></span>
-            </div>
+              <span class="on">on <b>{p.where || wording.common.thisNode}</b></span>
+            </label>
             <Show when={cloning()}>{(c) => (
               <TaskProgress percent={c().percent ?? 4} label={cloneLine(c())} />
             )}</Show>
@@ -162,7 +162,7 @@ export default function NewRepoBox(p: {
       </div>
       <Show when={missing()}>{(path) => (
         <div class="repo-missing">
-          <span>Create folder <b>{path()}</b>{p.where ? ` on ${p.where}` : ""}?</span>
+          <Notice tone="warning">Create folder <b>{path()}</b>{p.where ? ` on ${p.where}` : ""}?</Notice>
           <Show when={p.create}><Button variant="primary" disabled={busy()} onClick={() => void createAndOpen()}>{busy() ? "CREATING…" : "CREATE · OPEN"}</Button></Show>
         </div>
       )}</Show>

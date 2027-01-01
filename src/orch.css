@@ -2,7 +2,7 @@
 .pv{display:flex;flex-direction:column;gap:10px;margin:12px 0 4px;max-width:760px}
 .pv-h{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
 .pv-h .sp{flex:1}
-.pv .lbl{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-heading);color:var(--text-label)}
+.pv .set-sec{margin:0}
 .pv-one{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0;padding:var(--space-2) 2px;border-top:var(--border-hairline) solid var(--line-divider)}
 .pv-one>.ui-btn{align-self:flex-start}
 .pv-one p{margin:0}

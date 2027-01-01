@@ -86,7 +86,7 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
     <MenuRow list="menu" danger={q.item.danger} disabled={q.item.disabled}
       state={!q.inSub && armed() === q.i ? "armed" : (q.inSub ? subAt() : sub()?.at ?? at()) === q.i ? "cursor" : undefined}
       label={!q.inSub && armed() === q.i ? `${lexicon.verbs.confirm}?` : q.item.label}
-      hint={q.item.hint || q.item.items ? <>{q.item.hint ?? ""}{q.item.items ? " ▸" : ""}</> : undefined}
+      hint={q.item.hint || q.item.items ? <>{q.item.hint ? <span>{q.item.hint}</span> : null}{q.item.items ? <i class="arr" aria-hidden="true" /> : null}</> : undefined}
       onPoint={(row) => { if (q.inSub) setSubAt(-1); else setAt(-1); if (!q.inSub) openSub(q.item, q.i, row); }}
       onPick={(row) => { if (q.inSub) { if (!q.item.disabled) { p.onClose(); q.item.run?.(); } } else if (q.item.items) openSub(q.item, q.i, row); else click(q.item, q.i); }} />
   );

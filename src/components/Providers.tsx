@@ -73,7 +73,7 @@ export default function Providers(p: { node: string; name: string }) {
   return (
     <Show when={list.part().is !== "asking" && list.part().is !== "absent"}>
       <section class="pv" aria-label={`${w().title} · ${p.name}`}>
-        <div class="pv-h"><span class="lbl">{w().title}</span><span class="micro">{w().about}</span><span class="sp" /><Button size="compact" icon="↻" onClick={() => { void list.again(); void who.again(); }}>{lexicon.verbs.refresh}</Button></div>
+        <div class="pv-h"><span class="set-sec">{w().title}</span><span class="set-h">{w().about}</span><span class="sp" /><Button size="compact" icon="↻" onClick={() => { void list.again(); void who.again(); }}>{lexicon.verbs.refresh}</Button></div>
         <Show when={lost()}>{(e) => <Notice tone="warning"><span role="alert">{w().stale(e())}</span></Notice>}</Show>
         <For each={providers()}>{(x) => (
           <article class="pv-one" data-provider={x.id} classList={{ off: !x.enabled || !x.installed }}>

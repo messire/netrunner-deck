@@ -29,7 +29,7 @@ export default function RigControl(p: { servers: ServerView[]; rigs: Rigs }) {
   const armed = arming.armed;
   return (
     <div class="rigs">
-      <For each={p.servers} fallback={<p class="micro">{wording.config.none}</p>}>{(s) => {
+      <For each={p.servers} fallback={<p class="set-h">{wording.config.none}</p>}>{(s) => {
         const info = () => p.rigs.info(s.id);
         const phase = () => p.rigs.phase(s.id);
         const block = () => rebootBlock(s.kind, s.status.state === "online", info());
@@ -39,7 +39,7 @@ export default function RigControl(p: { servers: ServerView[]; rigs: Rigs }) {
           <div class={`rig ${pending() ? "pending" : ""}`}>
             <div class="rig-who">
               <span class="nm">{labelOf(s)}</span>
-              <Show when={busy() || !block()} fallback={<span class="micro">{block()}</span>}><span class="micro">{rebootNote(info()?.os)}</span></Show>
+              <Show when={busy() || !block()} fallback={<span class="set-h">{block()}</span>}><span class="set-h">{rebootNote(info()?.os)}</span></Show>
             </div>
             <PhaseText phase={phase()} pending={pending()} />
             <Show when={armed() === s.id && !busy()} fallback={

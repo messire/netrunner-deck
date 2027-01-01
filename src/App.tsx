@@ -605,6 +605,7 @@ export default function App() {
     id: s.id, name: s.name, kind: s.kind, remote: !!s.remote,
     data: (uplink() ?? []).filter((u) => belongsTo(u, s, homeOf(connected()))),
     error: null as string | null,
+    down: s.status.state === "offline" ? s.status.error ?? "offline" : null,
   })));
   const unseenUpdates = () => uplinkSources().reduce((n, s) => n + (s.data ?? []).filter((u) => !u.seen).length, 0);
   const pull = async (w: Workspace) => {
@@ -1563,17 +1564,14 @@ export default function App() {
  * again meanwhile is another one).
  */
 function AddIdentityDialog(p: { server: string | null; where: string | undefined; again?: string | null; onAdded: (server: string | null, list: AccountList) => void; onClose: () => void }) {
-  const [busy, setBusy] = createSignal(false);
   // Of the node it was opened for, also when it is on its way out.
   const { server, where } = untrack(() => ({ server: p.server, where: p.where }));
   let open = true;
   onCleanup(() => { open = false; });
   return (
-    <Dialog onClose={() => p.onClose()} busy={busy()} class="signin-box">
-      <SignInCard server={server} where={where} onBusy={setBusy}
-        title={p.again ? wording.signIn.againTitle : lexicon.actions.identity.add}
-        intro={p.again ? wording.signIn.again(p.again) : wording.signIn.another}
-        onDone={(list) => { p.onAdded(server, list); if (open) p.onClose(); }} onCancel={() => p.onClose()} />
-    </Dialog>
+    <SignInCard dialog server={server} where={where}
+      title={p.again ? wording.signIn.againTitle : lexicon.actions.identity.add}
+      intro={p.again ? wording.signIn.again(p.again) : wording.signIn.another}
+      onDone={(list) => { p.onAdded(server, list); if (open) p.onClose(); }} onCancel={() => p.onClose()} />
   );
 }

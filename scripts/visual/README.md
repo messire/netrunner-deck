@@ -21,6 +21,8 @@ Files:
   older server. No lexicon text in its selectors, so one file serves every `--appearance`.
 - `scenarios-telemetry.mjs` — TELEMETRY (#153): the callout, each metric, the detail, gaps, no data, an error, the window of the design (1440×840) and the smallest one
   (1100×700): a scenario's `size` is its window. Same rule for selectors.
+- `scenarios-forms.mjs` — ARCHIVES, UPLINK, every section of Deck Config, the palette, the menus and the boxes over the window (#243): empty results, a node without contact,
+  an invalid field, a long path, the choice by keyboard. Selectors are by class and place, so it runs in every look and lexicon.
 - `scenarios-health.mjs` — System Health in TELEMETRY (#169): each kind of trouble, several at once, old and missing data, an old server, long names. Same rule for selectors.
 - `contrast.mjs` — the contrast of TELEMETRY and System Health as painted (#224), in every look at 1100 and 1440 px: each text with the
   opacity of its ancestors over the pixels under it, graphics that carry meaning, the focus ring, hover; what is decorative is listed as

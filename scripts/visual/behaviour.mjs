@@ -333,7 +333,7 @@ await run("add-identity", { storage: CHAT }, async (t) => {
   await t.page.mouse.click(t.veil.x, t.veil.y);
   check("add identity: busy holds off the backdrop", (await t.live(box)) === 1);
   await t.settle(1000);
-  check("add identity: the sign-in went on (the code field)", (await t.live(`${box} input.ask-own`)) === 1);
+  check("add identity: the sign-in went on (the code field)", (await t.live(`${box} input.ui-field`)) === 1);
   await t.page.mouse.click(t.veil.x, t.veil.y); await t.settle();
   check("add identity: not busy, the backdrop closes", (await t.live(box)) === 0);
   check("add identity: listeners back to the start", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
@@ -435,7 +435,7 @@ const vaultFile = () => {
   };
 };
 await run("vault-save", { storage: CHAT, init: vaultFile }, async (t) => {
-  const press = async (name) => { await t.page.click(`.secrets button:text-is("${name}")`); await t.settle(); };
+  const press = async (name) => { await t.page.click(`.secrets button:has(:text-is("${name}"))`); await t.settle(); };
   const elsewhere = (text) => t.page.evaluate((x) => { window.__file = x; }, text);
   const written = () => t.page.evaluate(() => window.__written.splice(0));
   const type = async (value) => { await t.page.locator(".sec-val input").last().fill(value); await t.settle(); };
@@ -470,7 +470,7 @@ await run("vault-copy", { storage: CHAT, query: "?xfer=1", init: vaultFile }, as
   const target = (text) => t.page.evaluate((x) => { window.__target = x; }, text);
   const says = async () => (await t.page.locator(".secrets [role=alert]").allTextContents()).join();
   const preview = async () => { await t.page.click('.sec-copy button:has-text("COPY TO")'); await t.settle(); await t.page.click(".sec-menu button >> nth=0"); await t.settle(); };
-  const copy = async () => { await t.page.click('.sec-confirm button:text-is("COPY")'); await t.settle(); };
+  const copy = async () => { await t.page.click('.sec-confirm button:has(:text-is("COPY"))'); await t.settle(); };
   await t.page.keyboard.press("Control+,"); await t.settle();
   await t.page.click('.prefs .pnav a:has-text("KEY VAULT")'); await t.settle();
   await preview();
@@ -511,7 +511,7 @@ await run("github-sign-in", { storage: CHAT, query: "?xfer=1", init: github }, a
   const start = async () => { await t.page.click(card); await t.settle(1000); };
   await t.page.keyboard.press("Control+,"); await t.settle();
   await t.page.click('.prefs .pnav a:has-text("CONNECTIONS")'); await t.settle();
-  await t.page.click('.prefs button:text-is("SIGN IN") >> nth=0'); await t.settle();
+  await t.page.click('.prefs button:has(:text-is("SIGN IN")) >> nth=0'); await t.settle();
   await start();
   check("github: the code and the link are there, the browser opened once", (await code()) === "AB-12,1" && (await seen()).opened === 1, await code());
   await says("no answer within 20s"); await t.settle(5000);
@@ -524,11 +524,11 @@ await run("github-sign-in", { storage: CHAT, query: "?xfer=1", init: github }, a
   await says({ state: "failed", message: "denied there" }); await start(); await t.settle(2000);
   check("github: it failed: the reason, and it can be started again", /denied there/.test(await t.page.locator(".prefs").innerText()) && await t.page.locator(card).isEnabled());
   await says({ state: "pending", user_code: "CD-34", verification_uri: "https://github.com/login/device" }); await start(); await t.settle(2000);
-  await t.page.locator('.prefs button:text-is("CANCEL")').last().click(); await t.settle();
+  await t.page.locator('.prefs button:has(:text-is("CANCEL"))').last().click(); await t.settle();
   const { polls } = await seen();
   await t.settle(5000);
   check("github: CANCEL ends the asking", (await seen()).polls === polls, `${polls} → ${(await seen()).polls}`);
-  await t.page.click('.prefs button:text-is("SIGN IN") >> nth=0'); await t.settle(); await start();
+  await t.page.click('.prefs button:has(:text-is("SIGN IN")) >> nth=0'); await t.settle(); await start();
   await says({ state: "done", user: "octo" }); await t.settle(2000);
   check("github: done closes the card", (await code()) === ",0" && (await t.live(card)) === 0);
 });
@@ -590,15 +590,47 @@ await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
   await stays("two entries of one machine");
 });
 
+// ARCHIVES: a run is shown whole by the pointer and by the keyboard, one at a time; an action in the row does not choose it.
+await run("archive-rows", { storage: TERM }, async (t) => {
+  await t.page.locator(".vtab:has([data-view=archive])").click(); await t.settle();
+  await t.page.locator(".wt-hd.awt").first().click(); await t.settle();
+  const full = ".ss.as.is-full", more = t.page.locator(".ss.as .ac-more");
+  await more.nth(0).focus(); await t.page.keyboard.press("Enter"); await t.settle();
+  check("archive: Enter on the description shows the run whole, the focus stays", (await t.live(full)) === 1 && (await more.nth(0).getAttribute("aria-expanded")) === "true" && (await more.nth(0).evaluate((el) => el === document.activeElement)));
+  await t.page.locator(".ss.as .ac-when").nth(1).click(); await t.settle();
+  check("archive: a click on another row moves the choice there", (await t.live(full)) === 1 && (await more.nth(1).getAttribute("aria-expanded")) === "true");
+  await t.page.locator(".ss.as .v-danger").nth(0).click(); await t.settle(100);
+  check("archive: DELETE arms and leaves the choice", (await t.live(".ss.as .is-armed")) === 1 && (await more.nth(1).getAttribute("aria-expanded")) === "true");
+  await more.nth(1).focus(); await t.page.keyboard.press("Enter"); await t.settle();
+  check("archive: Enter again folds it", (await t.live(full)) === 0);
+});
+
+// The palette: the cursor's row is in view at the end of a long list, and a list that scrolls under a still pointer does not take the cursor.
+await run("palette-long", { storage: TERM, query: "?orchestra=big" }, async (t) => {
+  await t.page.locator(".side button").first().focus();
+  const had = await t.page.evaluate(() => { window.__had = document.activeElement; return window.__had.tagName; });
+  await t.page.keyboard.press("Control+k"); await t.settle();
+  const box = await t.page.locator(".palette-list").boundingBox();
+  await t.page.mouse.move(box.x + 40, box.y + 30); await t.settle();
+  const at = () => t.page.evaluate(() => { const l = document.querySelector(".palette-list"), rows = [...l.querySelectorAll(".menu-item")], i = rows.findIndex((r) => r.classList.contains("cur")); const a = l.getBoundingClientRect(), b = rows[i].getBoundingClientRect(); return { i, n: rows.length, seen: b.top >= a.top - 1 && b.bottom <= a.bottom + 1 }; });
+  const from = (await at()).i;
+  for (let i = 0; i < 30; i++) await t.page.keyboard.press("ArrowDown");
+  await t.settle();
+  const now = await at();
+  check("palette: thirty arrows down move thirty rows, and the row is in view", now.i === Math.min(from + 30, now.n - 1) && now.seen && now.n > 31, JSON.stringify({ from, ...now }));
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("palette: Esc gives the focus back", await t.page.evaluate(() => document.activeElement === window.__had), had);
+});
+
 await run("armed-confirm", {}, async (t) => {
   await t.page.keyboard.press("Control+,"); await t.settle();
   const confirm = '.prefs button:has-text("REMOVE MACHINE?")';
-  await t.page.click('.prefs tr.gone button[aria-label^="remove machine"]'); await t.settle();
+  await t.page.click('.prefs .gone button[aria-label^="remove machine"]'); await t.settle();
   check("armed confirm: CONFIRM replaces the first button", (await t.live(confirm)) === 1);
   check("armed confirm: it takes the focus", (await t.active()).text === "REMOVE MACHINE?", (await t.active()).text);
   await t.page.keyboard.press("Tab"); await t.settle();
-  check("armed confirm: focus leaving it disarms", (await t.live(confirm)) === 0 && (await t.live('.prefs tr.gone button[aria-label^="remove machine"]')) === 1);
-  await t.page.click('.prefs tr.gone button[aria-label^="remove machine"]'); await t.settle();
+  check("armed confirm: focus leaving it disarms", (await t.live(confirm)) === 0 && (await t.live('.prefs .gone button[aria-label^="remove machine"]')) === 1);
+  await t.page.click('.prefs .gone button[aria-label^="remove machine"]'); await t.settle();
   await t.page.keyboard.press("Escape"); await t.settle();
   check("armed confirm: Esc disarms, Deck Config stays", (await t.live(confirm)) === 0 && (await t.live(".prefs")) === 1);
 });
@@ -947,7 +979,7 @@ await run("appearance-settings", { storage: TERM }, async (t) => {
 
   // Back to Netrunner (Dark only): System is kept as the choice, the line says what is shown.
   await t.page.click(radio(0, "NETRUNNER")); await t.settle();
-  const note = await t.page.locator(`${group(1)} >> xpath=following-sibling::span[1]`).textContent();
+  const note = await t.page.locator(".prefs .set-row").nth(1).locator(".set-h").textContent();
   const s1 = await stored(t);
   check("appearance: a family without the stored mode shows its own and keeps the choice", (await html(t)).theme === "netrunner" && (await html(t)).mode === "dark" && s1.mode === "system" && s1.lexicon === "standard" && /SYSTEM is not available for NETRUNNER — showing DARK/.test(note ?? ""), JSON.stringify([s1, note]));
   await t.page.click(fixture); await t.settle();
@@ -1504,7 +1536,7 @@ await run("reply-main", { storage: { "deck.selectedPane": "deck-server/try|w1:p3
   await t.page.locator('.run-acts button[aria-label="REPLY: Экспорт CSV"]').first().click(); await t.settle();
   await typeIn(t, "to the run");
   // Another chat and back: words and quote are still there, and not in the other one.
-  await t.page.locator('.msg:has(button[aria-label="REPLY: Экспорт CSV"]) .run-acts button:text-is("OPEN RUN")').first().click(); await t.settle();
+  await t.page.locator('.msg:has(button[aria-label="REPLY: Экспорт CSV"]) .run-acts button:has(:text-is("OPEN RUN"))').first().click(); await t.settle();
   const other = [await t.page.inputValue(INPUT), await t.live(BAR)];
   await t.page.locator(".nav-b:has-text(\"BACK\")").click(); await t.settle();
   check("another tab and back: words and quote stay with their chat", JSON.stringify(other) === '["",0]' && (await t.page.inputValue(INPUT)) === "to the run" && (await t.live(BAR)) === 1, JSON.stringify(other));
@@ -1575,7 +1607,7 @@ await run("reply-keyboard", { storage: CHAT, query: "?history=gap" }, async (t) 
 await run("reply-closed", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=reports" }, async (t) => {
   await t.page.locator('.run-acts button[aria-label="REPLY: Экспорт CSV"]').first().click(); await t.settle();
   await typeIn(t, "to the run");
-  await t.page.locator('.run-acts:has(button[aria-label="REPLY: Экспорт CSV"]) button:text-is("CLOSE RUN")').first().click(); await t.settle(1500);
+  await t.page.locator('.run-acts:has(button[aria-label="REPLY: Экспорт CSV"]) button:has(:text-is("CLOSE RUN"))').first().click(); await t.settle(1500);
   await t.page.click(INPUT); await t.page.keyboard.press("Enter"); await t.settle();
   check("MAIN: the run was closed meanwhile: nothing goes anywhere, the answer stays with the reason", (await sent(t)).length === 0 && (await t.page.evaluate(() => window.__deckReplies.length)) === 0 && (await t.live(`${BAR} .re`)) === 1 && (await t.page.inputValue(INPUT)) === "to the run");
 });
@@ -1710,7 +1742,7 @@ await run("late-headless", { storage: { "deck.selectedPane": "deck-server/try|w1
 
 await run("late-stop", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=reports", init: holding('(cmd, a) => cmd === "agent_call" && a.method === "run_close"') }, async (t) => {
   await t.settle(1500);
-  const close = '.run-acts button:text-is("CLOSE RUN")', ask = ".dlgbox", tabs = await t.page.locator(".tabs .tab:not(.add)").allInnerTexts();
+  const close = '.run-acts button:has(:text-is("CLOSE RUN"))', ask = ".dlgbox", tabs = await t.page.locator(".tabs .tab:not(.add)").allInnerTexts();
   const lead = await t.page.locator(".tabs .tab.on, .tabs .tab.sel, .tabs .tab[aria-selected=true]").first().innerText();
   const next = tabs.find((x) => x !== lead).toUpperCase();
   await t.page.locator(close).first().click(); await t.settle();
