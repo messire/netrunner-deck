@@ -93,7 +93,7 @@ least `row-tree` high and grows with a text of several lines.
 - **The name is a button** (`.rn`): Tab reaches it, Enter opens, the menu key opens the row's menu, the focus opens the tip. The ring is the row's. One tip serves the sidebar (`createRunTip`); `spoken()`
   gives the same facts as the control's name.
 - **`AddButton`** is the `+` of a head: a run in a worktree, a worktree in a repository, a repository on a server, a MAIN. Always shown. A create button with words stays where there is no such head.
-- **`CellGrid`** is the matrix of one MAIN and the map of all tabs: one stop for Tab, arrows, Home and End between cells. From 49 cells on they stand close, without frames and still; seven lines at most, then it
+- **`CellGrid`** is the matrix of one MAIN and the map of all tabs: one stop for Tab, arrows, Home and End between cells. From 49 cells on they stand close, without frames and still; seven lines at most (nine of the close ones), then it
   scrolls. `Legend` counts each state that occurs, what asks for the user first, and filters the matrix.
 - A limit without a figure says NO DATA over a broken line, never 0 or a full bar.
 
