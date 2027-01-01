@@ -407,47 +407,29 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .ui-q-pc.is-none{color:var(--text-muted);font:var(--size-caption-tiny) var(--font-mono);white-space:nowrap}
 .ui-quota.is-muted .ui-q-pc:not(.is-none){font-size:var(--size-name-small)}
 .ui-q-rs{grid-area:1/4;width:74px;box-sizing:border-box;padding-left:16px;font:var(--size-code) var(--font-mono);color:var(--text-accent);white-space:nowrap}
-/* Neon round the lit segments only; it breathes in cyan and green. While the fill moves it
-   grows and shrinks a whole segment per step (--dn steps), with the segments. */
+/* Neon round the lit segments only, still: stronger by tier, clear from 90 % (#246: nothing moves
+   while the figure stands). While the fill moves it grows and shrinks a whole segment per step
+   (--dn steps), with the segments. */
 .ui-q-glow{position:absolute;left:0;top:0;bottom:0;width:var(--lw);z-index:-1;pointer-events:none;box-shadow:0 0 var(--gb) var(--gs) var(--q);opacity:.35;transition:width 150ms steps(var(--dn),jump-start),opacity .25s,box-shadow .25s}
-.ui-q-bar.q0 .ui-q-glow{animation:q-breath0 var(--bd) ease-in-out var(--bdl) infinite}
-.ui-q-bar.q1 .ui-q-glow{animation:q-breath1 var(--bd) ease-in-out var(--bdl) infinite}
-.ui-q-bar.q0 i.on{animation:q-lift0 var(--bd) ease-in-out var(--bdl) infinite}
-.ui-q-bar.q1 i.on{animation:q-lift1 var(--bd) ease-in-out var(--bdl) infinite}
-@keyframes q-breath0{0%,100%{opacity:.18}50%{opacity:.5}}
-@keyframes q-breath1{0%,100%{opacity:.25}50%{opacity:.85}}
-@keyframes q-lift0{0%,100%{filter:brightness(.95)}50%{filter:brightness(1.12)}}
-@keyframes q-lift1{0%,100%{filter:brightness(.92)}50%{filter:brightness(1.22)}}
+.ui-q-bar.q1 .ui-q-glow{opacity:.55}
+.ui-q-bar.q3 .ui-q-glow{opacity:.9}
 /* Hover: stronger neon and one scan over the lit part. */
-.ui-q-row:hover .ui-q-glow{animation:none;opacity:1;box-shadow:0 0 var(--hb) var(--hs) var(--q)}
-.ui-q-row:hover .ui-q-bar i.on{animation:none;filter:brightness(1.2)}
+.ui-q-row:hover .ui-q-bar .ui-q-glow{opacity:1;box-shadow:0 0 var(--hb) var(--hs) var(--q)}
+.ui-q-row:hover .ui-q-bar i.on{filter:brightness(1.2)}
 .ui-q-scan{--sw:24px;position:absolute;left:0;top:-1px;bottom:-1px;width:var(--lw);pointer-events:none;mix-blend-mode:screen;background:linear-gradient(90deg,transparent,var(--fx-scan-light),transparent) no-repeat calc(-1 * var(--sw)) 0/var(--sw) 100%}
 .ui-q-row:hover .ui-q-scan{animation:q-scan .35s ease-out 1}
 @keyframes q-scan{from{background-position:calc(-1 * var(--sw)) 0}to{background-position:calc(100% + var(--sw)) 0}}
-/* Glitch (yellow, red), drawn frame by frame by QuotaBar: channel copies, torn runs
+/* Glitch (yellow, red: one burst at a new figure), drawn frame by frame by QuotaBar: channel copies, torn runs
    and block artifacts. Each layer is a row of real segments laid out like the bar,
    showing only the whole segments --a..--z-1 (by each segment's --k) and moved by
    whole segments, so a segment is never shown in part. All inside the bar's own box
    (overflow hidden), so nothing beside it is touched. */
 .ui-q-gx{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
 .ui-q-ov{--a:0;--z:0;position:absolute;inset:0;display:flex;gap:var(--ui-quota-gap);opacity:0}
-.ui-q-bar .ui-q-ov i{background:var(--gc);transition:none;animation:none;
+.ui-q-bar .ui-q-ov i{background:var(--gc);transition:none;
   opacity:calc(clamp(0, var(--k) - var(--a) + 1, 1) * clamp(0, var(--z) - var(--k), 1))}
 .ui-q-red{--gc:var(--fx-channel-a);mix-blend-mode:screen}
 .ui-q-cyan{--gc:var(--fx-channel-b);mix-blend-mode:screen}
-/* Ink (a family whose effect it is, never with reduced motion): the lit prints of a bar seep in and out
-   by tier, each print whole — the same lit count in every frame, no band or sweep across them.
-   Under 40 % they stand; to 70 % ink comes up softly; to 90 % a light pulse; from 90 % a clear one. */
-:root[data-fx-ink="on"] .ui-q-bar.q1 i.on{animation:q-ink1 4.2s ease-in-out var(--bdl) infinite}
-:root[data-fx-ink="on"] .ui-q-bar.q2 i.on{animation:q-ink2 2.4s ease-in-out var(--bdl) infinite}
-:root[data-fx-ink="on"] .ui-q-bar.q3 i.on{animation:q-ink3 1.5s ease-in-out var(--bdl) infinite}
-:root[data-fx-ink="on"] .ui-q-row:hover .ui-q-bar i.on{animation-play-state:paused}
-@keyframes q-ink1{0%,100%{opacity:1}50%{opacity:.8}}
-@keyframes q-ink2{0%,100%{opacity:1}50%{opacity:.7}}
-@keyframes q-ink3{0%,100%{opacity:1}50%{opacity:.5}}
-@media (prefers-reduced-motion: reduce){
-  .ui-q-glow,.ui-q-bar i.on,.ui-q-scan{animation:none!important}
-}
 /* Expanded, short of room: the bar moves under its label, figure and reset time.
    The query is on the row's own width, so every row of a card wraps together.
    (A size query cannot read a custom property: 260px = 160px of columns + a 100px bar.) */

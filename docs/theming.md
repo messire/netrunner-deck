@@ -484,8 +484,8 @@ A family's `motion` policy says which optional effects it has (`EFFECTS` in
 
 | Effect | Moves | CSS (stopped by `:root[data-fx-<effect>="off"]`) | JS |
 | --- | --- | --- | --- |
-| `glitch` | yes | the title's noise (`g-noise`), the working glyph's frames and tears (`think`, `tear-*`), the dormant vector glyph's jitter and ghosts | the title bursts (`Glitch.tsx`, `glitchRun.ts`), QuotaBar's bursts in q2 / q3 |
-| `breathe` | yes | QuotaBar glow and lift (`q-breath*`, `q-lift*`), the NEW badge of an update (`q-lift1`), a wanted slash argument (`pulse`) | — |
+| `glitch` | yes | the title's noise (`g-noise`), the working glyph's frames and tears (`think`, `tear-*`), the dormant vector glyph's jitter and ghosts | the title bursts (`Glitch.tsx`, `glitchRun.ts`), QuotaBar's burst at a new figure in q2 / q3 |
+| `breathe` | yes | a wanted slash argument (`pulse`); never a limit bar (#246) | — |
 | `pulse` | yes | blinking states: blocked session (`ss-blink`, tree and matrix), a live agent dot (`agblink`), "Initializing…" (`agBlinkTxt`), add-host busy (`hpulse`), a sign that waits (`ui-state-blink`) and a rebooting rig (`rig-blink`) | the section badge flash (`Sidebar.tsx`, WAAPI) |
 | `scan` | yes | hover light passes: + NEW RUN / NEW WORKTREE / OPEN REPOSITORY (`tr-scan`, `tr-pulse`), section plates and QuotaBar (`q-scan`) | — |
 | `reveal` | yes | entrances of new chat messages (`msgOpen`, `agFadeIn`) and agent rows (`agLine`, `agEdge`, `agSweep`, `agOpen`), the dialog boot beam (`.rv-beam`) | the agents' staged entrance (`entrance.ts`), Reveal's `window` boot |

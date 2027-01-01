@@ -49,8 +49,6 @@ Known deviations:
 - Not tried in a real Tauri window: dragging, maximize by double click, resize at the edges, the
   window's buttons.
 - A chat of 400 entries takes 14 % more memory; opening it and typing in it cost what they did.
-- Netrunner's limit bars always breathed; the denser sidebar brings them into view, so an idle chat
-  costs more there where the browser draws in software. Reduced motion stops them.
 - FAILED stands first among the bots' groups, before ACTIVE and PAUSED.
 - At 1100 the callout of USAGE's first column lies over the next day labels. In Zen both nodes of SYNC
   can shorten to the same name; the whole names stand below.

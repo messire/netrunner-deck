@@ -12,7 +12,7 @@
  *
  * Functional timers (polling, data, focus) never go through this.
  */
-import { createEffect, createMemo, createRenderEffect, onCleanup, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, onCleanup, untrack, type Accessor } from "solid-js";
 
 /** The scheduling a decorative effect may use; tests give a fake one. */
 export interface Clock {
@@ -68,11 +68,10 @@ export function fxTimers(clock: Clock = windowClock): FxTimers {
  * disposed) cancels those timers and calls the stop function `start` returned. Must be
  * called inside a reactive owner (a component or createRoot).
  */
-export function whileOn(on: Accessor<boolean>, start: (t: FxTimers) => void | (() => void), clock: Clock = windowClock, opts: { immediate?: boolean } = {}): void {
-  // immediate: start during render (as the effect did before it was gated), not after it
+export function whileOn(on: Accessor<boolean>, start: (t: FxTimers) => void | (() => void), clock: Clock = windowClock): void {
   // Only a change of the answer counts (an effect switching, not any signal on() reads).
   const v = createMemo(on);
-  (opts.immediate ? createRenderEffect : createEffect)(() => {
+  createEffect(() => {
     if (!v()) return;
     const t = fxTimers(clock);
     const stop = untrack(() => start(t));

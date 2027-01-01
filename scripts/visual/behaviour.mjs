@@ -922,10 +922,10 @@ const countFx = () => {
 await run("effects-switch", { storage: CHAT, query: "?hotquota" }, async (t) => {
   const p = t.page;
   await p.evaluate(countFx);
-  await t.settle(6000); // every chain under the instrument: the title's and one per yellow/red bar
+  await t.settle(6000); // every chain under the instrument: the title's alone, a bar at rest has none (#246)
   const hot = await p.locator(".ui-q-bar.q2, .ui-q-bar.q3").count();
   const chains = await p.evaluate(() => window.__fx.live());
-  check("effects: Netrunner runs one glitch chain for the title and one per yellow/red bar", hot >= 2 && chains === 1 + hot, `${chains} chains, ${hot} hot bars`);
+  check("effects: Netrunner runs one glitch chain for the title and none for the yellow/red bars at rest", hot >= 2 && chains === 1, `${chains} chains, ${hot} hot bars`);
   // State to keep: a tree row node, the figures, the sidebar's scroll, the focus.
   const state = () => p.evaluate(() => ({
     row: window.__row === document.querySelector('.side .ss .nm') && !!window.__row?.isConnected,
@@ -966,14 +966,14 @@ await run("effects-switch", { storage: CHAT, query: "?hotquota" }, async (t) => 
       calm: !!g && !g.classList.contains("hot") && [...g.children].every((c) => !c.style.transform && !c.style.clipPath),
       pictures: bg.some((b) => /url\(/.test(b)),
       pattern: getComputedStyle(document.body, "::before").backgroundImage,
-      gx: [...document.querySelectorAll(".ui-q-gx")].every((x) => x.style.display === "none"),
+      gx: !document.querySelector(".ui-q-gx"),
       square: getComputedStyle(document.querySelector(".side .ss"), "::before").clipPath,
       bars: [...document.querySelectorAll(".ui-q-bar")].map((b) => ({ w: b.getBoundingClientRect().width, n: b.querySelectorAll(":scope > i").length, on: b.querySelectorAll(":scope > i.on").length, pct: b.parentElement.querySelector(".ui-q-pc")?.textContent })),
     };
   });
   check("effects: the title is plain text again (no burst class, no inline offsets)", look.calm);
   check("effects: no pictures and no pattern under the fixture", !look.pictures && look.pattern === "none", JSON.stringify(look.pattern));
-  check("effects: the bars' glitch layers are hidden", look.gx);
+  check("effects: the bars have no glitch layers at rest", look.gx);
   check("effects: chamfers collapse to rectangles", look.square === SQUARE, look.square);
   // The fixture's segments are 10px with 2px gaps: the bars are recounted at the same width.
   const recount = look.bars.every((b) => b.w <= 0 || b.n === Math.max(Math.floor((b.w + 2) / 12), b.w >= 6 ? 1 : 0));
@@ -992,6 +992,51 @@ await run("effects-switch", { storage: CHAT, query: "?hotquota" }, async (t) => 
   check("effects: tree, figures, scroll and focus are kept on the way back", after.row && kept(before, after), JSON.stringify({ before, after }));
   const pics = await p.evaluate(() => getComputedStyle(document.querySelector(".side")).backgroundImage);
   check("effects: Netrunner's backdrop is back", /bg-left\.jpg/.test(pics), pics);
+});
+
+// LIMIT BARS AT REST (#246): a bar whose figure stands has no animation, no timer's frame and no glitch
+// layer; a new figure is answered once, by the fill and (yellow, red) one short burst. In a hidden
+// window nothing of it runs, and the figure is right on the return. Reduced motion: no burst.
+const QUIET = () => {
+  window.__bursts = 0; window.__writes = 0;
+  new MutationObserver((ms) => { for (const m of ms) {
+    for (const n of m.addedNodes) if (n.classList?.contains("ui-q-gx")) window.__bursts++;
+    if ((m.target.nodeType === 1 ? m.target : m.target.parentElement)?.closest(".ui-quota")) window.__writes++;
+  } }).observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+  let pct = [7, 4, 93, 76];
+  window.__figures = (...v) => { pct = v; };
+  const w = (i, countdown) => ({ pct: pct[i], ...(countdown ? { countdown } : {}) });
+  window.__deckAnswer = (cmd, args) => cmd === "accounts_call" && args.method === "list" ? { activeAccountNumber: 1, managed: true, signedIn: true, accounts: [
+    { number: 1, email: "one@example.com", alias: "MAIN", active: true, usage: { fiveHour: w(0, "14m"), sevenDay: w(1, "6d 5h") } },
+    { number: 2, email: "two@example.com", alias: "SPARE", active: false, usage: { fiveHour: w(2), sevenDay: w(3) } }] } : undefined;
+};
+await runReal("quota-still", { storage: CHAT, query: "?hotquota", init: QUIET }, async (t) => {
+  const p = t.page;
+  const read = () => p.evaluate(() => ({
+    bursts: window.__bursts, writes: window.__writes, layers: document.querySelectorAll(".ui-q-gx").length,
+    moving: document.getAnimations().filter((a) => a.effect.target?.closest(".ui-quota")).length,
+    figures: [...document.querySelectorAll(".bio .ui-q-pc")].map((e) => e.textContent).join(" "),
+    whole: [...document.querySelectorAll(".bio .ui-q-bar")].every((b) => { const n = b.querySelectorAll(":scope > i").length, on = b.querySelectorAll(":scope > i.on").length, v = parseFloat(b.parentElement.querySelector(".ui-q-pc").textContent); return on === (v <= 0 ? 0 : v >= 100 ? n : Math.min(n - 1, Math.max(1, Math.round((v / 100) * n)))); }),
+  }));
+  // The accounts are read every 15 s.
+  const figures = async (...v) => { await p.evaluate((x) => window.__figures(...x), v); await p.waitForFunction((x) => [...document.querySelectorAll(".bio .ui-q-pc")].map((e) => e.textContent).join() === x, v.map((n) => `${n}%`).join(), { timeout: 20_000 }); await t.wait(900); };
+  const a = await read(); await t.wait(6000); const b = await read();
+  check("limit bars: for 6 s at rest nothing is written, animated or glitched", b.writes === a.writes && b.bursts === a.bursts && !b.layers && !b.moving, JSON.stringify({ a, b }));
+  check("limit bars: whole segments and exact percent", b.whole && b.figures === "7% 4% 93% 76%", JSON.stringify(b));
+  await figures(8, 4, 100, 76);
+  const c = await read();
+  check("limit bars: a new figure in red is answered by one burst, then the bar is still again", c.bursts === b.bursts + 1 && !c.layers && !c.moving && c.whole && c.figures === "8% 4% 100% 76%", JSON.stringify({ b, c }));
+  // A hidden window gets no frames: they are held here, and given on the return.
+  await p.evaluate(() => { const raf = window.requestAnimationFrame; window.__held = new Map(); let n = 1e9; const drop = window.cancelAnimationFrame; window.requestAnimationFrame = (f) => { window.__held.set(++n, f); return n; }; window.cancelAnimationFrame = (id) => { window.__held.delete(id) || drop(id); }; window.__back = () => { window.requestAnimationFrame = raf; for (const f of window.__held.values()) raf(f); }; });
+  await figures(8, 4, 95, 76);
+  const h = await read();
+  await p.evaluate(() => window.__back()); await t.wait(900);
+  const r = await read();
+  check("limit bars: without frames (a hidden window) no burst starts; on the return the bars are right and still", h.bursts === c.bursts && !h.layers && r.bursts <= h.bursts + 1 && !r.layers && !r.moving && r.whole, JSON.stringify({ h, r }));
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await figures(8, 4, 91, 76);
+  const d = await read();
+  check("limit bars: with reduced motion the new figure stands at once, without a burst", d.bursts === r.bursts && !d.layers && d.whole && d.figures === "8% 4% 91% 76%", JSON.stringify({ r, d }));
 });
 
 // THEME SWITCH with a terminal open and output streaming (#20): both xterms take the new palette in

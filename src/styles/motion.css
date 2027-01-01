@@ -14,8 +14,7 @@
 :root[data-fx-glitch="off"] .think.sm{animation-name:think-sm}
 /* cycle: the working glyph's frames (a family's loader); off, its first frame stands */
 :root[data-fx-cycle="off"] .think,:root[data-fx-cycle="off"] .think.sm{animation:none}
-/* breathe: slow brightness and glow cycles */
-:root[data-fx-breathe="off"] .ui-q-bar .ui-q-glow,:root[data-fx-breathe="off"] .ui-q-bar i.on,
+/* breathe: a wanted slash argument; the limit bars stand still (#246) */
 :root[data-fx-breathe="off"] .slash-hint .sa.want{animation:none}
 /* pulse: blinking states and busy marks become steady */
 :root[data-fx-pulse="off"] .ui-state.is-pulse,
