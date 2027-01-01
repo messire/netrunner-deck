@@ -28,7 +28,7 @@
 .notices.low{justify-content:flex-end}
 /* What is being read keeps its place in sight. */
 .notices>:has(.ui-note-d){order:-1}
-.notices.under{visibility:hidden}
+.notices:is(.under,.covers){visibility:hidden}
 .notices>*{flex:none;width:min(340px,100%);max-height:100%;pointer-events:auto;animation:note-in .18s ease-out}
 @keyframes note-in{from{opacity:0;transform:translateX(12px)}}
 @media (prefers-reduced-motion:reduce){.notices>*{animation:none}}

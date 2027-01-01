@@ -597,7 +597,7 @@ nothing, and what needs the user stays in RUNS, the chat and the dock.
 - Equal events (tone, source and whole text, or a `key`) are one card with a count; `next` is the next step of the same thing and takes the
   card's place. At most three: the least important goes first, an unfolded one last. More than three at once are one card.
 - 12 s for an error or a question, 7 s for the rest. The clock stands still under the pointer or the focus, in a hidden window and while a
-  dialog is open (they are out of sight then); an unfolded card stays.
+  dialog, or a list they would cover, is open (they are out of sight then); an unfolded card stays.
 - Where they stand is measured while there are any (`placeOf`): in the chat under its head, down to a question or the composer; when a
   question leaves no room, on the lower edge of the list of runs; on the other pages at the lower right, above the key bar. The newest
   first; one that does not fit goes into a column at the left, or waits out of sight without ageing. Each is read out once, by a region of its own.
