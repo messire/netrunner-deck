@@ -10,15 +10,16 @@ concurrency:
 jobs:
   blink:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     defaults:
-      run: { shell: bash, working-directory: server }
+      run: { shell: bash }
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --locked -p deck-constructs --lib --no-run
-      # The one test, again and again, with the processors busy.
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
       - run: |
-          for i in 1 2 3 4; do (timeout 400 sh -c 'while :; do :; done' &) ; done
-          n=0; end=$((SECONDS+240))
-          while [ $SECONDS -lt $end ]; do cargo test -q --locked -p deck-constructs --lib a_folder_that_goes > out.txt 2>&1 || { cat out.txt; exit 1; }; grep -q "1 passed" out.txt; n=$((n+1)); done
-          echo "passed $n times"
+          for i in 1 2 3 4 5; do for v in old new; do
+            cp native-check/$v.test.mjs plugins/slack-tasks/tasks.test.mjs
+            echo "$v: $(npx vitest run plugins/slack-tasks/tasks.test.mjs --reporter verbose --no-color 2>&1 | grep -E 'next to 200.*[0-9]ms|Tests  ' | head -3 | tr '\n' ' ')"
+          done; done
