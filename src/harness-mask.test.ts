@@ -80,6 +80,10 @@ describe("hideInFile (#251)", () => {
     expect(hideInFile("CLAUDE.md", "Use `TOKEN=hush run` and [this](https://example.com/?token=hush).\n")).toBe("Use `TOKEN=•••••• run` and [this](https://example.com/?token=••••••).\n");
     expect(hideInLine("posts with API_TOKEN=hush to the board")).toBe("posts with API_TOKEN=•••••• to the board");
   });
+  it("PowerShell's environment and a template string", () => {
+    expect(hideInFile("hook.ps1", '$env:API_TOKEN = "hush"\n$env:REGION = "see"')).toBe('$env:API_TOKEN = "••••••"\n$env:REGION = "see"');
+    expect(hideInFile("hook.js", "process.env.API_TOKEN = `hush`; const name = `see`;")).toBe("process.env.API_TOKEN = `••••••`; const name = `see`;");
+  });
   it("a large or an odd file is read in no time", () => {
     for (const bit of ["a-", "- ", "\"", "`", "--a ", "a: ", "{env: {", "\\", " \n", "token=", "[x](", "x.y=\"", "sk-", "eyJaaaaaaaaa-", "token: ", "{ ", "a '"]) for (const f of ["a.md", "a.yaml", "a.sh", "a.json"]) {
       const t = performance.now(); hideInFile(f, bit.repeat(Math.floor(60_000 / bit.length))); expect(performance.now() - t, `${f} ${bit}`).toBeLessThan(700);

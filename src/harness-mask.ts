@@ -48,8 +48,8 @@ const PEM = /(-----BEGIN [A-Z ]*PRIVATE KEY-----)([\s\S]*?)(-----END [A-Z ]*----
 const LOGIN = /(:\/\/)[^/\s"'?#]*@/g;
 const LINKED = /(\]\([^)\s]{0,2000}[?&]([\w.-]+)=)([^&)\s]+)/g;
 const QUERY = /([?&]([\w.-]+)=)([^&\s"']+)/g;
-/** `"name": "value"`, `name = 'value'`, `name: str = "value"`, `["name"] = "value"`, `set("name", "value")`. */
-const LITERAL = new RegExp(String.raw`(["'\x60]?)(?<![\w.-])([\w.-]+)(\1\]?[ \t]*(?::[ \t]*[\w.|]+[ \t]*=|[:=]?=>?|:|,)[ \t]*)(${QUOTED})`, "g");
+/** `"name": "value"`, `name = 'value'`, `name: str = "value"`, `["name"] = "value"`, `set("name", "value")`, `$env:NAME = "value"`. */
+const LITERAL = new RegExp(String.raw`(["'\x60]?)(?<![\w.-])((?:env:)?[\w.-]+)(\1\]?[ \t]*(?::[ \t]*[\w.|]+[ \t]*=|[:=]?=>?|:|,)[ \t]*)(${QUOTED}|\x60(?:\\[\s\S]|[^\x60\\\n])*\x60?)`, "g");
 /** `"--token", "value"` and the same as a list of lines. */
 const LISTED = new RegExp(String.raw`(["']?)(?<![\w.-])(--?[\w.-]+)(\1[ \t]*(?:,\s*|\n[ \t]*-[ \t]+))(${QUOTED}|[^\s,\]"']+)`, "g");
 const SHAPES = /\b(?:(?:sk|rk|pk|gh[a-z]|github_pat|glpat|xox[a-z]|npm|hf)[-_][\w-]{10,}|AKIA[0-9A-Z]{12,}|AIza[\w-]{20,}|eyJ[\w-]{8,4000}\.[\w-]{8,}\.[\w-]*)/g;
@@ -66,7 +66,7 @@ const hideKnown = (text: string): string => text
   .replace(SHAPES, HIDDEN);
 /** Hidden inside its quotes, so that what stands round it is read as before. */
 function requote(name: string, value: string): string {
-  const q = /^("""|'''|["'])/.exec(value)?.[0] ?? "", end = q && value.length >= 2 * q.length && value.endsWith(q) ? q : "";
+  const q = /^("""|'''|["'`])/.exec(value)?.[0] ?? "", end = q && value.length >= 2 * q.length && value.endsWith(q) ? q : "";
   const inner = value.slice(q.length, value.length - end.length);
   return q + (inner ? hide(name, inner) : "") + end;
 }
