@@ -854,6 +854,30 @@ await run("loadout-groups", { query: "?loadout=many", size: { width: 1440, heigh
   check("... the next one clears it", (await stood()) === "2,0,0" && !/not saved/i.test(await t.page.locator(".arc-head").innerText()));
 });
 
+// Two nodes whose names begin alike (#250): told apart without a hover, in every look; the sides, the nodes written to and the question agree.
+for (const [look, names, size] of [["zen", "long", 1100], ["zen", "equal", 1100], ["classic", "long", 1100], ["netrunner", "long", 1100]]) await run(`sync-names-${look}-${names}`, { query: `?xfer=1&names=${names}`, size: { width: size, height: 700 }, storage: { "deck.appearance": JSON.stringify({ theme: look, mode: look === "netrunner" ? "dark" : "light" }) } }, async (t) => {
+  await t.page.click(".titlebar .vtab:nth-of-type(2)"); await t.settle(); await t.page.click(".hs-mode button >> nth=1"); await t.settle();
+  await t.page.locator(".hs-row .hs-open").first().click(); await t.settle();
+  // What is really in sight of a name: its parts as far as they are not cut.
+  const seen = (sel) => t.page.evaluate((sel) => [...document.querySelectorAll(sel)].map((e) => { const b = e.querySelector(".hs-nm .b"); return { tail: b.textContent, whole: b.scrollWidth <= b.clientWidth, room: b.clientWidth }; }), sel);
+  const sides = await seen(".hs-side"), cols = await seen(".hs-tri .n:has(.hs-nm)"), ids = () => t.page.locator(".hs-side select").evaluateAll((s) => s.map((x) => [x.value, x.selectedOptions[0].text]));
+  const apart = ([a, b]) => a.tail.slice(0, 4) !== b.tail.slice(0, 4) && [a, b].every((x) => x.whole || x.room > 60);
+  check(`sync ${look} ${names}: the sides are told apart in the head and over the file`, apart(sides) && apart(cols), JSON.stringify([sides, cols]));
+  const was = await ids(), labels = await t.page.locator(".hs-side").allInnerTexts();
+  check("... the whole names are in the lists, the roles at them", was[0][1] !== was[1][1] && was.every((x) => x[1].length > 20) && /^HERE/.test(labels[0]) && /^THERE/.test(labels[1]), JSON.stringify([was, labels]));
+  await t.page.locator(".hs-pair .ui-btn, .hs-pair button").first().click(); await t.settle();
+  const now = await ids();
+  check("... swapped: the lists and the rows are the other way round", now[0][0] === was[1][0] && now[1][0] === was[0][0], JSON.stringify(now));
+  const acts = await t.page.locator(".hs-act").evaluateAll((a) => a.map((x) => x.getAttribute("aria-label"))), to = (s) => acts.filter((a) => a === s).length;
+  const [push, pull] = [to(`→ TO ${now[1][1]}`), to(`← TO ${now[0][1]}`)];
+  await t.page.locator(".hsync .hs-do .v-primary").click(); await t.settle();
+  const asked = await t.page.locator(".hs-pg").evaluateAll((g) => g.map((x) => [x.querySelector(".hd").textContent.trim(), x.querySelectorAll(".xfer-row").length]));
+  check("... the question names the same nodes and as many objects", push + pull > 0 && asked.every(([h, n]) => h.startsWith(`→ TO ${now[1][1]}`) ? n === push : h.startsWith(`← TO ${now[0][1]}`) && n === pull), JSON.stringify([asked, acts]));
+  await t.page.locator(".dlgbox .v-primary").click(); await t.settle(1500);
+  const puts = await t.page.evaluate(() => window.__deckPuts);
+  check("... and these are written to", puts.length === asked.length && puts.every(([s, ids]) => ids.length === (s === now[1][0] ? push : s === now[0][0] ? pull : -1)), JSON.stringify(puts));
+});
+
 // SYNC shows the same files (#251): a difference in a secret alone is a difference, its value is not shown; what is sent is whole.
 await run("loadout-sync-secrets", { query: "?loadout=secrets&xfer=1", size: { width: 1440, height: 900 } }, async (t) => {
   await t.page.click(".titlebar .vtab:nth-of-type(2)"); await t.settle(); await t.page.click(".hs-mode button >> nth=1"); await t.settle();

@@ -48,6 +48,8 @@ export const scenarios = [
   S("loadout-empty", "?loadout=empty", {}, [view(2)]),
   S("loadout-down", "?loadout=many,down", {}, [view(2), { click: ".hf >> nth=4" }]),
   S("loadout-sync", "?xfer=1", {}, [view(2), { click: ".hs-mode button >> nth=1" }]),
+  S("loadout-sync-names", "?xfer=1&names=long", {}, [view(2), { click: ".hs-mode button >> nth=1" }, { click: ".hs-row >> nth=0" }]),
+  S("loadout-sync-equal", "?xfer=1&names=equal", {}, [view(2), { click: ".hs-mode button >> nth=1" }, { click: ".hs-row >> nth=0" }]),
   S("loadout-sync-row", "?xfer=1", {}, [view(2), { click: ".hs-mode button >> nth=1" }, { click: ".hs-row >> nth=0" }]),
   S("loadout-roles", "?orch=on", {}, [view(2), { click: ".hs-mode [data-mode=roles]" }, { click: ".cv-row >> nth=0" }]),
   S("loadout-learned", "?orch=on", {}, [view(2), { click: ".hs-mode [data-mode=learned]" }, { click: ".cv-row >> nth=0" }]),

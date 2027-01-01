@@ -143,6 +143,10 @@ empty and lost nodes: `?loadout=many|long|empty|none|down|secrets` (`src/standin
 A repository is put into a group by dragging it onto one or from the list on its plate; both end in `moveRepo()`. Groups hold names, not
 checkouts: a repository of the same name on two nodes is moved on both. What is not stored is taken back and told in the head.
 
+SYNC names its two sides HERE and THERE and tells their machines apart by `tellApart()` (#250): what both names begin with is cut first,
+equal names get the server's id. Where there is no room for both parts (a row's action, TAKE) stands `briefName()`; the lists, the summary,
+the question and the accessible names have the whole. Stand-in: `?xfer=1&names=long|equal`.
+
 ### LOADOUT: what is hidden in a file
 
 What LOADOUT draws of a file goes through `hideInFile()` (`src/harness-mask.ts`, #251) first: the preview, the difference in SYNC

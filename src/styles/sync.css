@@ -1,8 +1,20 @@
 /* LOADOUT SYNC. */
 /* HARNESS › SYNC: two machines' personal harness side by side (status, both hashes, action per row). */
 .hsync .arc-head .hs-q{flex:1 1 120px;max-width:240px;width:auto;min-width:120px}
-.hs-pair{display:flex;align-items:center;gap:6px;min-width:0;flex:99 1 210px;max-width:398px}
-.hs-pair .asel{flex:1 1 0;min-width:0;max-width:180px}
+.hs-pair{display:flex;align-items:center;gap:6px;min-width:0;flex:99 1 210px;max-width:486px}
+.hs-side{display:flex;align-items:center;gap:var(--space-1);flex:1 1 0;min-width:0;max-width:226px}
+.hs-side .micro{flex:none}
+.hs-sel{position:relative;display:grid;flex:1;min-width:0}
+.hs-side .asel{width:100%;min-width:0}
+/* The list's own text stands aside for the name that is cut in the right place. */
+.hs-side .asel:not(:disabled){text-indent:-999px}
+.hs-side option{text-indent:0}
+.hs-over{position:absolute;inset:0 22px 0 var(--space-2);display:flex;align-items:center;pointer-events:none;color:var(--text-accent);font:var(--size-field) var(--font-mono)}
+/* A node's name: what it has in common with the other side's is cut first; the large factor keeps even a part of a pixel off the rest. */
+.hs-nm{display:flex;min-width:0;max-width:100%;white-space:pre}
+.hs-nm>span{overflow:hidden;text-overflow:ellipsis}
+.hs-nm>.a{flex:0 1000000 auto;min-width:0}
+.hs-nm>.b{flex:0 1 auto;min-width:0}
 .hs-do{display:flex;gap:var(--space-2);margin-left:auto}
 .hs-box{container:hs/inline-size;flex:1;min-height:0}
 .hs-split{height:100%;grid-template-columns:minmax(0,58%) 14px minmax(0,1fr);--hs:112px minmax(0,1fr) 62px 52px 52px 158px}
