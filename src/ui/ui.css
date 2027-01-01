@@ -83,8 +83,10 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
 .ui-row.is-own{--ui-line:var(--accent-highlight)}
 /* The run on screen: the one row that is a plate. */
 .ui-row.is-run.sel{--ui-fill:var(--run-fill-selected);--ui-line:transparent;--ui-edge:transparent;color:var(--text-on-selected)}
-:is(.ui-row,.menu-item,.cm-opt):is(:focus-visible,[data-force~=focus]){outline:1px solid var(--ui-focus);outline-offset:-2px}
-.ui-row.is-run.sel:is(:focus-visible,[data-force~=focus]){outline-color:var(--text-on-selected)}
+:is(.ui-row,.menu-item,.cm-opt):is(:focus-visible,[data-force~=focus]),:where(.ui-row):has(>.rn:focus-visible,>.wt-tab>.rn:focus-visible,>.ct-main:focus-visible){outline:1px solid var(--ui-focus);outline-offset:-2px}
+/* The coloured edge steps inside the ring, so the ring is whole. */
+:is(.ui-row,.menu-item,.cm-opt):is(:focus-visible,[data-force~=focus])::after,:where(.ui-row):has(>.rn:focus-visible,>.wt-tab>.rn:focus-visible,>.ct-main:focus-visible)::after{left:3px;top:calc((100% - min(100% - 6px,var(--row-edge-height))) / 2);height:min(100% - 6px,var(--row-edge-height))}
+.ui-row.is-run.sel:is(:focus-visible,[data-force~=focus],:has(>.rn:focus-visible)){outline-color:var(--text-on-selected)}
 .ui-row:is(:disabled,[aria-disabled=true]){opacity:var(--opacity-disabled);cursor:default;--ui-fill:var(--row-fill)}
 .ui-row-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ui-row-m{flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--size-meta) var(--font-mono);color:var(--text-muted)}
@@ -123,9 +125,9 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
    the fill is tinted with that hue (hover, pressed, checked), so it keeps its contrast there. */
 .ui-btn,.ui-mark{--ui-text-tint:var(--ui-text)}
 .ui-btn.v-secondary{--ui-hue:var(--accent-primary);--ui-rest:var(--line-quiet);--ui-text:var(--text-accent);--ui-text-tint:var(--text-accent-on-tint)}
-.ui-btn.v-quiet{--ui-hue:var(--text-muted);--ui-rest:color-mix(in srgb,var(--text-muted) 45%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix))}
+.ui-btn.v-quiet{--ui-hue:var(--text-muted);--ui-rest:color-mix(in srgb,var(--text-muted) 45%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix));--ui-text-tint:var(--text-default)}
 /* Quiet until it is pointed at: it ends something, but nothing that cannot be brought back. */
-.ui-btn.v-caution{--ui-hue:var(--accent-highlight);--ui-rest:color-mix(in srgb,var(--text-muted) 45%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix));--ui-text-tint:var(--text-highlight)}
+.ui-btn.v-caution{--ui-hue:var(--accent-highlight);--ui-rest:color-mix(in srgb,var(--text-muted) 45%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix));--ui-text-tint:color-mix(in srgb,var(--text-highlight) 50%,var(--interactive-hover-mix))}
 .ui-btn.v-danger{--ui-hue:var(--danger);--ui-rest:var(--danger);--ui-text:var(--ui-danger-text);--ui-text-tint:var(--text-danger-on-tint)}
 .ui-btn.v-success{--ui-hue:var(--success);--ui-rest:var(--success);--ui-text:var(--text-success);--ui-text-tint:var(--text-success-on-tint)}
 .ui-btn.v-primary{--ui-hue:var(--accent-primary);--ui-rest:var(--accent-primary);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);--ui-fill:var(--accent-primary)}
@@ -136,8 +138,8 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
 .ui-btn:is(:active,[data-force~=active]):not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 32%,var(--ui-surface));color:var(--ui-text-tint)}
 /* On, it stays a choice under the pointer too: the click that set it shows at once. */
 .ui-btn:is([aria-pressed=true],[aria-checked=true]):is(:hover,[data-force~=hover],:active,[data-force~=active]):not(:disabled){--ui-line:var(--choice-line);--ui-fill:color-mix(in srgb,var(--choice-line) 12%,var(--choice-fill));color:var(--choice-ink)}
-.ui-btn.v-primary:is(:hover,[data-force~=hover]):not(:disabled){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-hover-mix))}
-.ui-btn.v-primary:is(:active,[data-force~=active]):not(:disabled){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-press-mix))}
+.ui-btn.v-primary:is(:hover,[data-force~=hover]):not(:disabled,[aria-pressed=true],[aria-checked=true]){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-hover-mix))}
+.ui-btn.v-primary:is(:active,[data-force~=active]):not(:disabled,[aria-pressed=true],[aria-checked=true]){--ui-fill:color-mix(in srgb,var(--accent-primary) 88%,var(--interactive-press-mix))}
 .ui-btn.is-armed,.ui-btn.is-armed:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);color:var(--ui-ink)}
 .ui-btn.is-armed:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-press-mix))}
 .ui-btn:is(:disabled,[aria-disabled=true]){opacity:var(--opacity-disabled);cursor:default}
@@ -149,7 +151,7 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
 .ui-arm{display:inline-grid;grid-template-columns:minmax(0,auto);justify-items:center;min-width:0}.ui-arm>*{grid-area:1/1}.ui-arm>.is-off{visibility:hidden}
 
 /* The key that does the same as the button, before its label. */
-.ui-kbd{flex:none;padding:1px 3px;border:1px solid currentColor;border-radius:var(--radius-inline);font:var(--weight-strong) var(--size-caption-tiny)/1 var(--font-mono);letter-spacing:0;text-transform:none;opacity:.8}
+.ui-kbd{flex:none;padding:1px 3px;border:1px solid currentColor;border-radius:var(--radius-inline);font:var(--weight-strong) var(--size-caption-tiny)/1 var(--font-mono);letter-spacing:0;text-transform:none;opacity:.95}
 
 /* ---- KeyButton (a key cap and its action, [ENTER] SEND: one click area, one focus ring) ----
    The cap is the theme's key (key-cap-*): a solid accent key with a cut corner in Netrunner, an
@@ -201,12 +203,12 @@ button.ui-region-t{border:0;text-align:left;cursor:pointer;outline:none}
 /* Only an interactive tag answers the pointer; on, it is a choice like any other. */
 button.ui-tag{cursor:pointer}
 button.ui-tag:is(:hover,[data-force~=hover]):not(:disabled){--ui-line:var(--ui-text);--ui-fill:color-mix(in srgb,var(--ui-text) 20%,var(--ui-mark-surface));color:var(--ui-text-tint)}
-button.ui-tag:is(:active,[data-force~=active]):not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-text) 36%,var(--ui-mark-surface));color:var(--ui-text-tint)}
+button.ui-tag:is(:active,[data-force~=active]):not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-text) 30%,var(--ui-mark-surface));color:var(--ui-text-tint)}
 button.ui-tag:disabled{opacity:var(--opacity-disabled);cursor:default}
 button.ui-tag[aria-pressed=true]{--ui-line:var(--choice-line);--ui-fill:var(--choice-fill);color:var(--choice-ink)}
 button.ui-tag[aria-pressed=true]:is(:hover,[data-force~=hover],:active,[data-force~=active]):not(:disabled){--ui-line:var(--choice-line);--ui-fill:color-mix(in srgb,var(--choice-line) 12%,var(--choice-fill));color:var(--choice-ink)}
 button.ui-tag.is-state[aria-pressed=true],button.ui-tag.is-state[aria-pressed=true]:is(:hover,[data-force~=hover],:active,[data-force~=active]):not(:disabled){--ui-line:var(--ui-state);--ui-fill:var(--ui-state);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);color:var(--ui-ink)}
-button.ui-tag[aria-pressed=true]>.ui-n{color:inherit}
+button.ui-tag:is([aria-pressed=true],:hover,[data-force~=hover],:active,[data-force~=active])>.ui-n{color:inherit}
 
 /* ---- Field: an input, a textarea, a select ----
    The look of every plain field: fill, contour, ink, type, focus and invalid. A screen gives it its
@@ -220,6 +222,8 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .ui-field::placeholder{color:var(--text-placeholder);opacity:1}
 .ui-field:is(:hover,[data-force~=hover]):not(:disabled){border-color:var(--line-quiet)}
 .ui-field:is(:focus,[data-force~=focus]){border-color:var(--ui-field-focus);box-shadow:0 0 0 1px var(--ui-field-focus)}
+/* Nothing is typed in a select: the keyboard's ring goes round it as round any control. */
+select.ui-field:is(:focus-visible,[data-force~=focus]){border-color:var(--ui-field-line);box-shadow:none;outline:1px solid var(--ui-focus);outline-offset:2px}
 .ui-field:disabled{opacity:var(--opacity-disabled);cursor:default}
 /* aria-invalid marks the field; .invalid also inks a value that cannot be saved */
 .ui-field[aria-invalid=true]{border-color:var(--ui-field-invalid)}
@@ -248,7 +252,7 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 /* The name is read first: the hint at the right gives way before it. */
 .menu-item>span:first-child{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .menu-item>.hint{display:flex;align-items:center;gap:6px;flex:0 1000 auto;min-width:0;overflow:hidden}
-.menu-item .hint{color:var(--text-muted);font:var(--size-caption) var(--font-mono)}
+.menu-item .hint{color:var(--text-muted);font:var(--size-caption) var(--font-mono)}.menu-item:is(:hover,.cur,[data-force~=hover]) .hint{color:var(--text-dim)}
 .menu-item.danger{color:var(--text-warning)}
 .menu-item.danger.armed{--ui-fill:var(--danger-bg);--ui-line:var(--danger);--ui-edge:var(--danger);color:var(--text-danger-on-tint);font-weight:var(--weight-strong)}
 .menu-item.off,.menu-item.off:hover{--ui-fill:transparent;--ui-line:transparent;--ui-edge:transparent;color:var(--text-muted);cursor:default}
@@ -258,6 +262,7 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .cm-opt .lb{min-width:0;overflow-wrap:anywhere}
 /* chat text: as large as the chat's other small text, never a label's size */
 .cm-opt .hint{display:block;color:var(--text-muted);font-size:var(--size-code)}
+.cm-opt:is(:hover,.cur,[data-force~=hover]) .hint{color:var(--text-dim)}
 /* The options of a question in the chat (ActionCard): rows of the card, the question's colour under the pointer; the hint goes on in the line. */
 .chat-menu .cm-opt:not(.cur){--ui-line:transparent;--ui-fill:transparent}
 .chat-menu .cm-opt .hint{display:inline;margin-left:var(--space-2)}

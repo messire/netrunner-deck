@@ -32,7 +32,7 @@ function Buttons() {
           <States draw={() => <Button variant={v} size="compact" icon={<Icon name="action.refresh" />}>SCAN</Button>} own={<Button variant={v} size="compact" disabled>SCAN</Button>} />
         </Line>
       )}</For>
-      <Line name="armed"><Button variant="danger" confirm="CONFIRM?">DELETE</Button><Button variant="danger" confirm="CONFIRM?" armed>DELETE</Button><Button aria-pressed="true">KEPT</Button><Button size="compact" aria-pressed="true">KEPT</Button><For each={["hover", "active"] as const}>{(f) => <Button aria-pressed="true" data-force={f}>KEPT</Button>}</For></Line>
+      <Line name="armed"><Button variant="danger" confirm="CONFIRM?">DELETE</Button><Button variant="danger" confirm="CONFIRM?" armed>DELETE</Button><Button aria-pressed="true">KEPT</Button><Button size="compact" aria-pressed="true">KEPT</Button><For each={["hover", "active"] as const}>{(f) => <><Button aria-pressed="true" data-force={f}>KEPT</Button><Button variant="primary" aria-pressed="true" data-force={f}>KEPT</Button></>}</For></Line>
       <Line name="icon">
         <For each={["secondary", "quiet", "danger"] as const}>{(v) => <><States draw={() => <IconButton variant={v} label="close"><Icon name="action.close" /></IconButton>} own={<IconButton variant={v} label="close" disabled><Icon name="action.close" /></IconButton>} /><IconButton variant={v} size="compact" label="close"><Icon name="action.close" /></IconButton></>}</For>
       </Line>

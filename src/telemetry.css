@@ -3,8 +3,6 @@
 /* Small explanations, ages and reasons are read here, not skimmed: the stronger of the two quiet inks (contrast.mjs measures it, #224) */
 .telemetry :is(.micro,.arc-empty){color:var(--text-dim)}
 .tm-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);min-height:var(--control-height)}
-/* The node's field: its contour alone changes too little, a ring goes round it */
-.tm-head .hl-node:focus-visible{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:2px}
 .tm-head .sp{flex:1}
 .tm-when{position:relative;display:flex;gap:var(--space-1)}
 .tm-range{min-width:158px}

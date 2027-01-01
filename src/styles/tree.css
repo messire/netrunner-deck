@@ -14,8 +14,6 @@
 .ui-row.sel .tg{color:inherit}
 /* A row's name is its button: Tab, Enter, the menu key and the tip by the focus; the ring is the row's */
 .rn{min-width:0;height:var(--row-tree);padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;outline:none}
-.ui-row:has(>.rn:focus-visible,>.wt-tab>.rn:focus-visible){outline:1px solid var(--focus-ring);outline-offset:-2px}
-.ui-row.is-run.sel:has(>.rn:focus-visible){outline-color:var(--text-on-selected)}
 /* The middle of the capitals stands on the row's middle in every font, so a name, its count and its marks are level */
 .side :is(.rn,.rp-hd .nm,.rp-hd .cnt,.wt-cnt,.oc-t,.oc-n,.oc-cnt,.row.srv :is(.nm,.cnt),.ss .kd,.oc-prob .nm,.bm-it :is(.nm,.from),.bio .hd :is(.num,span.acc)){text-box:trim-both cap alphabetic;height:auto;padding-block:8px}
 /* The levels of RUNS: each stands further in than what holds it; only a heading has a hue, a run is plain text */

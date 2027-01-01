@@ -142,7 +142,8 @@ function ratio({ paint, o, boxes }, { width, height, px, x: left, y: top }) {
   return { ratio: Math.floor(r * 100) / 100, ink: hex(bg.map((v, k) => paint[k] * alpha + v * (1 - alpha))), ground: hex(bg) };
 }
 
-const NO_TEXT = "*{-webkit-text-fill-color:transparent!important;text-shadow:none!important}";
+/** A notice over the page for a while: it is no part of what it covers. */
+const NO_TEXT = ".notices{display:none!important}*{-webkit-text-fill-color:transparent!important;text-shadow:none!important}";
 /** The window down to where its screen ends, or one box of it; `x`, `y`: where the picture stands. */
 async function shoot(page, css, box) {
   const tag = await page.addStyleTag({ content: css });
@@ -196,7 +197,7 @@ async function measure(page, ctx, look, width, scene) {
   await page.keyboard.press("Tab"); // from here on a focus shows
   await page.evaluate(() => document.activeElement?.blur());
   await settle(page, ctx, 100);
-  const rest = await shoot(page, "*{caret-color:auto}");
+  const rest = await shoot(page, ".notices{display:none!important}");
   put("focus", await page.evaluate((all) => all.flatMap((sel) => {
     const e = document.querySelector(`${sel}:enabled, ${sel}[tabindex]`);
     e?.focus({ preventScroll: true });
