@@ -14,6 +14,47 @@ holds are the contracts and their checks; the sizes and levels now in force are 
 
 Nothing below is marked passed unless it was run in this step; what was not run says why.
 
+## The redesign of the whole interface (#232, accepted by #244)
+
+One tree was checked, `a300431`, against stage `2493e3a`, with the stand-in's invented data, the same
+window and the same words in both. All five looks: Netrunner Dark, Classic Light and Dark, Zen Light
+and Dark.
+
+| Check | Window | Result |
+| --- | --- | --- |
+| Scenarios A (RUN, two agents, HOLD, reply, dock, notice), B (USAGE, HEALTH, lost link), C (Quickhacks, LOADOUT, settings) clicked through | 1440×900; critical places at 1100×700, 100 % and 125 % | no sideways scroll, no cut button, no page error; done on `5964bd6`, one finding (#240, squeezed rows of the quickhack dialog), cured and seen again |
+| Title bar, tabs, sidebar and dock at their limits | 1280×800, 1920×1080 | pass |
+| Words of another theme | 1440, 1100 | pass |
+| `behaviour.mjs` | as each test says | 437 of 437 |
+| `contrast.mjs` | its set, five looks | text, graphic and focus: none under the limit |
+| Reduced motion | 1440 | nothing moves |
+| Idle, 20 s | 1440 | no new requests, intervals or long tasks |
+
+Sizes, stage → now, the same in every look unless said: title bar 44 → 38, tab strip 36 → 30, key bar
+34 → 26, section head 31 → 28, section title 14 (Zen 16 → 15), button 29 → 26, compact button 21 → 22,
+icon 13 → 16, run row 30 → 28 (from one to the next 35 → 30), menu row 31 → 26, USAGE row 51 → 28. Text
+size and line height of chat and terminal are unchanged.
+
+| In sight at 1440×900 / 1100×700 | stage | now |
+| --- | --- | --- |
+| Runs, by repository | 7 / 6 | 10 / 8 |
+| USAGE rows, one open | 5 / 2 | 17 / 11 |
+| Bot cards | 5 / 3 | 8 / 7 |
+| LOADOUT files | 14 / 5 | 23 / 12 |
+| Archive rows | 5 / 2 | 12 / 7 |
+| Map of an orchestrator with 124 runs | 105 | 124 |
+
+Known deviations:
+
+- Not tried in a real Tauri window: dragging, maximize by double click, resize at the edges, the
+  window's buttons.
+- A chat of 400 entries takes 14 % more memory; opening it and typing in it cost what they did.
+- Netrunner's limit bars always breathed; the denser sidebar brings them into view, so an idle chat
+  costs more there where the browser draws in software. Reduced motion stops them.
+- FAILED stands first among the bots' groups, before ACTIVE and PAUSED.
+- At 1100 the callout of USAGE's first column lies over the next day labels. In Zen both nodes of SYNC
+  can shorten to the same name; the whole names stand below.
+
 ## Contracts and the checks that hold them
 
 | # | Contract | Check | Planted negative (the check breaks on) | Status |

@@ -129,7 +129,7 @@ inverting the other one: give it its own palette and tokens.
 
 ## Token catalogue
 
-`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 474 tokens in 28
+`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 456 tokens in 28
 groups. The kind is `color` unless shown.
 
 | Group | Tokens | Names |
