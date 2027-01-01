@@ -4,17 +4,18 @@ import { wording } from "../lexicon/copy";
 import { type Box, type Place, type RaisedNotice, placeOf } from "../notices";
 import { NoticeCard, focusSoon, modalOpen } from "../ui";
 
-function boxOf(q: string): Box | null {
-  const r = document.querySelector(q)?.getBoundingClientRect();
+function boxOf(e: Element | null | undefined): Box | null {
+  const r = e?.getBoundingClientRect();
   return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
 }
 /** What is there now, for `placeOf`. `right`: what the dock takes of the window's width. */
 function measure(right: number): Place {
-  const title = boxOf(".titlebar"), keys = boxOf(".keys"), pane = boxOf(".main .pane-body"), head = boxOf(".main :is(.chat,.term)>.th"), end = boxOf(".main .chat-state");
+  const term = document.querySelector(".term"), part = (q: string) => boxOf(term?.querySelector(q)), bar = (q: string) => boxOf(document.querySelector(q));
+  const title = bar(".titlebar"), keys = bar(".keys"), pane = part(".pane-body"), head = part(".th"), end = part(".chat-state");
   const page = { left: 0, right: innerWidth - right, top: title?.bottom ?? 0, bottom: keys?.top ?? innerHeight };
   const free = pane && { left: pane.left, right: pane.right, top: Math.max(pane.top, head?.bottom ?? 0), bottom: end?.top ?? pane.bottom };
-  const asks = [...document.querySelectorAll(".main .pane-body .chat-menu")].map((e) => e.getBoundingClientRect()).filter((r) => !free || (r.bottom > free.top && r.top < free.bottom)).map((r) => r.top);
-  return placeOf({ page, free, asks, side: boxOf(".side") });
+  const asks = [...term?.querySelectorAll(".chat-menu") ?? []].map((e) => e.getBoundingClientRect()).filter((r) => !free || (r.bottom > free.top && r.top < free.bottom)).map((r) => r.top);
+  return placeOf({ page, free, asks, side: bar(".side") });
 }
 
 /**
