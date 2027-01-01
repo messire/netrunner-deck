@@ -224,8 +224,8 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .ui-field::placeholder{color:var(--text-placeholder);opacity:1}
 .ui-field:is(:hover,[data-force~=hover]):not(:disabled){border-color:var(--line-quiet)}
 .ui-field:is(:focus,[data-force~=focus]){border-color:var(--ui-field-focus);box-shadow:0 0 0 1px var(--ui-field-focus)}
-/* Nothing is typed in a select: the keyboard's ring goes round it as round any control. */
-select.ui-field:is(:focus-visible,[data-force~=focus]){border-color:var(--ui-field-line);box-shadow:none;outline:1px solid var(--ui-focus);outline-offset:2px}
+/* Nothing is typed in a select or freely in a date: the ring goes round it as round any control. */
+:is(select,input[type=date]).ui-field:is(:focus-visible,[data-force~=focus]){border-color:var(--ui-field-line);box-shadow:none;outline:1px solid var(--ui-focus);outline-offset:2px}
 .ui-field:disabled{opacity:var(--opacity-disabled);cursor:default}
 /* aria-invalid marks the field; .invalid also inks a value that cannot be saved */
 .ui-field[aria-invalid=true]{border-color:var(--ui-field-invalid)}
@@ -259,6 +259,8 @@ select.ui-field:is(:focus-visible,[data-force~=focus]){border-color:var(--ui-fie
 .menu-item.danger.armed{--ui-fill:var(--danger-bg);--ui-line:var(--danger);--ui-edge:var(--danger);color:var(--text-danger-on-tint);font-weight:var(--weight-strong)}
 .menu-item.off,.menu-item.off:hover{--ui-fill:transparent;--ui-line:transparent;--ui-edge:transparent;color:var(--text-muted);cursor:default}
 .menu-item .num{display:inline-block;min-width:18px;color:var(--text-muted);font:var(--size-meta) var(--font-mono);margin-right:6px}
+/* A row keeps its content's height in a list that scrolls: it never shrinks into it. */
+.cm-opt,.menu-item{flex:none}
 .cm-opt{--ui-fill:var(--surface-well);display:flex;gap:var(--space-2);align-items:flex-start;width:100%;min-height:var(--control-height);text-align:left;border:0;background:none;color:var(--text-default);font:var(--size-message-reading)/var(--leading-field) var(--font-text);padding:4px var(--space-2) 4px 10px}
 .cm-opt .n{flex:none;color:var(--text-figure);font:var(--weight-strong) var(--size-name-small)/var(--leading-loose) var(--font-mono);min-width:14px}
 .cm-opt .lb{min-width:0;overflow-wrap:anywhere}

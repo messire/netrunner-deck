@@ -425,7 +425,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "panel-title-ink": p("ink-dim"),
     "panel-title-slant": "0px",
     "panel-title-pad": "8px",
-    "panel-title-size": "12px",
+    "panel-title-size": "14px",
     "panel-hatch": "none",
     // level 2: nothing at rest, a grey wash under the pointer, pale blue and a blue edge for the choice
     "row-fill": "transparent",
