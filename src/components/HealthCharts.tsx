@@ -63,6 +63,8 @@ export function HealthCharts(p: { view: View; /** No fresh answer from Deck: the
     return p.view.events.filter((e) => e.began < from + near && (e.ended ?? p.view.to) > from - near);
   };
   const value = (s: Series | null) => { const i = point(); return s ? (i === null ? newest(s) : s.v[i]) : null; };
+  /** The time a figure stands for: a point is a stretch of it, so it may differ from the last reading above. */
+  const during = (s: Series) => { let i = point() ?? s.v.length - 1; while (i > 0 && s.v[i] === null) i--; const from = p.view.from + i * p.view.step; return `${clock(from, whole())} – ${clock(from + p.view.step, whole())}`; };
   const why = (s: Series) => { const i = point(), c = coverOf(p.view, s.side); return i !== null && s.v.some((x) => x !== null) ? t().no.gap : whyNone(c, s.col === "mem_used_pm" ? "mem_avail_mib" : s.col === "swap_bs" ? "swap_in_bs" : s.col); };
   const say = () => {
     const i = point();
@@ -76,7 +78,7 @@ export function HealthCharts(p: { view: View; /** No fresh answer from Deck: the
     // The latest figure of a side whose own data have not come (only the short report) is an old one too.
     const old = () => { const c = coverOf(p.view, q.s.side); return value(q.s) === null || (point() === null && (p.late || !c || c.stale || c.age_ms === null)); };
     return (
-      <span class="hl-fig" classList={{ here: q.here }} title={value(q.s) === null ? why(q.s) : colAbout(q.s.col)}>
+      <span class="hl-fig" classList={{ here: q.here }} title={value(q.s) === null ? why(q.s) : [during(q.s), colAbout(q.s.col)].filter(Boolean).join(": ")}>
         <span><b classList={{ none: old() }}>{figure(q.s.col, value(q.s))}</b></span>
         <Show when={q.part}><Scale size="compact" pct={old() ? null : value(q.s)! / 10} /></Show>
       </span>

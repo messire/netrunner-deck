@@ -104,7 +104,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
         <Show when={!inTauri}><Tag>{w().demo}</Tag></Show>
       </div>
       <Chain v={q.v} />
-      <Show when={verdict()!.now.length}><ul role="status"><For each={verdict()!.now}>{(f) => <Found f={f} v={q.v} />}</For></ul></Show>
+      <Show when={verdict()!.now.length}><div role="status"><ul><For each={verdict()!.now}>{(f) => <Found f={f} v={q.v} />}</For></ul></div></Show>
       <Show when={verdict()!.earlier.length}>
         <div class="hl-earlier"><span class="micro">{w().earlier}</span><Show when={verdict()!.earlier.length > FEW}><Button size="compact" variant="quiet" aria-expanded={all()} onClick={() => setAll(!all())}>{all() ? w().showLess : w().showMore(verdict()!.earlier.length - FEW)}</Button></Show></div>
         <ul><For each={all() ? verdict()!.earlier : verdict()!.earlier.slice(0, FEW)}>{(f) => <Found f={f} v={q.v} />}</For></ul>
@@ -134,6 +134,9 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
     </ol>
   );
 
+  /** The figures of a side are not of now. */
+  const oldSide = (v: View, of: "node" | "desk" | "link") => { const c = coverOf(v, of); return late() || !c || c.stale || c.age_ms === null || (of !== "desk" && !v.connected); };
+
   const TopList = (q: { v: View }) => {
     const top = () => (side() === "node" ? q.v.top_node : q.v.top_desk);
     const cell = (x: Proc, col: "cpu_pm" | "rss_kib" | "io"): [string, string | undefined] => {
@@ -147,16 +150,16 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
           <ChoiceGroup size="compact" label={w().topBy} value={sort()} onChange={setSort} items={(["cpu", "rss", "io"] as const).map((id) => ({ id, label: w().by[id] }))} />
       </>}>
         <Show when={topRows(top(), sort()).length} fallback={<p class="micro">{w().noTop}</p>}>
-          <div class="hl-table" role="table" aria-label={w().top}>
+          <div class="hl-table" classList={{ old: oldSide(q.v, side()) }} role="table" aria-label={w().top}>
             <div class="hl-tr ui-tr is-head" role="row"><span role="columnheader">{w().topWho}</span><For each={["cpu", "rss", "io"] as const}>{(id) => <span role="columnheader" aria-sort={sort() === id ? "descending" : undefined} title={w().topNote[id]}>{w().by[id]}{sort() === id ? <> <Icon name="action.down" /></> : ""}</span>}</For></div>
             <For each={topRows(top(), sort()).slice(0, 8)}>{(x) => (
-              <div class="hl-tr ui-tr" role="row">
-                <span role="cell" class="hl-who" title={`${procName(x, side(), nameOf)} · ${w().procs(x.procs)}`}><Show when={x.kind === "agent"}><small>{w().agent}</small></Show><span>{procName(x, side(), nameOf)}</span></span>
+              <div class="hl-tr ui-tr" role="row" title={`${procName(x, side(), nameOf)} · ${w().procs(x.procs)}`}>
+                <span role="cell" class="hl-who"><Show when={x.kind === "agent"}><small>{w().agent}</small></Show><span>{procName(x, side(), nameOf)}</span></span>
                 <Cell x={x} col="cpu_pm" main={sort() === "cpu"} /><Cell x={x} col="rss_kib" main={sort() === "rss"} /><Cell x={x} col="io" main={sort() === "io"} />
               </div>
             )}</For>
           </div>
-          <p class="micro">{w().topNote[sort()]} · {w().seen(top()!.seen, top()!.hidden)}</p>
+          <p class="micro"><Show when={oldSide(q.v, side()) && coverOf(q.v, side())}>{(c) => <span class="hl-old"><Badge size="compact" tone="warning">{w().old}</Badge> {coverText(c(), by()).age}<br /></span>}</Show>{w().topNote[sort()]} · {w().seen(top()!.seen, top()!.hidden)}</p>
         </Show>
       </Region>
     );
@@ -181,7 +184,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
     const pc = (n: number | null) => (n === null ? DASH : n > 0 && n < 1 ? "<1%" : `${Math.round(n)}%`);
     const hint = (r: CallRow, part: (typeof CALL_PARTS)[number]) => (!r.parts ? w().whole : part === "serve" && r.node ? w().ofIt(figure("x_us", r.node.wait), figure("x_us", r.node.run), figure("x_us", r.node.write)) : w().partHint[part]);
     return (
-      <Region class="hl-calls" title={w().calls} meta={<>{w().callsNote} · {w().outbox}: {q.v.queues.filter((x) => x.n).map((x) => w().outboxOf(w().prio[x.prio] ?? String(x.prio), figure("x_bytes", x.bytes), figure("x_ms", x.oldest_ms))).join(" · ") || w().outboxNone}</>}>
+      <Region class="hl-calls" title={w().calls} meta={<>{w().callsNote} · {w().outbox}: {oldSide(q.v, "link") ? DASH : q.v.queues.filter((x) => x.n).map((x) => w().outboxOf(w().prio[x.prio] ?? String(x.prio), figure("x_bytes", x.bytes), figure("x_ms", x.oldest_ms))).join(" · ") || w().outboxNone}</>}>
         <Show when={rows().length} fallback={<p class="micro">{w().noCalls}</p>}>
           <div class="hl-table wide" role="table" aria-label={w().calls}>
             <div class="hl-tr ui-tr is-head" role="row">
