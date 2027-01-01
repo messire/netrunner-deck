@@ -159,7 +159,7 @@ def chevron(seed, t=2.6):
 arrow = chevron(301)
 mask_file("mask-arrow", arrow, 12, 12)
 
-# ---- soft edges of messages and steps (#34) --------------------------------------------
+# ---- paper edges and the edge of a message (#34) --------------------------------------------
 # A fill's edge: solid towards the inside (y = h), dry and ragged towards the outside (y = 0).
 def edge_strip(seed, w=1000, h=14):
     rng = random.Random(seed)
@@ -179,15 +179,9 @@ def edge_strip(seed, w=1000, h=14):
     return paths
 def flip_y(paths, h):
     return mapxy(paths, lambda x, y: (x, h - y))
-top_edge = edge_strip(601)
-mask_file("mask-edge-top", top_edge, 1000, 14)
-mask_file("mask-edge-bottom", flip_y(edge_strip(607), 14), 1000, 14)
-mask_file("mask-edge-left", swap_xy(edge_strip(613)), 14, 1000)
-mask_file("mask-edge-right", mapxy(swap_xy(edge_strip(619)), lambda x, y: (14 - x, y)), 14, 1000)
 # the rim: a thin dry line along an edge, broken in places (the real edge of a message)
 def rim_line(seed, w=1000, h=4):
     return stroke2(seed, w, h, rough=0.14, wobble=0.2, taper_in=0.6, taper_out=0.85, in_len=0.04, out_len=0.3, holes=10, hole_from=0.1, edge_holes=5, hole_len=(0.03, 0.12))
-mask_file("mask-rim-h", rim_line(631), 1000, 4)
 mask_file("mask-rim-v", swap_xy(rim_line(641)), 4, 1000)
 
 # ---- QuotaBar (#35): three vertical prints of a flat brush, each edge its own ----------

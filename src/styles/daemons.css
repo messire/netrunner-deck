@@ -43,12 +43,10 @@
 
 /* Claude's new messages in the chat slide in instead of popping up */
 /* backwards, not both: once open, a reply taller than 900px is not cut off */
-.msg-enter{animation:msgOpen .5s cubic-bezier(.2,.7,.2,1) backwards;overflow:hidden}
+.msg-enter{animation:msgOpen .5s cubic-bezier(.2,.7,.2,1) backwards}
 .msg-enter>*{animation:agFadeIn .45s ease-out .08s both}
-@keyframes msgOpen{from{max-height:0;opacity:0}to{max-height:900px;opacity:1}}
+@keyframes msgOpen{from{max-height:0;opacity:0;overflow:hidden}to{max-height:900px;opacity:1;overflow:hidden}}
 
-/* "earlier messages · from the start" above a chat that does not show its whole history */
-.chat-older .lnk{color:var(--text-link);cursor:pointer}.chat-older .lnk:hover{text-decoration:underline}
 
 /* AGENTS tabs: working / done / fail */
 .ag-tabs{display:flex;border-bottom:var(--border-hairline) solid var(--line-default)}

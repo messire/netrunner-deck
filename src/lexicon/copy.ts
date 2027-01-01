@@ -827,7 +827,6 @@ export function buildWording(t: Terms) {
       uploadFailed: `a file could not be uploaded: remove it (×) and attach it again`,
       deckOnly: `${entities.attachment.words} need a ${run} on a deck-server ${node}`,
       tooOld: `this ${node}'s deck-server is too old to take files; it gets them after its next update`,
-      tools: (n: number) => `${n} TOOL${n > 1 ? "S" : ""} ${states.executing}`,
       toolsMicro: (n: number) => `${plural(n, "tool")} ${executing}`,
       executing: `${states.executing}…`,
       modeHint: `permission mode of this ${run}`,

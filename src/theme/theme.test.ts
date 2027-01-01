@@ -148,7 +148,7 @@ describe("theme contract", () => {
     ["selected-marker", "focus-ring", "accent-highlight", "attention"],
     ["warning", "status-run-blocked", "focus-field-attention"],
     ["success", "status-run-working", "status-run-working-soft"],
-    ["accent-brand", "status-step-error"],
+    ["accent-brand", "status-daemon-failed"],
     ["text-heading", "text-highlight", "entity-repo"],
     ["text-heading", "text-figure"],
     ["text-accent", "entity-session"],

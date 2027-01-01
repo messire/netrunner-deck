@@ -86,17 +86,8 @@ const brush = (head: number, tail: number) => [
 /** The same brush without its end: a region's title, whose tail is a part of its own (`panel-title-tail-mask`). */
 const stroke = (head: number) => `${asset("mask-brush-head.svg")} left top/${head}px 100% no-repeat,${asset("mask-brush-body.svg")} ${head - 1}px top/calc(100% - ${head - 1}px) 100% no-repeat`;
 
-/** A fill's mask: an even centre, a dry, ragged band `px` wide along each edge (whole `mask` value). */
-const edges = (px: number) => [
-  `${asset("mask-edge-top.svg")} left top/100% ${px}px no-repeat`, `${asset("mask-edge-bottom.svg")} left bottom/100% ${px}px no-repeat`,
-  `${asset("mask-edge-left.svg")} left top/${px}px 100% no-repeat`, `${asset("mask-edge-right.svg")} right top/${px}px 100% no-repeat`,
-  `linear-gradient(#fff,#fff) center/calc(100% - ${2 * px - 4}px) calc(100% - ${2 * px - 4}px) no-repeat`,
-].join(",");
-/** A rim's mask: a broken brush line `h` px high along the top and bottom, `v` px wide down the sides (whole `mask` value). */
-const rims = (h: number, v: number) => [
-  `${asset("mask-rim-h.svg")} left top/100% ${h}px no-repeat`, `${asset("mask-rim-h.svg")} left bottom/100% ${h}px no-repeat`,
-  `${asset("mask-rim-v.svg")} left top/${v}px 100% no-repeat`, `${asset("mask-rim-v.svg")} right top/${v}px 100% no-repeat`,
-].join(",");
+/** The brush line `px` wide down both sides: what a message's edge is drawn with (whole `mask` value). */
+const edge = (px: number) => `${asset("mask-rim-v.svg")} left top/${px}px 100% no-repeat,${asset("mask-rim-v.svg")} right top/${px}px 100% no-repeat`;
 
 function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
   const withAlpha = new Set<Ink>();
@@ -235,9 +226,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "status-sync-deleted": p("umber"),
     "status-sync-same": p("ink-soft"),
     "status-sync-summary": p("ochre-ink"),
-    "status-step-default": p("indigo"),
     "status-step-running": p("ochre-ink"),
-    "status-step-error": p("carmine-ink"),
     "status-update-default": p("indigo"),
     "status-update-pending": p("ochre-ink"),
     "status-update-restored": p("moss-ink"),
@@ -257,8 +246,8 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "entity-pane": p("umber"),
     "entity-shell": p("ink-soft"),
     "entity-personal": p("ochre-ink"),
-    "entity-agent": p("moss-ink"),
-    "entity-user": p("ochre-ink"),
+    "entity-agent": p("indigo-ink"),
+    "entity-user": p("umber"),
     "entity-branch": p("vermilion-ink"),
     "entity-skill": p("moss-ink"),
     "entity-command": p("plum"),
@@ -307,16 +296,15 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "tag-line": "transparent",
     "tag-count": p("ink-dim"),
     // chat: soft ink fills, no hard rims
-    "chat-agent-rim": a("sage", ".45"),
-    "chat-agent-fill": a("ink", dark ? ".05" : ".045"),
-    "chat-user-rim": a("ochre", ".45"),
-    "chat-user-fill": a("ochre", dark ? ".08" : ".1"),
+    "chat-agent-rim": "transparent",
+    "chat-agent-fill": a(dark ? "paper-1" : "paper-field", ".72"),
+    "chat-user-rim": "transparent",
+    "chat-user-fill": a("umber", dark ? ".14" : ".13"),
     "chat-tool-rim": a("rule-stroke", ".35"),
     "chat-tool-fill": a("ink", ".035"),
-    "chat-compact-fill": a("indigo", ".08"),
-    "chat-question": p("vermilion-ink"),
-    "chat-question-bg": a("vermilion-soft", ".06"),
-    "chat-question-bg-hover": a("vermilion-soft", ".12"),
+    "chat-question": p("ochre-ink"),
+    "chat-question-bg": a("ochre", ".1"),
+    "chat-question-bg-hover": a("ochre", ".18"),
     "chat-blocked-bg": a("ochre", ".08"),
     "chat-prompt": p("vermilion-ink"),
     "chat-thumb-line": a("ink", ".15"),
@@ -424,10 +412,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     // the selected run (#55): a wide vermilion stroke, dry at its right end; the dry part is
     // shorter than the row's padding, so the kind at the right stands on full ink (#32)
     // under text an even wash, dry brush only round its edges; the rim a separate broken line
-    "mask-message": edges(12),
-    "mask-message-rim": rims(3, 5),
-    "mask-step": edges(8),
-    "mask-step-rim": rims(2, 3),
+    "mask-message-rim": edge(5),
     "mask-mark": asset("mask-mark.svg"),
     "mask-mark-frame": asset("mask-mark.svg"),
     "mask-segment": asset("mask-segment.svg"),
@@ -548,7 +533,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "key-label": p("on-fill"),
     "key-cap-fill": p("paper-field"),
     "key-cap-ink": p("ink-strong"),
-    "key-mask": brush(24, 30),
+    "key-mask": brush(24, 12),
     "key-cap-cut": "0px",
     "key-cap-mask": asset("mask-key-cap.svg"),
     "key-cap-tilt": "-2deg",

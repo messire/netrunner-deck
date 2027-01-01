@@ -17,6 +17,7 @@ Files:
   into Standard's words taken from `src/lexicon` (loaded through Vite; the one script that reads src/), and a
   text that keeps a Netrunner-only word stops it. For looking at, not for comparing with the baselines:
   `node capture.mjs --scenarios scenarios-standard.mjs --appearance '{"lexicon":"standard"}' --url … --out …`.
+- `scenarios-chat.mjs` — COMMS (#237): every kind of message, step and card (`?chat=`, src/standin-chat.ts), reports of two runs, an answer with its quote.
 - `scenarios-life.mjs` — the life of bots (#121): decisions, queue, archive, update report, long texts, a node without contact, an
   older server. No lexicon text in its selectors, so one file serves every `--appearance`.
 - `scenarios-telemetry.mjs` — TELEMETRY (#153): the callout, each metric, the detail, gaps, no data, an error, the window of the design (1440×840) and the smallest one

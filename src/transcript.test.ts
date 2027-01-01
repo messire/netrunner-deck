@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChatBuilder, buildChat, fmtDuration, fmtTokens, maybeSilent, meterText, parseLine, spoken, toolSummary, turnFooters, readAgent, readUser, withQuotes } from "./transcript";
+import { ChatBuilder, buildChat, fmtDuration, fmtStep, fmtTokens, maybeSilent, meterText, parseLine, spoken, toolSummary, turnFooters, readAgent, readUser, withQuotes } from "./transcript";
 import { wholeText } from "./elided";
 
 const line = (o: unknown) => JSON.stringify(o);
@@ -94,6 +94,7 @@ describe("buildChat", () => {
     const tools = chat.items[2];
     if (tools.kind !== "tools") throw new Error("expected tools");
     expect(tools.calls[1]).toMatchObject({ result: "late", isError: true });
+    expect(chat.items.flatMap((x) => (x.kind === "tools" ? x.calls : [])).find((c) => c.id === "t2")).toMatchObject({ isError: true, end: 9 });
     expect(chat.pendingTools).toBe(0);
   });
 });
@@ -112,6 +113,7 @@ describe("turnFooters", () => {
     expect(fmtDuration(13000)).toBe("13s");
     expect(fmtDuration(125000)).toBe("2m 05s");
     expect(fmtDuration(4330000)).toBe("1h 12m");
+    expect([400, 9940, 9960, 74000, -5].map(fmtStep)).toEqual(["0.4s", "9.9s", "10s", "1m 14s", "0.0s"]);
   });
 });
 

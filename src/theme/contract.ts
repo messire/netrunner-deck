@@ -73,8 +73,8 @@ export const TOKEN_GROUPS = {
     "status-link-degraded": "color", "status-link-offline": "color", "status-link-off": "color", "status-link-new": "color",
     "status-quota-q0": "color", "status-quota-q1": "color", "status-quota-q2": "color", "status-quota-q3": "color", "quota-segment-off": "color",
     "status-sync-conflict": "color", "status-sync-here": "color", "status-sync-there": "color", "status-sync-new": "color",
-    "status-sync-deleted": "color", "status-sync-same": "color", "status-sync-summary": "color", "status-step-default": "color",
-    "status-step-running": "color", "status-step-error": "color", "status-update-default": "color",
+    "status-sync-deleted": "color", "status-sync-same": "color", "status-sync-summary": "color",
+    "status-step-running": "color", "status-update-default": "color",
     "status-update-pending": "color", "status-update-restored": "color", "status-update-failed": "color", "status-git-behind": "color",
     "status-git-ahead": "color", "status-archive-active": "color", "status-archive-restored": "color", "status-archive-failed": "color",
     "status-archive-pending": "color", "status-file-uploading": "color", "status-file-error": "color"
@@ -108,7 +108,7 @@ export const TOKEN_GROUPS = {
   },
   chat: {
     "chat-agent-rim": "color", "chat-agent-fill": "color", "chat-user-rim": "color", "chat-user-fill": "color", "chat-tool-rim": "color",
-    "chat-tool-fill": "color", "chat-compact-fill": "color", "chat-question": "color", "chat-question-bg": "color",
+    "chat-tool-fill": "color", "chat-question": "color", "chat-question-bg": "color",
     "chat-question-bg-hover": "color", "chat-blocked-bg": "color", "chat-prompt": "color", "chat-thumb-line": "color", "chat-chip-line": "color",
     "chat-badge-line": "color", "code-inline-bg": "color", "code-inline-line": "color", "composer-code-mark": "color", "composer-field": "any",
     "composer-code-ring": "color", "diff-add-text": "color", "diff-add-bg": "color", "diff-del-text": "color", "diff-del-bg": "color",
@@ -192,8 +192,7 @@ export const TOKEN_GROUPS = {
    * it is set on layers that carry none (pseudo-elements and empty marks).
    */
   brush: {
-    "mask-message": "any", "mask-message-rim": "any", "mask-step": "any",
-    "mask-step-rim": "any", "mask-mark": "image", "mask-mark-frame": "image", "mask-segment": "image",
+    "mask-message-rim": "any", "mask-mark": "image", "mask-mark-frame": "image", "mask-segment": "image",
     "mask-segment-2": "image", "mask-segment-3": "image",
     "rule-side": "image", "rule-side-width": "length", "rule-bar": "image", "rule-bar-width": "length",
     "stroke-heading": "image", "stroke-heading-height": "length", "stroke-active": "image", "stroke-active-height": "length", "stroke-active-width": "length",

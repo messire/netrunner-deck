@@ -1,41 +1,43 @@
 /* the headless chat: messages, steps, questions, attachments, the composer. */
 /* ---- chat view (transcript-based) ---------------------------------------- */
-.chat{grid-template-rows:minmax(34px,auto) 1fr}
-.chat .th{padding:3px var(--space-3);flex-wrap:wrap;row-gap:2px}
-/* every label of the chat header on one centre line, whatever its font */
-.chat .th>span{display:inline-flex;align-items:center;gap:6px;height:26px;line-height:normal}
-.term .th>.ui-btn{margin-left:10px}
-.chat .th>.ui-btn{margin-left:-2px}
-/* The model picker opens a menu, like the permission mode beside it. */
-/* permission mode chip: default (muted) · accept edits (green) · plan (cyan) · bypass (red) */
-.chat .stat-blocked{color:var(--text-warning)}.chat .stat-working{color:var(--status-run-working-soft)}.chat .stat-idle{color:var(--status-run-idle-soft)}
+.chat{grid-template-rows:auto 1fr}
+/* One line whatever the width: where the run stands gives way first, then the makers' and the tools' words, then the title. */
+.chat .th{container:chat-head/inline-size;min-height:32px;padding:0 var(--space-2) 0 var(--space-3);gap:6px;flex-wrap:nowrap}
+.term:not(.chat) .th>.ui-btn{margin-left:10px}
+.ch-t{flex:0 1 auto;display:flex;align-items:center;gap:6px;min-width:56px;line-height:normal}
+.ch-s{flex:none;display:flex}
+.ch-n,.ch-w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-w{flex:1 1000 0;margin-left:6px}
+@container chat-head (max-width:640px){.ch-w{flex:1 1 0;visibility:hidden;margin:0}.ch-word{display:none}}
+@container chat-head (max-width:440px){.ui-fold{display:none}}
 /* Messages sit at the bottom, by the input, until the log fills the pane; new ones push the rest up. */
 /* `contain:size`: the grid gives it its place. Without, the grid also measures it, all messages at the width without a scrollbar and
    again with it, at every key and every frame of a long chat (scripts/visual/chat-send.mjs). */
-.chat-log{contain:size;min-height:0;overflow:auto;padding:var(--space-3);display:flex;flex-direction:column;gap:10px;--dim:var(--text-dim)}
+.chat-log{contain:size;min-height:0;overflow:auto;padding:var(--space-2) var(--space-3);display:flex;flex-direction:column;gap:var(--space-2);--dim:var(--text-dim)}
 /* A message never gives way: one that slid in clips (msg-enter), so a full log would squeeze it to its header. */
 .chat-log>*{flex-shrink:0}
 .chat-log>:first-child{margin-top:auto}
 .chat-log{scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent;user-select:text}
 .msg{display:flex;min-width:0}
 .msg.user{justify-content:flex-end}
-.msg .bub{max-width:80%;min-width:0;padding:9px 16px 10px;position:relative;font-size:var(--size-message);line-height:var(--leading-message-dense);color:var(--text-default);word-break:break-word}
-/* A message, a step: its speaker's bar at one side, a thin rim, the lower right corner cut. The rim
-   (:before: bar and contour) and the fill (:after) are masked apart, so the fill under the text stays
-   even where the theme draws the rim with a brush (mask-*-rim, mask-*: whole mask values). */
-.msg .bub,.fold,.tool{position:relative;isolation:isolate;--cut:var(--cut-message);--bar:3px;--at:left}
-.msg .bub:before,.msg .bub:after,.fold:before,.fold:after,.tool:before,.tool:after{content:"";position:absolute;inset:0;pointer-events:none;box-sizing:border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut) - 1px),calc(100% - var(--cut) - 1px) calc(100% + 1px),-1px calc(100% + 1px))}
-.fold:before,.tool:before{mask:var(--mask-step-rim)}.fold:after,.tool:after{mask:var(--mask-step)}
-.msg .bub:before{mask:var(--mask-message-rim)}.msg .bub:after{mask:var(--mask-message)}
-.msg .bub:before,.fold:before,.tool:before{z-index:-1;border:1px solid var(--pl);background:linear-gradient(var(--pb),var(--pb)) var(--at)/var(--bar) 100% no-repeat border-box,linear-gradient(315deg,var(--pl) calc(var(--cut)*.7071 + 1px),transparent calc(var(--cut)*.7071 + 1.3px)) border-box}
-.msg .bub:after,.fold:after,.tool:after{z-index:-2;background:var(--pf)}
-.msg.agent .bub{width:80%;--pb:var(--entity-agent);--pl:var(--chat-agent-rim);--pf:var(--chat-agent-fill)}
+/* As wide as the pane, up to a line one can still read; the user's stay at their side. */
+.msg{--msg-wide:max(80%,min(100% - 24px,820px))}
+.msg .bub{max-width:80%;min-width:0;padding:5px 14px 7px;font-size:var(--size-message);line-height:var(--leading-message-dense);color:var(--text-default);word-break:break-word}
+/* A message, a card that asks: neutral paper, its speaker's edge at one side, the lower right corner cut. The edge and the contour
+   (:before) lie apart from the fill (:after), so a theme may draw the edge with a brush (mask-message-rim, a whole mask value). */
+.msg .bub,.chat-menu{position:relative;isolation:isolate;--cut:var(--cut-message);--bar:3px;--at:left}
+:is(.msg .bub,.chat-menu)::before,:is(.msg .bub,.chat-menu)::after{content:"";position:absolute;inset:0;pointer-events:none;box-sizing:border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut) - 1px),calc(100% - var(--cut) - 1px) calc(100% + 1px),-1px calc(100% + 1px))}
+:is(.msg .bub,.chat-menu)::before{z-index:-1;border:1px solid var(--pl);mask:var(--mask-message-rim);background:linear-gradient(var(--pb),var(--pb)) var(--at)/var(--bar) 100% no-repeat border-box,linear-gradient(315deg,var(--pl) calc(var(--cut)*.7071 + 1px),transparent calc(var(--cut)*.7071 + 1.3px)) border-box}
+:is(.msg .bub,.chat-menu)::after{z-index:-2;background:var(--pf)}
+.msg.agent .bub{width:var(--msg-wide);max-width:none;box-sizing:border-box;--pb:var(--entity-agent);--pl:var(--chat-agent-rim);--pf:var(--chat-agent-fill)}
 .msg.user .bub{--at:right;--pb:var(--entity-user);--pl:var(--chat-user-rim);--pf:var(--chat-user-fill)}
-/* the bar at the right runs into the cut: the diagonal is its colour there */
-.msg.user .bub:before{border-right-color:var(--pb);background:linear-gradient(315deg,transparent calc(var(--cut)*.7071),var(--pb) calc(var(--cut)*.7071) calc(var(--cut)*.7071 + 1.4px),transparent calc(var(--cut)*.7071 + 1.7px)) border-box,linear-gradient(var(--pb),var(--pb)) right/var(--bar) 100% no-repeat border-box}
+/* the edge at the right runs into the cut: the diagonal is its colour there */
+.msg.user .bub::before{border-right-color:var(--pb);background:linear-gradient(315deg,transparent calc(var(--cut)*.7071),var(--pb) calc(var(--cut)*.7071) calc(var(--cut)*.7071 + 1.4px),transparent calc(var(--cut)*.7071 + 1.7px)) border-box,linear-gradient(var(--pb),var(--pb)) right/var(--bar) 100% no-repeat border-box}
+.msg.report.is-failed .bub{--pb:var(--danger)}
+.msg.report.is-blocked .bub{--pb:var(--chat-question);--pl:var(--chat-question-line);--pf:linear-gradient(var(--chat-question-bg),var(--chat-question-bg)),var(--chat-agent-fill)}
 /* Sent, not in the conversation yet: dimmed until the agent takes it; not delivered = danger rim. */
-.msg.user.pending .bub{opacity:.55}
-.msg.user.pending.taken .bub{opacity:.8}
+.msg.user.pending .bub{opacity:.72}
+.msg.user.pending.taken .bub{opacity:.88}
 .msg.user.pending.sending .who .when,.msg.user.pending.queued .who .when{animation:pend-blink 1.4s ease-in-out infinite}
 .msg.user.pending.failed .bub{opacity:1;--pb:var(--danger)}
 .msg.user.pending .pend-fail{color:var(--text-danger);font:var(--size-meta-compact) var(--font-mono);margin:4px 0 6px;overflow-wrap:anywhere}
@@ -45,12 +47,12 @@
 .msg .who .msg-edit{visibility:hidden;margin-left:10px;color:var(--text-link);font:400 var(--size-meta-compact) var(--font-mono);letter-spacing:0;cursor:pointer}
 .msg.user:hover .who .msg-edit{visibility:visible}
 .msg .who .msg-edit:hover{text-decoration:underline}
-.chat-editing{display:flex;gap:8px;padding:4px 14px;font:var(--size-meta-compact) var(--font-mono);color:var(--entity-user);border-top:var(--border-hairline) solid var(--line-default)}
-.chat-editing .sp{flex:1}.chat-editing .lnk{color:var(--text-link);cursor:pointer}.chat-editing .lnk:hover{text-decoration:underline}
+.chat-editing{display:flex;gap:8px;min-height:24px;box-sizing:border-box;padding:2px 12px;font:var(--size-meta-compact) var(--font-mono);color:var(--entity-user);border-top:var(--border-hairline) solid var(--line-default)}
+.chat-editing .sp{flex:1}button.lnk{padding:0;border:0;background:none;color:var(--text-link);font:inherit;letter-spacing:inherit;cursor:pointer}button.lnk:hover{text-decoration:underline}button.lnk:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
 .chat-editing+.chat-input{border-top:0}
 .unsure{max-height:6em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .ask-held{color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono)}
-.msg .who{font-size:var(--size-text);color:var(--pb);margin-bottom:2px}
+.msg .who{white-space:nowrap;font-size:var(--size-text);color:var(--pb);margin-bottom:1px}
 .msg .who .when{color:var(--dim);font:400 var(--size-meta-compact) var(--font-mono);margin-left:10px;letter-spacing:0}
 .msg .who .tag{color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);margin-left:6px;letter-spacing:0;font-weight:400}
 .msg.agent.summary .mdtext{color:var(--text-muted)}
@@ -68,30 +70,26 @@
 .mdtext pre code,.utext .ublock code{background:none;border:0;border-radius:0;padding:0;color:var(--text-default);white-space:pre}
 .mdtext a{color:var(--text-link)}.mdtext table{border-collapse:collapse;margin:.4em 0}.mdtext td,.mdtext th{border:var(--border-hairline) solid var(--line-default);padding:2px 8px}
 .mdtext blockquote{margin:.4em 0;padding-left:10px;border-left:var(--border-bar) solid var(--line-default);color:var(--text-muted)}
-.msg.tools{flex-direction:column;gap:2px;max-width:80%}
-.fold,.tool{--cut:var(--cut-row);--bar:3px;--pb:var(--status-step-default);--pl:var(--chat-tool-rim);--pf:var(--chat-tool-fill);color:var(--dim)}
-.fold.run,.tool.run{--pb:var(--status-step-running)}.fold.err,.tool.err{--pb:var(--status-step-error)}
-.fold{display:flex;gap:10px;align-items:center;min-height:28px;padding:0 12px 0 14px;cursor:pointer;white-space:nowrap;overflow:hidden}
-.fold b{color:var(--text-default);font-size:var(--size-text-dense)}.fold .fd{display:flex;margin-right:8px}.fold .sum,.tool-head .sum{font:var(--size-code-small) var(--font-mono)}.fold .sum{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.fold:hover{color:var(--text-default)}
-.tool-head{display:flex;gap:10px;align-items:center;min-height:26px;padding:0 12px 0 14px;cursor:pointer;white-space:nowrap;overflow:hidden}
-.tool-head b{color:var(--text-default);font-size:var(--size-text-dense)}.tool-head .sum{overflow:hidden;text-overflow:ellipsis;min-width:0}
-/* a step's mark */
-.fold.run .fd{color:var(--status-step-running)}.fold.err .fd{color:var(--status-step-error)}
-.tool-io{margin:0 1px 0 3px;padding:6px 14px;border-top:var(--border-hairline) solid var(--line-default);white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;font-family:var(--font-mono);font-size:var(--size-text-small);color:var(--text-default)}
-.tool-io.out{color:var(--text-code-output)}
+/* Steps: one line a call that unfolds (a row, docs/ui.md), parted by hairlines; the steps of an open group stand under its line. */
+.msg.tools{flex-direction:column;width:var(--msg-wide);background:var(--chat-tool-fill)}
+.step{width:100%;gap:var(--space-2);color:var(--dim);white-space:nowrap}
+.msg .step{min-height:24px}
+.fold+:is(.tool,.steps),.tool+.tool{border-top:var(--border-hairline) solid var(--chat-tool-rim)}
+.step>*{flex:none}
+.step b{color:var(--text-default);font-size:var(--size-text-dense)}
+.step .sum{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;font:var(--size-code-small) var(--font-mono)}
+.step .bad{color:var(--text-danger);font:var(--size-meta-compact) var(--font-mono)}
+.step .when,.step-end{color:var(--dim);font:var(--size-meta-compact) var(--font-mono)}
+.step-end{display:flex;align-items:center;gap:6px}
+.step:hover .sum{color:var(--text-default)}
+.steps{margin-left:var(--space-4)}
+.tool-why{margin:0 var(--space-3) 4px 34px;color:var(--text-danger);font:var(--size-code-small)/var(--leading-dense) var(--font-mono);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.tool-io{margin:0;padding:6px var(--space-3) 6px 34px;border-top:var(--border-hairline) solid var(--line-divider);white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;font-family:var(--font-mono);font-size:var(--size-text-small);color:var(--text-default)}
+.tool-io.out{color:var(--text-code-output)}.tool.err .tool-io.out{color:var(--text-danger)}
 .msg.sys{font-size:var(--size-text-small);color:var(--text-muted);padding:2px 4px}.msg.sys .who{display:inline;font-size:var(--size-label-small);color:var(--text-label);margin-right:6px}
 .chat-note{font-size:var(--size-label);color:var(--text-muted);text-align:center;letter-spacing:var(--tracking-label)}.chat-note.err{color:var(--text-danger)}
-.turn-foot{color:var(--dim);font:var(--size-code-small) var(--font-mono);padding:0 1px;margin-bottom:10px}
-.fold .when,.tool-head .when{margin-left:auto;color:var(--dim);font:var(--size-meta-compact) var(--font-mono);flex:none}
-.tool-head .when+.right{margin-left:8px}
-.compact{max-width:80%;position:relative;border:var(--border-hairline) solid var(--line-divider);border-left:3px solid var(--line-quiet);background:var(--chat-compact-fill)}
-.compact-head{display:flex;align-items:center;gap:10px;min-height:28px;padding:0 12px;cursor:pointer;color:var(--text-accent);font:var(--weight-strong) var(--size-label-small) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
-.compact-head .sub{color:var(--text-muted);font:var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-fine);overflow:hidden;text-overflow:ellipsis;min-width:0}
-.compact-head .when{margin-left:auto;color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);letter-spacing:0}.compact-head .caret{color:var(--text-label)}
-.compact-body{margin:0;padding:6px 14px 12px;border-top:var(--border-hairline) dashed var(--line-quiet);white-space:pre-wrap;word-break:break-word;font:var(--size-code)/var(--leading-code) var(--font-mono);color:var(--text-default);max-height:50vh;overflow:auto}
-.chat-working{color:var(--status-run-working-soft);font-size:var(--size-text);letter-spacing:var(--tracking-meta);padding:0 4px;display:flex;gap:10px;align-items:center;min-height:30px}
-.chat-working .mono{color:var(--text-muted);font:var(--size-code) var(--font-mono)}
+.chat-fault{width:max(80%,min(100% - 24px,820px));text-align:left;letter-spacing:0;overflow-wrap:anywhere}
+.turn-foot{display:flex;align-items:center;gap:5px;color:var(--dim);font:var(--size-meta-compact) var(--font-mono);padding:0 1px;margin-bottom:var(--space-2)}
 /* The "working" glyph: the glitching triangle sprite (60 frames, 15 fps, 4 s loop), drawn via background-position steps. */
 .think{position:relative;display:inline-block;width:28px;height:28px;flex:none;vertical-align:middle;background:var(--glyph-working) 0 0/28px auto no-repeat;animation:think 4s steps(60) infinite;filter:drop-shadow(0 0 4px var(--glow-brand))}
 .think.sm{width:18px;height:18px;background-size:18px auto}
@@ -135,14 +133,14 @@
 .think.sm{animation-name:think-sm,tear-base}
 @keyframes tear-base{0%,100%{transform:none}6%,8%{transform:translateX(-1px)}37%,38%{transform:translateX(1px)}71%,73%{transform:translateX(-1px) skewX(-4deg)}9%,39%,74%{transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
-.chat-menu{margin:2px 0;border:var(--border-hairline) solid var(--chat-question-line);border-left:3px solid var(--chat-question);background:var(--chat-question-bg);padding:var(--space-2) var(--space-3);max-width:80%;display:flex;flex-direction:column;gap:6px}
-.cm-title{color:var(--chat-question);font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);margin-bottom:4px;white-space:pre-wrap}
+.chat-menu{--pb:var(--chat-question);--pl:var(--chat-question-line);--pf:linear-gradient(var(--chat-question-bg),var(--chat-question-bg)),var(--chat-agent-fill);padding:7px 14px 9px;box-sizing:border-box;max-width:max(80%,min(100% - 24px,820px));display:flex;flex-direction:column;gap:6px}
+.cm-opt+.cm-opt{box-shadow:0 -1px var(--line-divider)}
+.cm-title{color:var(--chat-question);font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);white-space:pre-wrap}
 .cm-title>.ui-state{margin-right:6px}
-.cm-foot{display:flex;align-items:center;gap:10px;font:var(--size-meta) var(--font-mono);color:var(--text-muted);margin-top:4px}
+.cm-foot{display:flex;align-items:center;gap:10px;font:var(--size-meta) var(--font-mono);color:var(--text-muted);margin-top:2px}
 .dlgbox.newtab{display:flex;flex-direction:column;gap:var(--space-2);width:min(560px,92vw)}
 /* Headless Claude: questions as cards (AskCard), the reply being written, model menu. */
-.chat-menu.ask{max-width:min(860px,92%)}
-.ask-q{display:flex;flex-direction:column;gap:5px;margin-bottom:6px}
+.ask-q{display:flex;flex-direction:column;gap:5px}
 .ask-qt{font:var(--size-message-reading)/var(--leading-field) var(--font-text);color:var(--text-default);margin-bottom:2px}
 .ask-tag{font:var(--weight-strong) var(--size-label-tiny) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-highlight);margin-right:8px}
 .ask-head{font:var(--size-text) var(--font-text);color:var(--text-default)}
@@ -150,19 +148,28 @@
 .ask-plan{max-height:46vh;overflow:auto;border-left:var(--border-bar) solid var(--line-accent);padding-left:10px}
 .ask-own{background:var(--surface-well-strong);border:var(--border-hairline) solid var(--line-field);color:var(--text-default);font:var(--size-text-dense) var(--font-text);padding:5px 8px;outline:none}
 .ask-own:focus{border-color:var(--focus-field-attention)}
-.chat-menu.signin{border-color:var(--line-quiet);border-left-color:var(--line-accent)}
+.chat-menu.signin{--pb:var(--line-accent);--pl:var(--line-quiet)}
 .signin-link{font:var(--size-code-small) var(--font-mono);color:var(--text-muted);word-break:break-all;max-height:3.6em;overflow:hidden}
 .signin-link a{color:var(--text-link)}
 .dlgbox.signin-box{width:min(620px,92vw)}
-.msg.agent.live .bub{opacity:.85}
-.msg.agent.live .when{color:var(--status-run-working-soft)}
+.msg.agent.live .when{color:var(--text-muted)}
 
-.model-pop{position:absolute;right:12px;top:38px;min-width:320px;max-height:50vh;z-index:30}
+.model-pop{position:absolute;right:12px;top:33px;min-width:320px;max-height:50vh;z-index:30}
 .model-pop .slash-it{grid-template-columns:auto 1fr}
 .model-pop .micro{padding:var(--space-2)}
 .chat-blocked{margin:4px 0;padding:6px 10px;border:var(--border-hairline) solid var(--status-run-blocked);color:var(--text-warning);font-size:var(--size-text);letter-spacing:var(--tracking-label);cursor:pointer;background:var(--chat-blocked-bg)}
-.chat-input{display:flex;gap:8px;align-items:flex-start;padding:6px 12px 8px 14px;border-top:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 100% 0 0 0/var(--rule-bar-width) 0 0 0/calc(var(--rule-bar-width) / 2) 0 0 0 stretch}
-.chat-prompt{color:var(--chat-prompt);font-weight:var(--weight-heavy);padding-top:4px}
+/* Over the input: what the run does now and whom the next message goes to, then the keys. Its height never changes, so nothing above it moves. */
+.chat-state{display:flex;align-items:center;gap:var(--space-3);height:24px;min-width:0;padding:0 var(--space-3);overflow:hidden;white-space:nowrap;border-top:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 100% 0 0 0/var(--rule-bar-width) 0 0 0/calc(var(--rule-bar-width) / 2) 0 0 0 stretch;color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono)}
+.chat-state b{color:var(--text-label);font-weight:var(--weight-medium)}
+.cs-st,.cs-to{display:flex;align-items:center;gap:6px;min-width:0}
+.cs-st{flex:0 0 auto;max-width:65%}
+.cs-st b{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--text-default);font:var(--weight-strong) var(--size-label) var(--font-text)}
+.chat-state.is-blocked .cs-st b{color:var(--text-warning)}
+.cs-to{flex:0 1 auto}.cs-to>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cs-keys{flex:1 1000 0;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.cli-status{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;color:var(--text-warning)}
+.chat-input{display:flex;gap:8px;align-items:flex-start;padding:5px 10px 7px 12px;border-top:var(--border-hairline) solid var(--line-divider)}
+.chat-prompt{color:var(--chat-prompt);padding-top:7px}
 /* Image thumbnails (sent and pending): same-size rounded tiles, cropped to fill, like the Claude client. */
 .thumb{display:block;width:96px;height:96px;object-fit:cover;border-radius:var(--radius-media);border:var(--border-hairline) solid var(--chat-thumb-line);background:var(--surface-media);cursor:zoom-in;transition:border-color .15s,filter .15s}
 .thumb:hover{border-color:var(--accent-primary);filter:brightness(1.08)}
@@ -197,13 +204,13 @@
 .fchip .x:hover{background:var(--danger);border-color:var(--danger);color:var(--text-on-danger)}
 .chat-attach{flex:none;width:24px;height:24px;margin-top:3px;border:var(--border-hairline) solid var(--chat-chip-line);border-radius:var(--radius-block);background:transparent;color:var(--text-accent);font:var(--weight-strong) var(--size-glyph)/1 var(--font-text);cursor:pointer;padding:0 0 2px;transition:border-color .12s,background .12s}
 .chat-attach:hover{border-color:var(--accent-primary);background:var(--interactive-hover-bg)}
-.chat-drop{position:absolute;inset:34px 0 0;z-index:5;display:flex;align-items:center;justify-content:center;border:var(--border-bar) dashed var(--accent-primary);background:var(--overlay-drop);color:var(--text-accent);font:var(--weight-strong) var(--size-glyph) var(--font-display);letter-spacing:var(--tracking-wide);pointer-events:none}
+.chat-drop{position:absolute;inset:32px 0 0;z-index:5;display:flex;align-items:center;justify-content:center;border:var(--border-bar) dashed var(--accent-primary);background:var(--overlay-drop);color:var(--text-accent);font:var(--weight-strong) var(--size-glyph) var(--font-display);letter-spacing:var(--tracking-wide);pointer-events:none}
 .veil.zoom{cursor:zoom-out;background:var(--overlay-scrim-strong);display:flex;align-items:center;justify-content:center;z-index:50}
 .veil.zoom img{max-width:94%;max-height:94%;border:var(--border-hairline) solid var(--line-accent);box-shadow:0 0 30px var(--glow-media)}
 .chat-chip{flex:none;margin-top:3px;padding:0 8px;border:var(--border-hairline) solid var(--line-highlight);color:var(--text-highlight);font-size:var(--size-label);letter-spacing:var(--tracking-label);line-height:20px}
 .chat-field{flex:1;position:relative;min-width:0}
 /* The field's paper and frame (composer-field; none where the theme draws no field): under the draft and its mirror. */
-.chat-field:before{content:"";position:absolute;inset:-3px -10px -3px -10px;z-index:0;pointer-events:none;background:var(--composer-field)}
+.chat-field:before{content:"";position:absolute;inset:-3px -6px;z-index:0;pointer-events:none;background:var(--composer-field)}
 .chat-send{margin-top:1px}
 /* The ghost text is decoration: clicks fall through to the textarea (caret placement); only the TAB badge takes it. */
 .chat-field .ghost{position:absolute;z-index:2;left:0;top:4px;right:0;color:var(--text-placeholder);font-size:var(--size-message-reading);line-height:var(--leading-field);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;font-family:var(--font-text)}
@@ -221,9 +228,6 @@
 .slash-hint .sa.want{color:var(--text-highlight);animation:pulse 1.2s infinite alternate}
 .slash-hint .sk{font:var(--size-meta-compact) var(--font-mono);color:var(--text-muted);white-space:nowrap}.slash-hint .sk.skill{color:var(--entity-skill)}.slash-hint .sk.command{color:var(--entity-command)}
 .slash-hint .sd{font:var(--size-text-small) var(--font-text);color:var(--text-default);opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.chat-hints{display:flex;gap:12px;padding:3px 14px 6px;font:var(--size-meta) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-fine)}
-.chat-hints b{color:var(--text-label);font-weight:var(--weight-medium)}
-.chat-hints .cli-status{color:var(--text-warning)}
 .chat-panel{padding:4px 14px 8px;border-top:var(--border-hairline) dashed var(--line-default);font:var(--size-code-small)/var(--leading-code) var(--font-mono);color:var(--text-muted);max-height:30vh;overflow:auto;white-space:nowrap}
 .chat-panel div{overflow:hidden;text-overflow:ellipsis}
 .chat-input textarea{position:relative;z-index:1;display:block;width:100%;resize:none;background:transparent;border:0;outline:0;color:var(--text-default);font:inherit;font-size:var(--size-message);line-height:var(--leading-field);padding:4px 0;min-height:24px;max-height:180px;scrollbar-width:none}
