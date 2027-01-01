@@ -84,20 +84,26 @@ button.lo-hd,.lo-hd.is-click{cursor:pointer}
 .hf-open::after{content:"";position:absolute;inset:0}
 .hf-open:focus-visible::after{outline:1px solid var(--focus-ring);outline-offset:-2px}
 .ui-row.sel>.hf-open{color:inherit;font-weight:var(--weight-strong)}
-/* One line of whole tags: what does not fit wraps out of sight, never half a tag. The 3px around is the focus ring's. */
-.hf-tags{position:relative;display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px 4px;flex:0 1 auto;min-width:0;max-width:50%;height:26px;box-sizing:border-box;padding:3px;margin:-3px;overflow:hidden}
+/* Whole tags, every one in sight: what does not fit takes a second line. The 3px around is the focus ring's. */
+.hf-tags{position:relative;display:flex;flex-wrap:wrap;align-content:flex-start;gap:4px;flex:0 1 auto;min-width:0;max-width:50%;box-sizing:border-box;padding:3px;margin:-3px;overflow:hidden}
 .hf-when,.hf-size{flex:none;text-align:right;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
 .hf-size{min-width:48px}
 .eq .hdesc{margin:0}
 .eq .hf:not(.has-about){flex-wrap:nowrap}
-/* On one line the name stays whole longest: the time goes first, then the day. The large factor keeps even a part of a pixel off the name. */
+/* On one line the name stays whole longest: the date goes first, whole: it wraps out of sight. The large factor keeps even a part of a pixel off the name. */
 .eq .hf:not(.has-about)>.hf-open{flex:1 1 auto}
-.eq .hf:not(.has-about)>.hf-when{flex:0 1000000 auto;min-width:0;height:1lh;overflow:hidden;white-space:normal}
+.eq .hf:not(.has-about)>.hf-when{flex:0 1000000 auto;min-width:0;display:flex;flex-wrap:wrap;justify-content:flex-end;height:1lh;overflow:hidden}
+.eq .hf:not(.has-about)>.hf-when::before{content:"";width:0;height:1lh}
 .eq .hf.has-about{padding-block:3px}
 .eq .hf.has-about>.hf-size{order:1}
 .eq .hf.has-about>.hdesc{order:2;flex:1 0 calc(100% - 110px)}
 .eq .hf.has-about>.hf-when{order:3}
 .hnone{margin:10px 0;text-align:center;color:var(--text-muted);font-size:var(--size-text-small)}
+/* Several tags take all the room that the name leaves. */
+@container lo (min-width:1200px){
+  .eq .hf.has-about:has(.hf-tags>:nth-child(2))>.hf-open{flex:0 1 auto;max-width:calc(100% - 172px)}
+  .eq .hf.has-about>.hf-tags:has(>:nth-child(2)){flex:1 1 0;min-width:112px;max-width:none;justify-content:flex-end}
+}
 /* A narrow window: the groups are a list, a file is a line. */
 @container lo (max-width:1199px){
   .eq-half:not(.is-stacked){flex-direction:column;gap:var(--space-2)}
