@@ -258,17 +258,16 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
         {p.modeToggle}
         <Show when={p.machines.length > 1} fallback={<span class="micro">{wording.loadoutSync.needTwo}</span>}>
           <div class="hs-pair">
-            <select class="ui-field asel" value={pair()?.[0] ?? ""} onChange={(e) => { const r = pair()?.[1] ?? ""; const l = e.currentTarget.value; setPair([l, l === r ? pair()?.[0] ?? r : r]); }}>
+            <select class="ui-field asel" title={leftName()} value={pair()?.[0] ?? ""} onChange={(e) => { const r = pair()?.[1] ?? ""; const l = e.currentTarget.value; setPair([l, l === r ? pair()?.[0] ?? r : r]); }}>
               <For each={p.machines}>{(m) => <option value={m.id} selected={m.id === pair()?.[0]}>{m.name.toUpperCase()}</option>}</For>
             </select>
             <IconButton label="swap sides" title="swap sides" onClick={() => { const pr = pair(); if (pr) setPair([pr[1], pr[0]]); }}><Icon name="action.swap" /></IconButton>
-            <select class="ui-field asel" value={pair()?.[1] ?? ""} onChange={(e) => { const l = pair()?.[0] ?? ""; const r = e.currentTarget.value; setPair([r === l ? pair()?.[1] ?? l : l, r]); }}>
+            <select class="ui-field asel" title={rightName()} value={pair()?.[1] ?? ""} onChange={(e) => { const l = pair()?.[0] ?? ""; const r = e.currentTarget.value; setPair([r === l ? pair()?.[1] ?? l : l, r]); }}>
               <For each={p.machines}>{(m) => <option value={m.id} selected={m.id === pair()?.[1]}>{m.name.toUpperCase()}</option>}</For>
             </select>
           </div>
         </Show>
         <input class="ui-field arc-q hs-q" placeholder="search: name, kind…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
-        <span class="sp" />
         <Show when={notice()}>{(m) => <Outcome of={m()} />}</Show>
         <span class="hs-do">
         <Button disabled={data.loading} onClick={() => { setPicked({}); refetch(); }} icon={<Icon name="action.refresh" />}>{wording.loadout.scan}</Button>
