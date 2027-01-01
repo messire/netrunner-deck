@@ -1478,7 +1478,7 @@ await run("reply-main", { storage: { "deck.selectedPane": "deck-server/try|w1:p3
   await t.page.locator('.run-acts button[aria-label="REPLY: Экспорт CSV"]').first().click(); await t.settle();
   await typeIn(t, "to the run");
   // Another chat and back: words and quote are still there, and not in the other one.
-  await t.page.locator('.msg:has(button[aria-label="REPLY: Экспорт CSV"]) .run-acts button:text-is("OPEN RUN")').first().click(); await t.settle();
+  await t.page.locator('.msg:has(button[aria-label="REPLY: Экспорт CSV"]) .run-acts button:has(:text-is("OPEN RUN"))').first().click(); await t.settle();
   const other = [await t.page.inputValue(INPUT), await t.live(BAR)];
   await t.page.locator(".nav-b:has-text(\"BACK\")").click(); await t.settle();
   check("another tab and back: words and quote stay with their chat", JSON.stringify(other) === '["",0]' && (await t.page.inputValue(INPUT)) === "to the run" && (await t.live(BAR)) === 1, JSON.stringify(other));
@@ -1549,7 +1549,7 @@ await run("reply-keyboard", { storage: CHAT, query: "?history=gap" }, async (t) 
 await run("reply-closed", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=reports" }, async (t) => {
   await t.page.locator('.run-acts button[aria-label="REPLY: Экспорт CSV"]').first().click(); await t.settle();
   await typeIn(t, "to the run");
-  await t.page.locator('.run-acts:has(button[aria-label="REPLY: Экспорт CSV"]) button:text-is("CLOSE RUN")').first().click(); await t.settle(1500);
+  await t.page.locator('.run-acts:has(button[aria-label="REPLY: Экспорт CSV"]) button:has(:text-is("CLOSE RUN"))').first().click(); await t.settle(1500);
   await t.page.click(INPUT); await t.page.keyboard.press("Enter"); await t.settle();
   check("MAIN: the run was closed meanwhile: nothing goes anywhere, the answer stays with the reason", (await sent(t)).length === 0 && (await t.page.evaluate(() => window.__deckReplies.length)) === 0 && (await t.live(`${BAR} .re`)) === 1 && (await t.page.inputValue(INPUT)) === "to the run");
 });
@@ -1684,7 +1684,7 @@ await run("late-headless", { storage: { "deck.selectedPane": "deck-server/try|w1
 
 await run("late-stop", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=reports", init: holding('(cmd, a) => cmd === "agent_call" && a.method === "run_close"') }, async (t) => {
   await t.settle(1500);
-  const close = '.run-acts button:text-is("CLOSE RUN")', ask = ".dlgbox", tabs = await t.page.locator(".tabs .tab:not(.add)").allInnerTexts();
+  const close = '.run-acts button:has(:text-is("CLOSE RUN"))', ask = ".dlgbox", tabs = await t.page.locator(".tabs .tab:not(.add)").allInnerTexts();
   const lead = await t.page.locator(".tabs .tab.on, .tabs .tab.sel, .tabs .tab[aria-selected=true]").first().innerText();
   const next = tabs.find((x) => x !== lead).toUpperCase();
   await t.page.locator(close).first().click(); await t.settle();
