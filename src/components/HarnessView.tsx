@@ -78,12 +78,20 @@ export default function HarnessView(p: Props) {
   // The area in the middle; until one is picked, the first PERSONAL (or whatever comes first).
   const [areaKey, setAreaKey] = createSignal<string | null>(null);
   const filtering = () => !!query().trim() || tags().size > 0;
-  const [current, setCurrentRaw] = createSignal<{ server: string; item: HarnessItem } | null>(null);
+  const [current, setCurrentRaw] = createSignal<{ server: string; item: HarnessItem; area: string } | null>(null);
   // Reading: in a narrow window the file stands where its area was; the way back returns to its row.
   const [reading, setReading] = createSignal(false);
   let back!: HTMLDivElement, board!: HTMLDivElement;
-  const setCurrent = (server: string, item: HarnessItem) => { setCurrentRaw({ server, item }); setReading(true); back.querySelector("button")?.focus(); };
-  const goBack = () => { setReading(false); const path = item()?.path; [...board.querySelectorAll<HTMLElement>(".hf")].find((x) => x.dataset.path === path)?.querySelector("button")?.focus(); };
+  const setCurrent = (server: string, item: HarnessItem, area: string) => { setCurrentRaw({ server, item, area }); setReading(true); back.querySelector("button")?.focus(); };
+  /** Back to the row it was opened from: two nodes may have the same path. */
+  const goBack = () => {
+    const c = current();
+    setReading(false);
+    if (!c) return;
+    if (!filtering()) setAreaKey(c.area);
+    const of = [...board.querySelectorAll<HTMLElement>(".eq")].find((x) => x.dataset.area === c.area);
+    ([...of?.querySelectorAll<HTMLElement>(".hf") ?? []].find((x) => x.dataset.path === c.item.path) ?? of ?? board).querySelector("button")?.focus();
+  };
   const item = () => current()?.item ?? null;
   const [ask, setAsk] = createSignal<{ title: string; value: string; ok: (v: string) => void } | null>(null);
 
@@ -142,6 +150,8 @@ export default function HarnessView(p: Props) {
     else board.scrollTop = 0;
   };
   const areaOf = (server: string, it: HarnessItem) => p.sources.find((s) => s.id === server)?.data?.find((r) => r.items.some((x) => x.path === it.path));
+  /** Where the way back leads: the file's own area, with its node where there are several. */
+  const backTo = () => { const c = current(), r = c && areaOf(c.server, c.item); return r ? `${r.name}${p.sources.length > 1 ? ` · ${nodeOf(c!.server)}` : ""}` : lexicon.sections.loadout; };
   const nodeOf = (server: string) => (p.sources.find((s) => s.id === server)?.name ?? "").toUpperCase();
 
   // A repository is put into a group from its plate, or dragged onto the group's name.
@@ -151,7 +161,7 @@ export default function HarnessView(p: Props) {
   const Area = (q: { r: HarnessRepo; src: Source<HarnessRepo[]> }) => {
     const key = () => keyOf(q.src.id, q.r.key);
     return (
-      <Row class={`lo-area${q.r.personal ? " personal" : ""}`} selected={area()?.key === key()} name={<span class="lo-an">{q.r.name}</span>} meta={q.r.exists ? q.r.items.length : "—"} title={`${q.r.name}\n${q.r.root}${q.r.exists ? "" : "\nCHECKOUT MISSING"}`}
+      <Row class={`lo-area${q.r.personal ? " personal" : ""}`} selected={!filtering() && area()?.key === key()} name={<span class="lo-an">{q.r.name}</span>} meta={q.r.exists ? q.r.items.length : "—"} title={`${q.r.name}\n${q.r.root}${q.r.exists ? "" : "\nCHECKOUT MISSING"}`}
         mark={q.r.exists ? undefined : <span class="lo-miss"><StateIcon state="warning" /></span>} onClick={() => showArea(key())}
         onContextMenu={(e) => { if (q.r.personal && p.onPersonalMenu) { e.preventDefault(); p.onPersonalMenu(q.src.id, e); } }}
         draggable={!q.r.personal} onDragStart={(e) => { setDragging(q.r.key); e.dataTransfer?.setData("text/plain", q.r.key); }} onDragEnd={() => { setDragging(null); setOver(null); }} />
@@ -178,7 +188,7 @@ export default function HarnessView(p: Props) {
     return (
       <Equipment area={a().r} full={full()} node={a().src.name.toUpperCase()} id={q.of} hit={filtering()}
         isOpen={(k) => filtering() || !kindShut()[`${q.of}::${k}`]} onFold={(k) => setKindShut((s) => ({ ...s, [`${q.of}::${k}`]: !s[`${q.of}::${k}`] }))}
-        isPicked={(it) => current()?.server === a().src.id && item()?.path === it.path} onPick={(it) => setCurrent(a().src.id, it)}
+        isPicked={(it) => current()?.server === a().src.id && item()?.path === it.path} onPick={(it) => setCurrent(a().src.id, it, q.of)}
         tags={tags()} onTag={toggleTag} onMenu={a().r.personal && p.onPersonalMenu ? (e, it) => p.onPersonalMenu!(a().src.id, e, it) : undefined}
         classifying={classifying().has(a().r.key)} onClassify={a().src.remote ? undefined : () => classify(a().src.id, full())}
         group={a().r.personal ? undefined : (
@@ -250,7 +260,7 @@ export default function HarnessView(p: Props) {
         </div>
         <div class="hgrip" title="drag to resize · double-click resets" onPointerDown={startSplitDrag} onDblClick={resetSplit} />
         <div class="hview">
-          <div class="lo-back" ref={back}><Button size="compact" icon={<Icon name="action.left" />} onClick={goBack}>{area()?.r.name ?? lexicon.sections.loadout}</Button></div>
+          <div class="lo-back" ref={back}><Button size="compact" icon={<Icon name="action.left" />} onClick={goBack}>{backTo()}</Button></div>
           <Show when={item()} fallback={<div class="arc-empty">PICK A FILE</div>}>
             {(it) => (
               <>
