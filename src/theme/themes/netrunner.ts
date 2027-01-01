@@ -15,7 +15,7 @@ import { DECK_PAGE, DECK_TYPE, NO_BRUSH } from "../shared";
 
 const hex = {
   "red-500": "#FF2B4A", "red-300": "#FF6B7A", "red-250": "#FF7387", "crimson-600": "#C0132A",
-  "red-600": "#E0183A", "crimson-650": "#9A0F28", "crimson-700": "#8A0E22", "ember-500": "#C0132A", "ember-800": "#5A0C1C",
+  "red-550": "#EE2743", "red-600": "#E0183A", "crimson-650": "#9A0F28", "crimson-700": "#8A0E22", "ember-500": "#C0132A", "ember-800": "#5A0C1C",
   "wine-500": "#960E2C", "wine-600": "#820E2C", "wine-700": "#6E0C26", "green-900": "#0F2219", "green-850": "#143323", "yellow-900": "#211D0C", "yellow-850": "#2E290E",
   "crimson-850": "#7A3A4A", "crimson-900": "#4A1020", "crimson-920": "#3A1422",
   "crimson-950": "#2A0F1C", "cyan-400": "#67E0E3", "cyan-200": "#9BE8EA", "cyan-100": "#BFFCFD",
@@ -403,7 +403,7 @@ const tree: TreePlates = {
   "worktree-fill": grad(a("wine-500", ".78"), a("wine-700", ".62")),
   "worktree-hover": grad(a("ember-500", ".85"), a("wine-600", ".7")),
   "run-hover": grad(a("ember-500", ".4"), a("ember-800", ".25")),
-  "run-chosen": grad(p("red-600"), p("crimson-650")),
+  "run-chosen": grad(p("red-500"), p("red-550")),
   "new-run-line": a("teal-500", ".6"),
   "new-run-fill": a("ink-940", ".6"),
   "new-run-hover": a("cyan-400", ".08"),

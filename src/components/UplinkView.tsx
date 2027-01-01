@@ -52,8 +52,8 @@ export default function UplinkView(p: Props) {
         <input class="ui-field arc-q" placeholder="filter: repo, branch, #PR, words from a title…" value={query()} onInput={(e) => search(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={shown().length}>
-          <Button size="compact" variant="quiet" icon={<FoldIcon open={false} />} disabled={shown().every((k) => folded().has(k))} title={wording.uplink.foldHint} onClick={() => setFolded(withAll(folded(), shown(), true))}>{wording.uplink.fold}</Button>
-          <Button size="compact" variant="quiet" icon={<FoldIcon open />} disabled={!shown().some((k) => folded().has(k))} title={wording.uplink.unfoldHint} onClick={() => setFolded(withAll(folded(), shown(), false))}>{wording.uplink.unfold}</Button>
+          <Button size="compact" variant="quiet" icon={<FoldIcon open={false} />} aria-disabled={shown().every((k) => folded().has(k)) || undefined} title={wording.uplink.foldHint} onClick={() => setFolded(withAll(folded(), shown(), true))}>{wording.uplink.fold}</Button>
+          <Button size="compact" variant="quiet" icon={<FoldIcon open />} aria-disabled={!shown().some((k) => folded().has(k)) || undefined} title={wording.uplink.unfoldHint} onClick={() => setFolded(withAll(folded(), shown(), false))}>{wording.uplink.unfold}</Button>
         </Show>
         <Button onClick={p.onRefresh} icon={<Icon name="action.refresh" />}>{lexicon.verbs.refresh}</Button>
       </div>

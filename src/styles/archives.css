@@ -57,12 +57,13 @@ button.agrp-t:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1
 /* The repository's card has a thick corner at each end, the worktree's name lies on a slanted tab (a theme without cards has neither). */
 .arp{cursor:grab;background:linear-gradient(var(--card-line) 0 0) 0 0/40px 3px no-repeat,linear-gradient(var(--card-line) 0 0) 0 0/3px 100% no-repeat,linear-gradient(var(--card-line) 0 0) calc(100% - var(--card-cut)) 100%/40px 2px no-repeat}
 .arp .nm,.awt .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;letter-spacing:var(--tracking-label)}
-.arp>.nm{flex:0 1 auto;max-width:40%;color:var(--entity-repo);font:var(--weight-strong) var(--size-name-large) var(--font-display);text-transform:var(--case-display)}
+.arp>.nm{flex:0 1 auto;max-width:70%;color:var(--entity-repo);font:var(--weight-strong) var(--size-name-large) var(--font-display);text-transform:var(--case-display)}
 .arp.drag{opacity:.5}
 .awt-tab{flex:none;display:flex;align-items:center;gap:var(--space-2);min-width:0;max-width:62%;height:22px;padding:0 calc(var(--panel-title-slant) + 4px) 0 4px;
   background:linear-gradient(90deg,var(--card-line),color-mix(in srgb,var(--card-line) 45%,transparent));clip-path:polygon(0 0,calc(100% - var(--panel-title-slant)) 0,100% 100%,0 100%)}
 .awt .nm{color:var(--entity-worktree);font:var(--weight-strong) var(--size-name) var(--font-display)}
-.awt-path{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted)}
+/* The path gives way first, all of it, before a name loses a letter */
+.awt-path{flex:0 9999 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted)}
 /* Run */
 .ss.as{align-items:start;margin:0 0 var(--row-tree-gap);padding:4px 10px;white-space:nowrap}
 .arc-node>.ss.as{margin:0;padding-left:0;grid-template-columns:var(--arc-slot) var(--ac-cols)}

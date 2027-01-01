@@ -423,7 +423,7 @@ describe("the run tree as framed plates (#259)", () => {
   it("its stylesheet touches no other family and uses every value", () => {
     const css = readFileSync(new URL("../styles/tree-plates.css", import.meta.url), "utf8").replace(/\/\*[^]*?\*\//g, "");
     const rules = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].map((m) => m[1].trim()).filter((s) => !/^(from|to|@keyframes)/.test(s));
-    expect(rules.filter((s) => !/\.is-plates |\.tree-lg/.test(s))).toEqual([]);
+    expect(rules.filter((s) => !/\.is-plates\b|\.tree-lg/.test(s))).toEqual([]);
     expect(TREE_PLATE_VARS.filter((n) => !css.includes(`var(--tree-${n})`))).toEqual([]);
   });
 });

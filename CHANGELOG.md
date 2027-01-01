@@ -3,6 +3,10 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- Netrunner has its own look back: runs are marked by cut squares instead of rings and arrows, REPOSITORIES stands in framed plates and ledges again, dialogs have one ruby for bar and contour, and the words, keys and signs in buttons are level (#256, #257, #259).
+- From a worker's chat ↩ MAIN goes back to the MAIN that leads it in one press (#258).
+- LOADOUT is a list with a line for each file under one heading. Tags are a filter that opens, and a file opens beside the list and can be closed (#260).
+- UPLINK: each pull folds, or all at once (#261). ARCHIVES shows its levels again: group, repository, worktree, run (#262). TELEMETRY: the period is picked in a calendar (#263).
 - The whole interface is redrawn in its five looks: Netrunner as a HUD, Classic as a compact IDE, Zen in ink. More fits into the same window (runs, usage, bots, LOADOUT, archives); the text of chat and terminal keeps its size. Every state has its own sign, so colour is never alone (#232–#244).
 - The title bar keeps room for the window's buttons and a place to drag; sections without room go into a menu (#216). Errors and events come as up to three notices that merge, wait while you read them and never cover the composer (#238).
 - IDENTITIES stands and is numbered in the order of AUTO-SWITCH → ORDER of the node shown, from the start and at once after a change; the active identity keeps its place (#254).

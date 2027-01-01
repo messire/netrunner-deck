@@ -29,6 +29,17 @@
 .rv-repos.is-plates .row.srv .car .ui-icon{display:none}
 .rv-repos.is-plates .row.srv .car::before,.rv-repos.is-plates .ss .tg::before{content:"";width:6px;height:6px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%);transition:transform .15s}
 .rv-repos.is-plates .row.srv .car[aria-expanded=true]::before,.rv-repos.is-plates .ss .tg:has(.is-open)::before{transform:rotate(90deg)}
+/* What waits for the user stands over the tree in an amber frame, its rows framed as a server is, behind the same slab */
+.pin.is-plates{margin-bottom:8px;padding:2px 0;border:var(--border-hairline) solid var(--status-run-blocked);background:var(--warning-bg)}
+.pin.is-plates .pl{padding:3px 8px 2px;font:var(--size-caption) var(--font-mono);letter-spacing:2px}
+.pin.is-plates .row{--bc:var(--line-frame);--bf:var(--tree-plate);gap:8px;min-height:32px;margin:6px 0 6px 16px;padding:4px 8px}
+.pin.is-plates .row::before{border:1px solid var(--bc);background:linear-gradient(135deg,var(--bc) calc(var(--tree-cut-card) * .7071),transparent calc(var(--tree-cut-card) * .7071 + .3px)) border-box,var(--bf);clip-path:polygon(var(--tree-cut-card) 0,100% 0,100% 100%,0 100%,0 var(--tree-cut-card))}
+.pin.is-plates .row::after{content:"";left:-15px;top:5px;width:8px;height:calc(100% - 10px);background:var(--tree-server-tab);clip-path:polygon(0 0,100% 25%,100% 100%,0 75%)}
+.pin.is-plates .row:hover{--bc:var(--line-frame-hover);--bf:var(--tree-run-hover)}
+.pin.is-plates .row.sel{--bc:var(--line-selected);--bf:var(--tree-run-chosen)}
+.side .pin.is-plates .row>.rn{height:auto;padding-block:0;color:var(--entity-session);font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tree-tracking);text-transform:var(--case-display);text-box:normal}
+.side .pin.is-plates .row.sel>:is(.rn,.kd),.pin.is-plates .row.sel .path{color:var(--text-on-selected)}
+.pin.is-plates .kd{flex:none;font:var(--size-caption-tiny) var(--font-mono);letter-spacing:var(--tree-tracking);color:var(--text-muted)}
 /* A repository: a frame cut at two corners, a thick bracket on each, a broken line above and below */
 .rv-repos.is-plates .rp+.rp,.rv-repos.is-plates .rp+.wt-grp{margin-top:0}
 .rv-repos.is-plates .rp-hd{--tp-gap:10px;--bc:var(--tree-repo-line);--ac:var(--tree-repo-bracket);gap:var(--tp-gap);margin:14px 0 12px;padding:10px 14px 10px 18px}

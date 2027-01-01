@@ -31,8 +31,8 @@
 .tm-days td.in button{--cal-line:transparent;color:var(--choice-ink)}
 .tm-days td:not(.from,.to) button:hover:not([aria-disabled=true]){--cal-line:var(--choice-line);--cal-fill:var(--row-fill-hover)}
 .tm-days td:is(.from,.to) button{--cal-line:var(--choice-line);--cal-fill:var(--choice-line);color:var(--text-on-solid);font-weight:var(--weight-strong)}
-.tm-days td:is(.from,.to) button::before{mask:var(--mask-mark) center/100% 100% no-repeat}
-.tm-days td.next:is(.from,.to) button{--cal-fill:color-mix(in srgb,var(--choice-line) 30%,var(--surface-panel));color:var(--choice-ink)}
+.tm-days td:is(.from,.to):not(.next) button::before{mask:var(--mask-mark) center/100% 100% no-repeat}
+.tm-days td.next:is(.from,.to) button{--cal-line:var(--choice-ink);--cal-fill:color-mix(in srgb,var(--choice-line) 30%,var(--surface-panel));color:var(--choice-ink)}
 .tm-days button[aria-disabled=true]{color:var(--text-muted);opacity:var(--opacity-disabled);cursor:default}
 /* Today: a mark in the corner of its cell, or the theme's stroke under the figure */
 .tm-days td.now button::after{content:"";position:absolute;inset:2px 1px;background:linear-gradient(45deg,transparent 50%,var(--line-brand) 50%) right top/var(--cal-cut) var(--cal-cut) no-repeat,var(--stroke-active) center bottom 3px/16px var(--stroke-active-height) no-repeat}

@@ -402,7 +402,7 @@ export default function Sidebar(p: Props) {
 
       {/* ORCHESTRATORS lists what waits in each MAIN card instead. */}
       <Reveal when={waits().length > 0 && shownView() === "repositories"}>
-        <div class="pin">
+        <div class="pin" classList={{ "is-plates": plates() && shownView() === "repositories" }} style={treePlates()}>
           <div class="pl"><span>{wording.sidebar.waiting(waits().length)}</span><span>F2</span></div>
           <Rows each={waits()}>
             {(w) => {
@@ -414,6 +414,7 @@ export default function Sidebar(p: Props) {
                      onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, w().session.pane); }}>
                   <RunMark state="input" />
                   <button type="button" class="nm rn" aria-label={spoken(about())} {...tip.handlers(about)}><span class="path">{w().path.slice(0, at())}</span>{w().path.slice(at())}</button>
+                  <Show when={plates() && shownView() === "repositories"}><span class="kd" aria-hidden="true">{kindTag(w().session.agentKind)}</span></Show>
                 </div>
               );
             }}
