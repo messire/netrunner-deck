@@ -1,5 +1,7 @@
 import type { JSX } from "solid-js";
 import Reveal from "../components/Reveal";
+import { FoldIcon, StateIcon } from "./Icon";
+import { LINK_STATE, type ServerLink } from "./states";
 
 /**
  * Where a server section stands.
@@ -10,11 +12,8 @@ import Reveal from "../components/Reveal";
  */
 export type ServerSectionVariant = "tree" | "view";
 
-/** The link's state, as the pip at the left of the name shows it. */
-export type ServerLink = "ok" | "wait" | "bad";
-
 /**
- * One server's fold in a list of servers: the header row (fold arrow, link pip, name,
+ * One server's fold in a list of servers: the header row (fold arrow, link mark, name,
  * marks, count) and the body that folds under it. Where the fold state lives, and what a
  * click does besides folding (fold all with a modifier), is the caller's.
  */
@@ -36,9 +35,9 @@ export function ServerSection(p: {
   const tree = p.variant === "tree";
   return (
     <div class={`srv-sec ${tree ? "" : "view-sec "}${p.down ? "down" : ""}`}>
-      <div class="row srv" title={p.title} onClick={(e) => p.onFold(e)}>
-        <button class="car cy" aria-expanded={!p.folded} title={p.folded ? "expand" : "collapse"} onClick={(e) => { e.stopPropagation(); p.onFold(e); }}>{p.folded ? "▸" : "▾"}</button>
-        <span class={`dot ${p.link}`} aria-hidden="true" />
+      <div class={p.down ? "row srv ui-row is-error" : "row srv ui-row"} title={p.title} onClick={(e) => p.onFold(e)}>
+        <button class="car cy" aria-expanded={!p.folded} title={p.folded ? "expand" : "collapse"} onClick={(e) => { e.stopPropagation(); p.onFold(e); }}><FoldIcon open={!p.folded} /></button>
+        <StateIcon state={LINK_STATE[p.link]} />
         <span class="nm">{p.name.toUpperCase()}</span>
         {p.marks}
         <span class="cnt">{p.count}</span>

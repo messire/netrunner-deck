@@ -8,7 +8,7 @@ import { follow } from "../nav";
 import { indexTree } from "../tree";
 
 // The tests run without a DOM, so the components are compiled to strings here.
-type Name = "Button" | "IconButton" | "Tag" | "Badge" | "Dialog" | "Notice" | "Switch" | "ServerSection" | "ActionCard" | "CardActions" | "Option" | "NodeSection" | "TaskProgress" | "MenuRow" | "InlineEdit";
+type Name = "RegionHead" | "Row" | "Button" | "IconButton" | "Tag" | "Badge" | "Dialog" | "Notice" | "Switch" | "ServerSection" | "ActionCard" | "CardActions" | "Option" | "NodeSection" | "TaskProgress" | "MenuRow" | "InlineEdit";
 let vite: ViteDevServer;
 let web: typeof Web;
 let ui: Record<Name, (p: never) => never>;
@@ -20,6 +20,8 @@ beforeAll(async () => {
 afterAll(() => vite?.close());
 
 const html = (c: Name, p: Record<string, unknown>) => web.renderToString(() => web.createComponent(ui[c], p as never)).replace(/<!--.*?-->/g, "");
+/** The same with each drawing cut down to its key. */
+const bare = (s: string) => s.replace(/<svg[^>]*data-icon="([\w.]+)".*?<\/svg>/g, "<svg $1>");
 const open = (s: string) => s.slice(0, s.indexOf(">") + 1);
 
 describe("Button", () => {
@@ -41,11 +43,41 @@ describe("Button", () => {
     expect(armed).toMatch(/is-off[^>]*>DELETE/);
     expect(open(armed)).toContain("is-armed");
   });
+  it("names the key that does the same: a cap that is not read out, and aria-keyshortcuts (#238)", () => {
+    const s = html("Button", { children: "CANCEL", keyName: "Esc" });
+    expect(open(s)).toContain('aria-keyshortcuts="Escape"');
+    expect(s).toContain('<kbd class="ui-kbd" aria-hidden="true">Esc</kbd>');
+    expect(html("Button", { children: "A" })).not.toContain("kbd");
+  });
   it("an icon button has a name, and its glyph is not read out", () => {
     const s = html("IconButton", { label: "Close", variant: "quiet", children: "✕" });
     expect(open(s)).toContain('aria-label="Close"');
     expect(s).toContain('aria-hidden="true"');
   });
+});
+
+describe("RegionHead and Row (#233)", () => {
+  it("a head that folds: the title is the button that says so, and the actions stand outside it", () => {
+    const head = (o: Record<string, unknown>) => html("RegionHead", { title: "RUNS", onFold: () => {}, actions: web.ssr('<button class="mine">ALL</button>'), ...o });
+    expect(head({ open: true })).toMatch(/<button type="button" class="ui-region-t" aria-expanded="true"><span>RUNS<\/span><\/button>/);
+    expect(head({ open: false })).toContain('aria-expanded="false"');
+    expect(head({ open: false })).toMatch(/class="ui-icon ui-fold" data-icon="nav.fold"/);
+    expect(head({ open: true })).toContain('class="ui-icon ui-fold is-open"');
+    expect(head({ open: true })).toMatch(/<\/button>.*<span class="ui-region-a"[^>]*><button class="mine">/);
+  });
+  it("a press on the actions does not fold (the handler the text rendering leaves out)", () => {
+    expect(readFileSync("src/ui/Region.tsx", "utf8")).toMatch(/class="ui-region-a" onClick=\{\(e\) => e\.stopPropagation\(\)\}/);
+  });
+  it("without a fold it is a plain title, and only a named seal is asked for", () => {
+    const plain = html("RegionHead", { title: "RUNS" });
+    expect(plain).not.toContain("<button");
+    expect(plain).toContain('class="ui-region-rule"');
+    expect(html("RegionHead", { title: "RUNS", seal: "map" })).toContain("seal-map");
+  });
+  it("a row says its tone as a class", () => {
+    for (const tone of ["attention", "success", "error"]) expect(open(html("Row", { name: "a", tone }))).toContain(`is-${tone}`);
+  });
+  it("a button's label is an element of its own, so it can end in an ellipsis", () => expect(html("Button", { children: "RESTORE" })).toContain('<span class="ui-tx">RESTORE</span>'));
 });
 
 describe("the row under a report (RunActs, #59)", () => {
@@ -96,26 +128,31 @@ describe("Tag and Badge", () => {
 describe("Dialog", () => {
   const dlg = (p: Record<string, unknown>) => html("Dialog", { onClose: () => {}, ...p });
   it("is the veil with the box as its first child (what <Reveal as=\"window\"> animates)", () => {
-    const s = dlg({ title: "▞ NEW TAB", children: "body" });
-    expect(s).toMatch(/^<div class="veil"><div class="dlgbox"><div class="dlgt">▞ NEW TAB<\/div>body<\/div><\/div>$/);
+    const s = dlg({ title: "NEW TAB", label: "x", children: "body" });
+    expect(s).toMatch(/^<div class="veil"><div class="dlgbox t-neutral" role="dialog" aria-modal="true" aria-label="x"\s*><div class="dlgt"><div id="[^"]*">NEW TAB<\/div><\/div><div class="dlgb">body<\/div><\/div><\/div>$/);
   });
   it("size, layer and the box's layout class map to the existing classes", () => {
     expect(open(dlg({ size: "wide", class: "xfer" }))).toBe('<div class="veil">');
-    expect(dlg({ size: "wide", class: "xfer" })).toContain('<div class="dlgbox wiz xfer"');
+    expect(dlg({ size: "wide", class: "xfer" })).toContain('<div class="dlgbox t-neutral wiz xfer"');
     expect(open(dlg({ layer: "over-panel" }))).toBe('<div class="veil addhost-veil">');
   });
-  it("a label makes it a named modal dialog; without one it adds no role", () => {
-    const named = dlg({ label: "ADD NODE" });
-    expect(named).toContain('role="dialog"');
-    expect(named).toContain('aria-modal="true"');
-    expect(named).toContain('aria-label="ADD NODE"');
-    expect(dlg({})).not.toContain("role=");
+  it("is a named modal dialog: by its label, else by its heading (#238)", () => {
+    const named = dlg({ label: "ADD NODE", title: "T" });
+    expect(named).toMatch(/role="dialog" aria-modal="true" aria-label="ADD NODE"/);
+    expect(named).not.toContain("aria-labelledby");
+    const s = dlg({ title: "T" }), id = /aria-labelledby="([^"]+)"/.exec(s)![1];
+    expect(s).toContain(`<div id="${id}">T</div>`);
+  });
+  it("a tone: its class, its sign, and a destroying one is an alert (#238)", () => {
+    expect(bare(dlg({ title: "T", tone: "danger" }))).toMatch(/class="dlgbox t-danger" role="alertdialog".*<svg state\.warning>/);
+    expect(bare(dlg({ title: "T", tone: "warning", icon: "state.input" }))).toMatch(/class="dlgbox t-warning" role="dialog".*<svg state\.input>/);
+    expect(dlg({ title: "T" })).not.toContain("<svg");
   });
   it("a heading and its crumb: plain text or parts, the crumb after a space", () => {
     // Whether the space is its own text node is `joinedHeading` (dialogRules.test.ts); the markup is the same.
-    expect(dlg({ title: "▞ NEW WORKTREE", crumb: "› repo" })).toContain('<div class="dlgt">▞ NEW WORKTREE <span class="crumb">› repo</span></div>');
-    expect(dlg({ title: ["▞ SYNC 3"], crumb: "› a" })).toContain('<div class="dlgt">▞ SYNC 3 <span class="crumb">› a</span></div>');
-    expect(dlg({ title: "▞ RENAME" })).toContain('<div class="dlgt">▞ RENAME</div>');
+    expect(dlg({ title: "NEW WORKTREE", crumb: "› repo" })).toContain('>NEW WORKTREE <span class="crumb">› repo</span></div>');
+    expect(dlg({ title: ["SYNC 3"], crumb: "› a" })).toContain('>SYNC 3 <span class="crumb">› a</span></div>');
+    expect(dlg({ title: "RENAME" })).toContain('>RENAME</div></div>');
   });
   it("the footer: hint at the left and a spacer, then the actions; none without actions", () => {
     expect(dlg({ hint: "Esc", actions: "A" })).toContain('<div class="dlga"><span class="micro">Esc</span><span class="sp"></span>A</div>');
@@ -130,10 +167,9 @@ describe("Dialog", () => {
 });
 
 describe("Notice", () => {
-  it("each tone keeps its look: danger a red line, warning and success a framed box", () => {
-    expect(html("Notice", { tone: "danger", children: "failed" })).toBe('<div class="repo-error"><span>failed</span></div>');
-    expect(html("Notice", { tone: "warning", children: "removes" })).toBe('<div class="xfer-warn">removes</div>');
-    expect(html("Notice", { tone: "success", children: "done" })).toBe('<div class="xfer-done">done</div>');
+  it("each tone: the same block, the sign of its state, the text in one box (#233, #234)", () => {
+    for (const [tone, sign] of [["danger", "failed"], ["warning", "warning"], ["success", "done"]])
+      expect(bare(html("Notice", { tone, children: "text" }))).toBe(`<div class="ui-notice t-${tone}"><svg state.${sign}><div>text</div></div>`);
   });
 });
 
@@ -158,10 +194,10 @@ describe("ServerSection", () => {
     expect(sec({ variant: "tree", down: false })).toContain('aria-disabled="false"');
     expect(sec({ variant: "view", down: true })).toContain('<div class="srv-body">body</div>');
   });
-  it("the header: fold arrow that says its state, link pip, name, marks, count", () => {
+  it("the header: fold arrow that says its state, link mark, name, marks, count", () => {
     const s = sec({ variant: "view", folded: true, link: "wait", marks: "M" });
     expect(s).toContain('aria-expanded="false"');
-    expect(s).toMatch(/▸<\/button><span class="dot wait" aria-hidden="true"><\/span><span class="nm">DECK<\/span>M<span class="cnt">3<\/span>/);
+    expect(bare(s)).toMatch(/<svg nav\.fold><\/button><svg state\.queued><span class="nm">DECK<\/span>M<span class="cnt">3<\/span>/);
   });
 });
 
@@ -173,7 +209,7 @@ describe("ActionCard, CardActions", () => {
     expect(card("plan")).toBe('<div class="chat-menu ask plan">');
     expect(card("signin")).toBe('<div class="chat-menu ask signin">');
     expect(card("signin", "fill")).toBe('<div class="chat-menu ask signin gh">');
-    expect(html("ActionCard", { kind: "plan", heading: "▲ THE PLAN IS READY", children: "B" })).toBe('<div class="chat-menu ask plan"><div class="cm-title">▲ THE PLAN IS READY</div>B</div>');
+    expect(html("ActionCard", { kind: "plan", heading: "THE PLAN IS READY", children: "B" }).replace(/<svg.*?<\/svg>/, "▲")).toBe('<div class="chat-menu ask plan"><div class="cm-title">▲THE PLAN IS READY</div>B</div>');
   });
   it("the action row: buttons then a spacer, or a note at the left and the buttons at the right", () => {
     expect(html("CardActions", { children: "B" })).toBe('<div class="cm-foot">B<span class="sp"></span></div>');
@@ -217,18 +253,21 @@ describe("InlineEdit", () => {
 
 describe("NodeSection", () => {
   it("an open fold with the node's name; a service shows its last error under the body", () => {
-    expect(html("NodeSection", { kind: "settings", name: "deck", children: "B" })).toBe('<details class="acc-server" open><summary><span class="lbl">DECK</span></summary>B</details>');
-    expect(html("NodeSection", { kind: "service", name: "deck", error: "down", children: "B" })).toBe('<details class="acc-server ice-node" open><summary><span class="lbl">DECK</span></summary>B<div class="err">down</div></details>');
+    expect(bare(html("NodeSection", { kind: "settings", name: "deck", children: "B" }))).toBe('<details class="acc-server" open><summary><svg nav.fold><span class="lbl">DECK</span></summary>B</details>');
+    expect(bare(html("NodeSection", { kind: "service", name: "deck", error: "down", children: "B" }))).toBe('<details class="acc-server ice-node" open><summary><svg nav.fold><span class="lbl">DECK</span></summary>B<div role="alert"><div class="ui-notice t-danger"><svg state.failed><div>down</div></div></div></details>');
   });
 });
 
 describe("TaskProgress", () => {
-  it("a bar filled to the percentage and the phase; one class for every job", () => {
-    expect(html("TaskProgress", { percent: 40, label: "Receiving" })).toBe('<div class="task-progress"><div class="seg"><i style="width:40%"></i></div><span class="micro">Receiving</span></div>');
+  it("a compact scale and the phase; says its figure, and none when the job does not", () => {
+    expect(html("TaskProgress", { percent: 40, label: "Receiving" })).toBe('<div class="task-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40"><span class="ui-scale  is-compact" aria-hidden="true"></span><span class="micro">Receiving</span></div>');
+    const none = html("TaskProgress", { percent: null, label: "Receiving" });
+    expect(none).not.toContain("aria-valuenow");
+    expect(none).toContain('class="ui-scale is-none is-compact"');
   });
 });
 
-describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () => {
+describe("StateIcon: a bookmark and the matrix say the same of a run (#103)", () => {
   type Parts = { Bookmarks: (p: never) => never; Orchestrators: (p: never) => never };
   let part: Parts;
   beforeAll(async () => {
@@ -249,62 +288,60 @@ describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () =
     agents: ["m", "w"].map((id) => ({ pane_id: id, agent: "claude", agent_status: id === "m" ? "idle" : status })),
     roles: [{ pane_id: "m", main: true }, { pane_id: "w", main: false, started_by: "m", failed }],
   }) as unknown as Tree;
-  const draw = (c: keyof Parts, p: Record<string, unknown>) => web.renderToString(() => web.createComponent(part[c], p as never)).replace(/<!--.*?-->/g, "");
+  /** The tip is not drawn here: what it says is the control's name too. */
+  const tip = { handlers: () => ({}), describes: () => undefined };
+  const draw = (c: keyof Parts, p: Record<string, unknown>) => web.renderToString(() => web.createComponent(part[c], { tip, ...p } as never)).replace(/<!--.*?-->/g, "");
   const attr = (tag: string, name: string) => tag.match(new RegExp(` ${name}="([^"]*)"`))?.[1];
-  const markOf = (tag: string) => attr(tag, "class")?.match(/\boc-mk (\w)\b/)?.[1];
+  /** The first state drawn in this piece of the page. */
+  const markOf = (s: string) => s.match(/data-icon="state\.(\w+)"/)?.[1];
   const list = [{ pane: "w", session: null }, { pane: "sh", session: null }];
   const bookmark = (t: Tree, name: string) => {
     const s = draw("Bookmarks", { tree: t, list, selectedPane: "w", serverName: () => "NODE-1" });
     const at = s.indexOf(`<button class="bm-it`, name === "W" ? 0 : s.indexOf(`>W<`));
     const button = s.slice(at, s.indexOf("</button>", at));
-    return { mark: markOf(button.slice(button.indexOf("<i "))), title: attr(open(button), "title"), label: attr(open(button), "aria-label") };
+    return { mark: markOf(button), label: attr(open(button), "aria-label") };
   };
   const cell = (t: Tree) => {
     const s = draw("Orchestrators", { sections: [{ id: "", name: "", tree: t }], multi: false, mode: "all", selectedPane: null, srvFolded: {} });
-    const tag = s.match(/<button role="gridcell"[^>]*>/)![0];
+    const tag = s.match(/<button role="gridcell"[^>]*>.*?<\/button>/)![0];
     return { mark: markOf(tag), label: attr(tag, "aria-label") };
   };
 
   const table: [AgentStatus, boolean, string, string][] = [
-    ["working", false, "w", "EXECUTING"], ["working", true, "w", "EXECUTING"],
-    ["blocked", false, "b", "INPUT REQUIRED"], ["blocked", true, "b", "INPUT REQUIRED"],
-    ["idle", false, "i", "STANDBY"], ["idle", true, "f", "FAILED"],
-    ["done", false, "i", "STANDBY"], ["done", true, "f", "FAILED"],
-    ["unknown", false, "u", "UNKNOWN"], ["unknown", true, "f", "FAILED"],
+    ["working", false, "running", "EXECUTING"], ["working", true, "running", "EXECUTING"],
+    ["blocked", false, "input", "INPUT REQUIRED"], ["blocked", true, "input", "INPUT REQUIRED"],
+    ["idle", false, "idle", "STANDBY"], ["idle", true, "failed", "FAILED"],
+    ["done", false, "idle", "STANDBY"], ["done", true, "failed", "FAILED"],
+    ["unknown", false, "unknown", "UNKNOWN"], ["unknown", true, "failed", "FAILED"],
   ];
   it.each(table)("%s, failed %s: mark %s, %s", (status, failed, mark, word) => {
     const t = tree(status, failed);
-    expect(cell(t)).toEqual({ mark, label: `W · ${word} · M · atlas` });
-    expect(bookmark(t, "W")).toEqual({ mark, title: `W · M · NODE-1 · ${word}`, label: `W · M · NODE-1 · ${word}` });
+    expect(cell(t)).toEqual({ mark, label: `W · ${word} · M › W · atlas · claude` });
+    expect(bookmark(t, "W")).toEqual({ mark, label: `W · ${word} · M · NODE-1` });
   });
   it.each(table)("the rows of a MAIN and of a standalone run have it too: %s, failed %s: mark %s, %s (#111)", (status, failed, mark, word) => {
     const t = tree(status, failed);
     t.agents = t.agents!.map((a) => ({ ...a, agent_status: status }));
     t.roles = [{ pane_id: "m", main: true, failed }, { pane_id: "w", main: false, failed }] as never;
     const s = draw("Orchestrators", { sections: [{ id: "", name: "", tree: t }], multi: false, mode: "all", selectedPane: null, srvFolded: {} });
-    const rows = [...s.matchAll(/<span class="ss-st (\w?)[^>]*>/g)];
-    expect(rows.map((r) => [r[1], attr(r[0], "title")])).toEqual([[mark, word], [mark, word]]);
-  });
-  it("a row's mark has a shape of its own for a failure and for a state that is not known", () => {
-    const css = readFileSync(new URL("ui.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.ss-st\.f:after\{[^}]*linear-gradient\(45deg[^}]*linear-gradient\(-45deg/);
-    expect(css).toMatch(/\.ss-st\.u:after\{[^}]*dashed/);
+    const rows = [...s.matchAll(/<span class="ss-st" title="[^>]*>.*?<\/span>/g)];
+    expect(rows.map((r) => [markOf(r[0]), attr(r[0], "title")])).toEqual([[mark, word], [mark, word]]);
   });
   it("a pane without an agent is no chat: its own status", () => {
-    expect(bookmark(tree("idle", false), "SH")).toEqual({ mark: "u", title: "SH · NODE-1 · UNKNOWN", label: "SH · NODE-1 · UNKNOWN" });
+    expect(bookmark(tree("idle", false), "SH")).toEqual({ mark: "unknown", label: "SH · UNKNOWN · NODE-1" });
   });
   it("of a server that cannot be reached is told from a live one by its mark and a word (#113)", () => {
     const t = tree("working", false);
     const s = draw("Bookmarks", { tree: t, list: [list[0]], selectedPane: null, serverName: () => "NODE-1", isOffline: () => true });
-    expect(markOf(s.match(/<i class="oc-mk[^>]*>/)![0])).toBe("u");
+    expect(markOf(s)).toBe("unknown");
     expect(s).toContain(">OFFLINE<");
     expect(s).not.toContain("EXECUTING");
-    expect(attr(s.match(/<button class="bm-it[^>]*>/)![0], "aria-label")).toBe("W · M · NODE-1 · OFFLINE");
+    expect(attr(s.match(/<button class="bm-it[^>]*>/)![0], "aria-label")).toBe("W · OFFLINE · M · NODE-1");
     expect(draw("Bookmarks", { tree: t, list: [list[0]], selectedPane: null, serverName: () => "NODE-1", isOffline: () => false })).not.toContain("OFFLINE");
   });
   it("of a closed session stays in the list, says so and can be removed (#113)", () => {
     const s = draw("Bookmarks", { tree: tree("idle", false), list: [{ pane: "gone", session: "s1", name: "report", closed: Date.UTC(2026, 0, 1, 12) }, { pane: "waits", session: null }], selectedPane: null, serverName: () => undefined });
-    expect(s.match(/class="bm-line"/g)).toHaveLength(1);
+    expect(s.match(/class="bm-line ui-row/g)).toHaveLength(1);
     expect(s).toContain(">report<");
     expect(s).toContain(">CLOSED<");
     expect(s).toMatch(/title="report · CLOSED · kept until [^"]*2026[^"]*, back when the run is restored"/);
@@ -315,7 +352,7 @@ describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () =
     const next = tree("idle", true);
     const named = [{ pane: "w", session: null, name: "W" }, { pane: "sh", session: null, name: "SH" }];
     expect(follow(named, indexTree(next))).toBe(named);
-    expect([bookmark(tree("working", false), "W").mark, bookmark(next, "W").mark]).toEqual(["w", "f"]);
+    expect([bookmark(tree("working", false), "W").mark, bookmark(next, "W").mark]).toEqual(["running", "failed"]);
   });
 });
 
@@ -429,7 +466,7 @@ describe("the source scans fire on planted samples", () => {
 
 describe("one implementation", () => {
   const src = new URL("../", import.meta.url);
-  const screens = readFileSync(new URL("styles.css", src), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const screens = readdirSync(new URL("styles/", src)).map((f) => readFileSync(new URL(`styles/${f}`, src), "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
   const all = readdirSync(src, { recursive: true, encoding: "utf8" }).map((f) => f.replace(/\\/g, "/")).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
   const tsx = all.filter((f) => f.endsWith(".tsx"));
   const read = (f: string) => readFileSync(new URL(f, src), "utf8");
@@ -439,13 +476,13 @@ describe("one implementation", () => {
 
   it("the scans see the tree (the file list is not empty, the samples above are found in it)", () => {
     expect(tsx.length).toBeGreaterThan(30);
-    expect(using(["ui/Notice.tsx"], ["repo-error"])).toEqual(["ui/Notice.tsx"]);
+    expect(using(["ui/Notice.tsx"], ["ui-notice"])).toEqual(["ui/Notice.tsx"]);
     expect(using(["ui/Dialog.tsx"], ["dlgbox"])).toEqual(["ui/Dialog.tsx"]);
     expect(pressListeners(read("ui/dialogRules.ts"))).toHaveLength(1);
   });
   it("screens only place the shared controls", () => {
     const look = /(^|;)\s*(color|background[\w-]*|border[\w-]*|clip-path|box-shadow|text-shadow|filter|font[\w-]*|letter-spacing|--ui-[\w-]*)\s*:/;
-    const bad = [...screens.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel, body]) => /\.ui-/.test(sel) && look.test(body)).map(([rule]) => rule.trim());
+    const bad = [...screens.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel, body]) => sel.split(",").some((s) => /\.ui-[^\s>+~]*$/.test(s.trim())) && look.test(body)).map(([rule]) => rule.trim());
     expect(bad).toEqual([]);
   });
   it("the replaced families are gone from the styles and the screens", () => {
@@ -481,7 +518,7 @@ describe("one implementation", () => {
   it("node sections in Deck Config are the one NodeSection", () => {
     expect(using(tsx.filter((f) => f !== "ui/NodeSection.tsx"), ["acc-server"])).toEqual([]);
   });
-  it("job progress is the one TaskProgress (QuotaBar stays the quota gauge)", () => {
+  it("job progress is the one TaskProgress, (QuotaBar stays the quota gauge)", () => {
     expect(using(tsx.filter((f) => f !== "ui/TaskProgress.tsx"), ["seg", "task-progress"])).toEqual([]);
   });
   it("two-step confirms and late focus go through createArmed / focusSoon: no hand-made timer focuses or disarms", () => {

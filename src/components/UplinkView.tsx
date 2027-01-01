@@ -4,7 +4,7 @@ import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, Notice, RegionTitle, Icon } from "../ui";
 
 /**
  * UPLINK: what each `git pull` brought into which checkout — PR numbers
@@ -31,36 +31,32 @@ export default function UplinkView(p: Props) {
   return (
     <section class="archive uplink">
       <div class="arc-head">
-        <span class="plate">{lexicon.sections.uplink}</span>
+        <RegionTitle>{lexicon.sections.uplink}</RegionTitle>
         <SourceTag sources={p.sources} />
         <span class="micro">{wording.uplink.summary(total())}</span>
-        <input class="arc-q" placeholder="filter: repo, branch, #PR, words from a title…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+        <input class="ui-field arc-q" placeholder="filter: repo, branch, #PR, words from a title…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
-        <Show when={p.error}>{(m) => <span class="micro toast">✕ {m()}</span>}</Show>
-        <Button onClick={p.onRefresh} icon="↻">REFRESH</Button>
+        <Button onClick={p.onRefresh} icon={<Icon name="action.refresh" />}>{lexicon.verbs.refresh}</Button>
       </div>
+      <Show when={p.error}>{(m) => <div class="arc-err" role="alert"><Notice tone="danger">{m()}</Notice></div>}</Show>
       <div class="ac-head upc">
         <span>PR / SHA</span><span>DESCRIPTION</span><span>AUTHOR</span><span class="r">DATE</span><span />
       </div>
-      <ServerSections view="uplink" sources={p.sources} count={(s) => (s.data ?? []).length}>{(src) => (
+      <ServerSections view="uplink" onRetry={p.onRefresh} sources={p.sources} count={(s) => (s.data ?? []).length}>{(src) => (
       <Show when={matching(src.data ?? []).length} fallback={<div class="arc-empty">{query() ? wording.common.nothingMatches : wording.uplink.none}</div>}>
         <For each={matching(src.data ?? [])}>{(u) => (
           <div class={`upl ${isNew(u) ? "fresh" : ""}`}>
-            {/* A pull: the repository frame of the session tree; branch on a worktree tab, the range on its own. */}
-            <div class="rp-hd hrp upd-hd">
-              <i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" />
-              <span class="hrp-tx">
-                <span class="upd-t">
-                  <span class="nm" title={u.repo}>{u.repo}</span>
-                  <span class="wt-tab upd-br" title={u.branch}><span class="nm">{u.branch}</span></span>
-                  <Show when={isNew(u)}><span class="upd-new" title="not seen yet">NEW</span></Show>
-                </span>
-                <span class="hrp-path" title={u.path}>{u.path}</span>
-              </span>
-              <span class="upd-range" title={`${u.from} → ${u.to}`}><span class="f">{u.from}</span><i>→</i><span class="t">{u.to}</span></span>
+            {/* A pull, one line: the repository, its branch, where it lies, the range. */}
+            <div class="rp-hd upd-hd ui-row">
+              <span class="nm" title={u.repo}>{u.repo}</span>
+              <span class="wt-tab upd-br" title={u.branch}><span class="nm">{u.branch}</span></span>
+              <Show when={isNew(u)}><span class="upd-new" title="not seen yet">NEW</span></Show>
+              <span class="awt-path" title={u.path}>{u.path}</span>
+              <span class="wt-line" />
+              <span class="upd-range" title={`${u.from} → ${u.to}`}><span class="f">{u.from}</span><i><Icon name="action.right" /></i><span class="t">{u.to}</span></span>
               <span class="ac-cnt" title="commits">{u.commits.length}</span>
               <span class="ac-when">{when(u.at_ms)}</span>
-              <IconButton variant="danger" label="forget this entry" onClick={() => p.onRemove(u.id)} title="forget this entry">✕</IconButton>
+              <IconButton variant="quiet" size="compact" label="forget this entry" onClick={() => p.onRemove(u.id)} title="forget this entry"><Icon name="action.remove" /></IconButton>
             </div>
             <div class="upd-list">
               <Show when={u.commits.length} fallback={<div class="hnone">already up to date — nothing came in</div>}>
@@ -80,7 +76,7 @@ function CommitRow(p: { c: UplinkCommit }) {
   const ref = () => (c.pr ? `#${c.pr}` : c.sha.slice(0, 7));
   return (
     // A commit: the archive's session row, on the PR / DESCRIPTION / AUTHOR / DATE grid.
-    <div class="ss as upc">
+    <div class="ss as upc ui-row">
       <span class="ac-id upc-ref">
         <Show when={c.url} fallback={<span title={c.sha}>{ref()}</span>}>{(u) => <a href={u()} title={u()}>{ref()}</a>}</Show>
       </span>

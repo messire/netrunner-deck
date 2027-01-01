@@ -17,8 +17,8 @@ export interface ChoiceItem<T extends string = string> {
 }
 
 /**
- * One value out of a few, all shown at once (a radio group drawn as a row of
- * buttons): a setting that takes effect at once. ARIA radio group: one tab
+ * One value out of a few, all shown at once (a radio group drawn as
+ * joined buttons): a setting that takes effect at once. ARIA radio group: one tab
  * stop (the checked choice, else the first available one); arrows (and Home /
  * End) move to the next available choice and pick it; Space or Enter picks the
  * focused one. A disabled choice uses `aria-disabled`, not `disabled`, so it
@@ -57,14 +57,14 @@ export function ChoiceGroup<T extends string>(p: {
   };
 
   return (
-    <div class="ui-choice" role="radiogroup" aria-label={p.label}>
+    <div class={`ui-choice ui-seg${p.size === "compact" ? " ui-sm" : ""}`} role="radiogroup" aria-label={p.label}>
       <For each={ids()}>{(id) => {
         const it = () => item(id);
         onCleanup(() => els.delete(id));
         return (
           <button ref={(el) => els.set(id, el)} type="button" role="radio" aria-checked={p.value === id} tabindex={stop() === id ? 0 : -1}
             aria-disabled={it()?.disabled ? "true" : undefined} aria-label={it()?.glyph ? it()?.label : undefined} title={(it()?.disabled ? it()?.reason : it()?.title ?? (it()?.glyph ? it()?.label : undefined)) || undefined}
-            class={`ui-shape ui-btn v-secondary${p.size === "compact" ? " ui-sm" : ""}${it()?.glyph ? " ui-sq" : ""}`}
+            class={it()?.glyph ? "ui-sq" : undefined}
             onClick={() => pick(id)} onKeyDown={(e) => onKey(e, id)}>{it()?.glyph?.() ?? it()?.label}</button>
         );
       }}</For>

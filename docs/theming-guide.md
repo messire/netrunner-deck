@@ -82,7 +82,7 @@ Everything a family may draw differently is a token; a value of `none` or `0px` 
 | backdrop pictures | `backdrop-side`, `backdrop-main`, `backdrop-aside`, `backdrop-pattern` (kind `image`) | `` `url("${new URL("../../assets/<file>", import.meta.url).href}")` `` in the theme file, so Vite serves and fingerprints it; `none` for a flat surface. Washes over them: `overlay-wash-*` |
 | the working glyph | `glyph-working` | a sprite `url()`, or `none` (the words next to it carry the state) |
 | corner cuts, slants | `cut-*`, `slant-*` (length) | `0px` gives plain rectangles; every `clip-path` and diagonal reads them ([Shapes](theming.md#shapes-cuts-and-slants)) |
-| frame ornaments | `frame-corner`, `frame-bracket`, `frame-dash` | `0px` for none |
+| a region's ornament | `panel-frame`, `panel-hatch` (whole `background` values) | `none` for none |
 | borders, radii | `border-hairline`, `border-marker`, `border-bar`, `radius-*` | |
 | type | `font-display`, `font-text`, `font-mono`, `weight-*`, `tracking-*`, `case-display` | a font the family ships is imported once (the `@fontsource…` imports at the top of `styles.css`) and named in the stack |
 | text sizes, line heights | `size-*`, `leading-*` | spread `DECK_TYPE` (`src/theme/shared.ts`) and override by role: two roles of one size move apart. The map of roles: [theming-inventory.md](theming-inventory.md#15-type-and-control-roles-th-08-25) |
@@ -141,7 +141,7 @@ DECK_BUILD_COMMIT=visual npx vite --port 5302 --strictPort &
 # terminal, OPTICS by keyboard and mouse, role split at the consumers, A→B→A switch cycles
 node scripts/visual/behaviour.mjs --url http://localhost:5302
 
-# Netrunner Dark against the reference commit (v0.21.1, 31c2e56): capture both, compare
+# a look against the commit before your change: capture both, compare
 git worktree add /home/user/baseline 31c2e568476515ceba9a28f53facc9d2c3135304   # once
 node scripts/visual/capture.mjs --url http://localhost:5302 --out /tmp/vis/current --dpr 1,1.25
 node scripts/visual/compare.mjs /tmp/vis/baseline /tmp/vis/current --report /tmp/vis/report.md

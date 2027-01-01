@@ -7,7 +7,7 @@ import { kept } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { tagId } from "../servers";
-import { Badge, Button, Dialog, Notice } from "../ui";
+import { Badge, Button, Dialog, FoldIcon, Notice, StateIcon } from "../ui";
 
 const LATER: readonly LaterChoice[] = ["hour", "morning", "monday", "open"];
 
@@ -19,7 +19,7 @@ function Apart(p: { label: string; hint?: string; open?: boolean; children: JSX.
   const [open, setOpen] = createSignal(!!p.open);
   return (
     <section class="ct-group" aria-label={p.label}>
-      <button type="button" class="ct-gh" aria-expanded={open()} onClick={() => setOpen(!open())}><span aria-hidden="true">{open() ? "▾" : "▸"}</span> {p.label}</button>
+      <button type="button" class="ct-gh" aria-expanded={open()} onClick={() => setOpen(!open())}><FoldIcon open={open()} /> {p.label}</button>
       <Show when={open()}><Show when={p.hint}>{(h) => <p class="micro ct-note">{h()}</p>}</Show>{p.children}</Show>
     </section>
   );
@@ -37,13 +37,13 @@ export function Decisions(p: { store: Store; now: number; onOpen: (d: Decision) 
     const left = () => (q.d.due === null ? null : q.d.due - p.now);
     const urgent = () => left() !== null && left()! < 24 * 3_600_000;
     return (
-      <button type="button" class={`dc is-${q.d.state}`} classList={{ urgent: urgent() && !q.over, over: !!q.over }} data-decision={q.d.id} title={q.d.ask} onClick={(e) => { if (e.detail < 2) p.onOpen(q.d); }}>
-        <span class="dc-h"><b>{w().kinds[q.d.kind]}</b>
+      <button type="button" class={`dc ui-row is-${q.d.state}`} classList={{ "is-attention": q.d.state === "now", "is-error": urgent() && !q.over, over: !!q.over }} data-decision={q.d.id} title={q.d.ask} onClick={(e) => { if (e.detail < 2) p.onOpen(q.d); }}>
+        <span class="dc-h"><StateIcon state={q.over ? "done" : q.d.state === "now" ? "input" : q.d.state === "lost" ? "lost" : "paused"} /><b>{w().kinds[q.d.kind]}</b>
           <Show when={!q.over && left() !== null}><Badge size="compact" tone={urgent() ? "danger" : "neutral"}>{left()! < 0 ? w().overdue : w().due(span(left()!))}</Badge></Show>
           <Show when={q.d.at_ms}>{(at) => <span class="dc-t">{span(p.now - at())}</span>}</Show></span>
         <span class="dc-a" classList={{ mono: q.d.kind === "call" }}>{q.d.ask}</span>
         <span class="dc-w">{[q.d.botName, q.d.nodeName, q.d.hold?.task].filter(Boolean).join(" · ")}</span>
-        <Show when={q.over}>{(t) => <span class="dc-o">✓ {t()}</span>}</Show>
+        <Show when={q.over}>{(t) => <span class="dc-o">{t()}</span>}</Show>
       </button>
     );
   };
@@ -52,13 +52,13 @@ export function Decisions(p: { store: Store; now: number; onOpen: (d: Decision) 
     <>
       <For each={settled()}>{(s) => <Row d={s.d} over={outcomeOf(s)} />}</For>
       <For each={by().now}>{(d) => <Row d={d} />}</For>
-      <Show when={!by().now.length && !settled().length}><div class="hk-empty">▞ {lexicon.flavor.allQuiet}<br />{w().quietHint}</div></Show>
+      <Show when={!by().now.length && !settled().length}><div class="hk-empty">{lexicon.flavor.allQuiet}<br />{w().quietHint}</div></Show>
       <Show when={by().later.length}><Apart label={w().putOff(by().later.length)}><For each={by().later}>{(d) => <Row d={d} />}</For></Apart></Show>
       <Show when={by().lost.length}><Apart label={w().lost(by().lost.length)} hint={w().lostHint} open><For each={by().lost}>{(d) => <Row d={d} />}</For></Apart></Show>
       <Show when={others().length}>
         <Apart label={w().others(others().length)} hint={w().othersHint}>
           <For each={others()}>{(o) => (
-            <button type="button" class="dc is-other" onClick={() => p.onBot(o.id)}><span class="dc-a">{o.what}</span><span class="dc-w">{o.x.bot.name} · {o.x.node.name}</span></button>
+            <button type="button" class="dc is-other ui-row" onClick={() => p.onBot(o.id)}><span class="dc-a">{o.what}</span><span class="dc-w">{o.x.bot.name} · {o.x.node.name}</span></button>
           )}</For>
         </Apart>
       </Show>
@@ -99,7 +99,7 @@ export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<st
   const link = () => (/^https?:\/\//.test(h().thread ?? "") ? h().thread! : null);
   const pane = () => { const id = h().who ? tagId(p.d.node, h().who!) : null; return id && p.hasPane(id) ? id : null; };
   return (
-    <Dialog size="wide" class="ct-box dc-box" label={`${w().kinds[p.d.kind]} · ${p.d.botName}`} title={`▞ ${w().kinds[p.d.kind]}`} crumb={`${p.d.botName} · ${p.d.nodeName} · ${h().id}`} busy={busy()} dismiss="press"
+    <Dialog size="wide" class="ct-box dc-box" tone="warning" icon="state.input" label={`${w().kinds[p.d.kind]} · ${p.d.botName}`} title={`${w().kinds[p.d.kind]}`} crumb={`${p.d.botName} · ${p.d.nodeName} · ${h().id}`} busy={busy()} dismiss="press"
       onClose={() => p.onClose()} initialFocus={() => first}
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey && words()) { void send("reply"); return true; } }}
       actions={<Show when={!putOff()} fallback={<>
@@ -107,10 +107,10 @@ export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<st
         <For each={LATER}>{(c) => <Button disabled={off()} onClick={(e) => { if (e.detail > 1) return; const at = laterAt(c, Date.now()); void send("later", at === null ? undefined : at + (node()?.skew ?? 0)); }}>{w().laterIn[c]}</Button>}</For>
         <Button variant="quiet" onClick={() => setPutOff(false)}>{lexicon.verbs.cancel}</Button>
       </>}>
-        <Button variant="quiet" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button><span class="sp" />
+        <Button keyName="Esc" variant="quiet" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button><span class="sp" />
         <Button disabled={off()} onClick={() => setPutOff(true)}>{w().later}</Button>
         <Button variant="caution" disabled={off()} onClick={() => void send("decline")}>{w().decline}</Button>
-        <Button variant={p.d.kind === "call" ? "secondary" : "primary"} disabled={off() || !words()} title={words() ? "CTRL+ENTER" : w().needsWords} onClick={() => void send("reply")}>{w().answer}</Button>
+        <Button keyName="Ctrl+Enter" variant={p.d.kind === "call" ? "secondary" : "primary"} disabled={off() || !words()} title={words() ? undefined : w().needsWords} onClick={() => void send("reply")}>{w().answer}</Button>
         <Show when={p.d.kind === "call"}><Button variant="success" disabled={off() || !!words()} title={words() ? w().allowHasWords : undefined} onClick={() => void send("allow_once")}>{w().allowOnce}</Button></Show>
       </Show>}>
       <div class="ct-body">
@@ -154,7 +154,7 @@ export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<st
           <Show when={link()}>{(url) => <Button size="compact" title={url()} onClick={() => void api.openExternal(url()).catch((e) => setError(() => e))}>{w().openThread}</Button>}</Show>
         </div>
         <label class="dc-words"><span class="ct-k">{w().words}</span>
-          <textarea ref={(el) => { if (p.d.kind !== "call") first = el; }} class="arc-q wide" rows={2} disabled={off()} placeholder={p.d.kind === "call" ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => write(e.currentTarget.value)} />
+          <textarea ref={(el) => { if (p.d.kind !== "call") first = el; }} class="ui-field arc-q wide" rows={2} disabled={off()} placeholder={p.d.kind === "call" ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => write(e.currentTarget.value)} />
         </label>
       </div>
     </Dialog>

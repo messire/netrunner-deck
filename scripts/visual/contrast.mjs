@@ -32,22 +32,22 @@ const HEIGHT = 3200;
 /** Selector and the property it is painted with; or the other element, or the pseudo-element, that holds its paint. */
 const GRAPHICS = [
   [".uc-fill", "backgroundColor"], [".uc-mark", "backgroundColor"], [".uc-col.none", "::before"], [".uc-lead polyline", "stroke"],
-  [".tm-open .arr", "backgroundColor"], [".sb-segs i.on", "backgroundColor"],
+  [".tm-open .ui-fold", "color"], [".share-bar .ui-scale i.on", "backgroundColor"],
   [".tw-item:not(:focus-visible)", "borderLeftColor"],
-  [".hl-state", "stroke"], [".hl-station", "borderLeftColor"], [".hl-cols", "fill"], [".hl-peak", "stroke", "fill"], [".hl-line", "stroke"], [".hl-limit", "stroke"], [".hl-gap", ".hl-hatch"],
+  [".hl-station .ui-state", "color"], [".hl-station:is(.slow,.bad)", "borderLeftColor"], [".hl-chain .ui-scale i.on", "backgroundColor"], [".hl-fig .ui-scale i.on", "backgroundColor"], [".hl-cols", "fill"], [".hl-peak", "stroke", "fill"], [".hl-line", "stroke"], [".hl-limit", "stroke"], [".hl-gap", ".hl-hatch"],
   [".hl-key.col", "backgroundColor"], [".hl-key.line", "backgroundColor"], [".hl-key.peak", "borderTopColor", "backgroundColor"], [".hl-key.limit", "borderTopColor"], [".hl-key.gap", "backgroundImage"],
   [".hl-shape", "fill"], [".hl-at.trouble", "stroke"],
 ];
 /** Painted, and nothing is lost without them: what they say stands beside them as text or shape. Listed, not judged. */
 const DECORATIVE = [
   [".uc-line", "borderTopColor", "the lines of the axis: its figures are text"], [".uc-col:not(.none) .uc-empty", "backgroundColor", "the empty part of a column: the lit part and the mark say it"],
-  [".sb-segs i:not(.on)", "backgroundColor", "the unlit part of a share: the figure beside it"], [".tm-row", "borderBottomColor", "rules between rows"],
+  [".share-bar .ui-scale i:not(.on)", "backgroundColor", "the unlit part of a share: the figure beside it"], [".tm-row", "borderBottomColor", "rules between rows"],
   [".hl-tick", "stroke", "the lines of the time axis: its times are text"], [".hl-band", "fill", "the ground of a slow time: its line, its mark and the list of events"],
   [".hl-at:not(.trouble)", "stroke", "the lines under the marks: the marks are shapes"],
 ];
-const FOCUS = [".hs-mode button.on", ".hs-mode button:not(.on)", ".tm-pick .v-primary", ".tm-pick .v-secondary", ".tm-range", ".tm-gaps button", ".uc-col[tabindex='0']", ".tm-open", ".tm-copy", ".tw-item",
+const FOCUS = [".hs-mode button.on", ".hs-mode button:not(.on)", ".tm-pick button.on", ".tm-by .ui-row.sel", ".tm-by .ui-row:not(.sel)", ".tm-range", ".tm-gaps button", ".uc-col[tabindex='0']", ".tm-open", ".tm-copy", ".tw-item",
   ".hl-node", ".ui-choice [aria-checked=true]", ".ui-choice [aria-checked=false]", ".hl-detail", ".hl-over"];
-const HOVER = [".tw-item", ".tm-row:not(.sub) .tm-open", ".tm-copy", ".tm-pick .v-secondary", ".tm-pick .v-primary", ".hs-mode button:not(.on)", ".tm-gaps button", ".ui-choice [aria-checked=false]"];
+const HOVER = [".tw-item", ".tm-row:not(.sub) .tm-open", ".tm-copy", ".tm-by .ui-row:not(.sel)", ".tm-pick button.on", ".hs-mode button:not(.on)", ".tm-gaps button", ".ui-choice [aria-checked=false]"];
 
 /** Page-side helpers, once per page. */
 const helpers = () => {
@@ -79,7 +79,8 @@ const helpers = () => {
         const el = n.parentElement, s = getComputedStyle(el);
         if (!n.data.trim() || el.closest("option,.is-off") || s.visibility !== "visible") continue;
         const range = document.createRange(); range.selectNodeContents(n);
-        const boxes = [...range.getClientRects()].map((r) => seen(el, r)).filter(Boolean), o = opacity(el);
+        // A line box is higher than its letters: a brush stroke as high as them ends within it.
+        const boxes = [...range.getClientRects()].map((r) => seen(el, { left: r.left, right: r.right, top: r.top + r.height * 0.15, bottom: r.bottom - r.height * 0.15 })).filter(Boolean), o = opacity(el);
         if (boxes.length && o > 0.05) out.push({ key: path(el), text: n.data.trim().slice(0, 40), paint: colour(s.color), o, boxes, off: !!el.closest(":disabled,[aria-disabled=true]") });
       }
       for (const el of root.querySelectorAll("select,input")) out.push({ key: path(el), text: el.value.slice(0, 40), paint: colour(getComputedStyle(el).color), o: opacity(el), boxes: [seen(el, inset(el))].filter(Boolean), off: el.disabled });
@@ -141,7 +142,8 @@ function ratio({ paint, o, boxes }, { width, height, px, x: left, y: top }) {
   return { ratio: Math.floor(r * 100) / 100, ink: hex(bg.map((v, k) => paint[k] * alpha + v * (1 - alpha))), ground: hex(bg) };
 }
 
-const NO_TEXT = "*{-webkit-text-fill-color:transparent!important;text-shadow:none!important}";
+/** A notice over the page for a while: it is no part of what it covers. */
+const NO_TEXT = ".notices{display:none!important}*{-webkit-text-fill-color:transparent!important;text-shadow:none!important}";
 /** The window down to where its screen ends, or one box of it; `x`, `y`: where the picture stands. */
 async function shoot(page, css, box) {
   const tag = await page.addStyleTag({ content: css });
@@ -195,7 +197,7 @@ async function measure(page, ctx, look, width, scene) {
   await page.keyboard.press("Tab"); // from here on a focus shows
   await page.evaluate(() => document.activeElement?.blur());
   await settle(page, ctx, 100);
-  const rest = await shoot(page, "*{caret-color:auto}");
+  const rest = await shoot(page, ".notices{display:none!important}");
   put("focus", await page.evaluate((all) => all.flatMap((sel) => {
     const e = document.querySelector(`${sel}:enabled, ${sel}[tabindex]`);
     e?.focus({ preventScroll: true });
@@ -210,7 +212,7 @@ async function measure(page, ctx, look, width, scene) {
   await page.evaluate(() => document.activeElement?.blur());
   const png = await shoot(page, NO_TEXT);
   put("text", await form.evaluate((e) => window.__contrast.texts(e)), png);
-  put("focus", [{ ...(await form.locator("input").first().evaluate((e) => { e.focus(); return window.__contrast.ring(e.closest("label")); })), key: ".tm-ask input" }], png);
+  put("focus", [{ ...(await form.locator("input").first().evaluate((e) => { e.focus(); return window.__contrast.ring(e); })), key: ".tm-ask input" }], png);
   await runStep(page, ctx, { press: "Escape", wait: 100 });
 }
 

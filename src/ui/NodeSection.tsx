@@ -1,4 +1,6 @@
 import { Show, type JSX } from "solid-js";
+import { FoldIcon } from "./Icon";
+import { Notice } from "./Notice";
 
 /**
  * What a node's section in Deck Config holds: `settings`, Deck's own settings for that
@@ -11,9 +13,9 @@ export type NodeSectionKind = "settings" | "service";
 export function NodeSection(p: { kind: NodeSectionKind; name: string; error?: string | null; children: JSX.Element }) {
   return (
     <details class={p.kind === "service" ? "acc-server ice-node" : "acc-server"} open>
-      <summary><span class="lbl">{p.name.toUpperCase()}</span></summary>
+      <summary><FoldIcon open={false} /><span class="lbl">{p.name.toUpperCase()}</span></summary>
       {p.children}
-      <Show when={p.error}>{(e) => <div class="err">{e()}</div>}</Show>
+      <Show when={p.error}>{(e) => <div role="alert"><Notice tone="danger">{e()}</Notice></div>}</Show>
     </details>
   );
 }

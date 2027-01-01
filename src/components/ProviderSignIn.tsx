@@ -8,7 +8,7 @@ import { untilText } from "../orch";
 import { orch } from "../orchPart";
 import type { SignIn } from "../providers";
 import { followSignIn } from "../signIn";
-import { ActionCard, Button, CardActions, Notice } from "../ui";
+import { ActionCard, Button, CardActions, Notice, StateIcon } from "../ui";
 
 /**
  * Sign in to a provider on a node (`deck.providers.signin.*`): the provider's own program does it there, Deck shows the
@@ -41,7 +41,7 @@ export default function ProviderSignIn(p: { node: string; where: string; provide
   };
   const copy = () => { const c = at()?.code ?? link(); if (c) api.clipboardWriteText(c).catch(() => {}); };
   return (
-    <ActionCard kind="signin" width="fill" heading={<>▲ {w().title(p.title)} · {p.where.toUpperCase()}</>}>
+    <ActionCard kind="signin" width="fill" heading={<><StateIcon state="input" />{w().title(p.title)} · {p.where.toUpperCase()}</>}>
       <Show when={open() && at()} fallback={<>
         <div class="ask-head">{w().intro(p.title)}</div>
         <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>

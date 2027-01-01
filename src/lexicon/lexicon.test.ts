@@ -167,7 +167,7 @@ const DELIVERED: [file: RegExp, text: RegExp, why: string][] = [
   [/^App\.tsx:/, /setActionError\(nativeError\(m\)\)/, "an error line"],
   [/^App\.tsx:/, /set(Xfer|Hx)State\(\{ step: \{ phase: wording\.transfer\.phase\.complete/, "the last step of a finished transfer, with its result"],
   [/^components\/ChatView\.tsx:/, /setError\(wording\.comms\.(uploadFailed|deckOnly|replyMoved)\)/, "an error line"],
-  [/^components\/HarnessSync\.tsx:/, /setNotice\(wording\.loadoutSync\.(applied|failed)\(/, "the result line of a sync"],
+  [/^components\/HarnessSync\.tsx:/, /setNotice\(\{ (?:bad: true, )?text: wording\.loadoutSync\.(applied|failed)\(/, "the result line of a sync"],
 ];
 
 /** Literals that may keep a word the checks look for, and why. */
@@ -278,7 +278,7 @@ describe("two sets, one contract", () => {
       .toEqual(["SESSION COMPLETE", "USAGE LIMIT EXHAUSTED", "SERVER CRASHED", "BACKGROUND TASK STOPPED", "NO SERVERS FOUND", "NO ACTIVE CONNECTIONS"]);
     const w = wordingFor("standard");
     expect([w.common.scanning, w.config.nodesSummary(2, 1, 0, true), w.daemons.noneFailed, w.config.alertsAbout])
-      .toEqual(["▞ SCANNING…", "2 connections · 1 online · scanning…", "none failed or stopped", "sessions on every connected server · only for a session you are not looking at"]);
+      .toEqual(["SCANNING…", "2 connections · 1 online · scanning…", "none failed or stopped", "sessions on every connected server · only for a session you are not looking at"]);
     expect(nativeErrorFor("standard")("only a server on this machine can be stopped")).toBe("only a server on this machine can be stopped");
     expect(nativeErrorFor("standard")("session s1 is not in the archive any more")).toBe("session s1 is not in the archive any more");
   });
@@ -290,7 +290,7 @@ describe("two sets, one contract", () => {
       "vault.none": "NO ACTIVE CONNECTIONS. SECRETS live on a server's machine.",
       "comms.deckOnly": "attachments need a session on a deck-server",
       "comms.tooOld": "this deck-server is too old to take files; it gets them after its next update",
-      "comms.abort": "■ INTERRUPT TURN",
+      "comms.abort": "INTERRUPT TURN",
       "menu.refreshIdentitiesHint": "accounts and usage limits",
       "config.linkColumn": "ON",
       "title.rebootPending": "harness synced: a server needs a restart (PREFERENCES › SERVER RESTARTS)",
@@ -404,7 +404,7 @@ describe("two sets, one contract", () => {
       setLexiconPreference(id);
       const tree = { agents: [{ pane_id: "p1", workspace_id: "w1", tab_id: "t1", agent_status: "idle", name: "my session agent", agent: "claude" }], workspaces: [], tabs: [], panes: [] };
       const c = commands(tree as never, [{ number: 1, email: "me@x.io", alias: "Work account", active: false }] as never, null);
-      expect(c.find((x) => x.id === "agent:p1")!.label, id).toBe("◇ my session agent");
+      expect(c.find((x) => x.id === "agent:p1")!.label, id).toBe("my session agent");
       expect(c.find((x) => x.id === "account:1")!.label, id).toMatch(/ Work account$/);
     }
     expect(nativeErrorFor("standard")("archive: server me@box/x is not connected")).toBe("archive: no connection to server me@box/x");

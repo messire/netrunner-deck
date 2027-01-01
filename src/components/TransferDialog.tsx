@@ -3,7 +3,7 @@ import { api } from "../api";
 import { baseName, busyOf, choiceForBranch, everything, planOf, removalText, type Choice, type Plan, type TBranch, type TRepo } from "../transfer";
 import { runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Notice } from "../ui";
+import { Badge, ChoiceGroup, Notice } from "../ui";
 import TransferShell, { transferRunning, type TransferState } from "./TransferShell";
 
 export type { TransferState } from "./TransferShell";
@@ -80,10 +80,8 @@ export default function TransferDialog(p: {
       ready={!busy() && !taken() && !nothing() && !!name().trim()}
       crumb={<span>› {p.repo.label}{p.branch && p.scope !== "repo" ? ` / ${p.branch.branch}` : ""}{p.scope === "session" ? ` / ${p.branch?.sessions.find((s) => s.paneId === p.session)?.label ?? wording.transfer.runFallback}` : ""}</span>}>
         <Show when={p.scope !== "session"}>
-          <div class="xfer-mode">
-            <label><input type="radio" name="xfer-all" checked={all()} disabled={running()} onChange={() => setAll(true)} /> Transfer everything</label>
-            <label><input type="radio" name="xfer-all" checked={!all()} disabled={running()} onChange={() => setAll(false)} /> Transfer selected</label>
-          </div>
+          <ChoiceGroup label="what travels" value={all() ? "all" : "some"} onChange={(v) => setAll(v === "all")}
+            items={[{ id: "all", label: "Transfer everything", disabled: running() }, { id: "some", label: "Transfer selected", disabled: running() }]} />
           <div class={`xfer-list ${all() ? "dim" : ""}`} inert={all() || running()}>
             <Show when={p.scope === "repo"} fallback={
               <For each={p.branch?.sessions ?? []} fallback={<div class="hk-empty">{wording.transfer.noRuns}</div>}>{(s) => <Session b={p.branch!} s={s} />}</For>
@@ -102,12 +100,11 @@ export default function TransferDialog(p: {
             </Show>
           </div>
         </Show>
-        <div class="clone-line xfer-target">
-          <span>Into</span>
-          <span class="mono">~/</span>
-          <input class="arc-q clone-target" value={name()} disabled={running()} spellcheck={false} onInput={(e) => setName(e.currentTarget.value)} />
-          <span>on <b>{p.to.name}</b></span>
-        </div>
+        <label class="wiz-field to">
+          <span>Into ~/</span>
+          <input class="ui-field arc-q clone-target" value={name()} aria-invalid={!!taken() || !name().trim()} disabled={running()} spellcheck={false} onInput={(e) => setName(e.currentTarget.value)} />
+          <span class="on">on <b>{p.to.name}</b></span>
+        </label>
         <div class="micro xfer-sum">
           {wording.transfer.plan(plan().worktrees.length, plan().sessions.length)}
         </div>

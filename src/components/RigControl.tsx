@@ -3,10 +3,10 @@ import { needsReboot, rebootBlock, rebootNote, type RigInfo, type RigPhase } fro
 import { labelOf, type ServerView } from "../servers";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button, Dialog, createArmed } from "../ui";
+import { Button, Dialog, createArmed, StateIcon } from "../ui";
 
-/** The yellow "!" in a triangle: something here waits for the person. */
-export const Warn = (p: { title?: string }) => <i class="warn-tri" role="img" aria-label={p.title ?? wording.rig.attention} title={p.title}>!</i>;
+/** The "!" in a triangle: something here waits for the person. */
+export const Warn = (p: { title?: string }) => <span class="warn" role="img" aria-label={p.title ?? wording.rig.attention} title={p.title}><StateIcon state="warning" pulse /></span>;
 
 export interface Rigs {
   info: (server: string) => RigInfo | undefined;
@@ -29,7 +29,7 @@ export default function RigControl(p: { servers: ServerView[]; rigs: Rigs }) {
   const armed = arming.armed;
   return (
     <div class="rigs">
-      <For each={p.servers} fallback={<p class="micro">{wording.config.none}</p>}>{(s) => {
+      <For each={p.servers} fallback={<p class="set-h">{wording.config.none}</p>}>{(s) => {
         const info = () => p.rigs.info(s.id);
         const phase = () => p.rigs.phase(s.id);
         const block = () => rebootBlock(s.kind, s.status.state === "online", info());
@@ -39,7 +39,7 @@ export default function RigControl(p: { servers: ServerView[]; rigs: Rigs }) {
           <div class={`rig ${pending() ? "pending" : ""}`}>
             <div class="rig-who">
               <span class="nm">{labelOf(s)}</span>
-              <Show when={busy() || !block()} fallback={<span class="micro">{block()}</span>}><span class="micro">{rebootNote(info()?.os)}</span></Show>
+              <Show when={busy() || !block()} fallback={<span class="set-h">{block()}</span>}><span class="set-h">{rebootNote(info()?.os)}</span></Show>
             </div>
             <PhaseText phase={phase()} pending={pending()} />
             <Show when={armed() === s.id && !busy()} fallback={
@@ -63,10 +63,10 @@ export function RebootDialog(p: { servers: ServerView[]; rigs: Rigs; onClose: ()
   const phases = () => p.servers.map((s) => p.rigs.phase(s.id)?.state);
   const busy = () => phases().includes("rebooting");
   return (
-    <Dialog onClose={() => p.onClose()} size="wide" class="rig-dlg" label={wording.rig.syncedLabel} initialFocus={() => now} focus="next-tick"
-      title={<><Warn /> {wording.rig.synced}</>} crumb={<span>› {names()}</span>} hint={busy() ? wording.rig.leaveRunning : wording.rig.anytime}
-      actions={<Show when={!asked()} fallback={<Button onClick={() => p.onClose()}>CLOSE</Button>}>
-        <Button onClick={() => p.onClose()}>{lexicon.flavor.later}</Button>
+    <Dialog onClose={() => p.onClose()} size="wide" class="rig-dlg" label={wording.rig.syncedLabel} initialFocus={() => now} focus="next-tick" tone="warning"
+      title={wording.rig.synced} crumb={<span>› {names()}</span>} hint={busy() ? wording.rig.leaveRunning : wording.rig.anytime}
+      actions={<Show when={!asked()} fallback={<Button keyName="Esc" onClick={() => p.onClose()}>CLOSE</Button>}>
+        <Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.flavor.later}</Button>
         <Button ref={now} variant="primary" onClick={() => { setAsked(true); for (const s of p.servers) p.rigs.reboot(s.id); }}>{wording.rig.reboot(p.servers.length)}</Button>
       </Show>}>
       <p>{wording.rig.syncedText(p.servers.length)}</p>

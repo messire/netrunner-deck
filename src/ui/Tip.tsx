@@ -57,7 +57,7 @@ export function createTip<T>() {
     view: (side: TipSide, body: (value: T) => JSX.Element, beside?: string) => (
       <Show when={open()} keyed>{(o) => (
         <Portal>
-          <div id={id} role="tooltip" class="ui-tip" ref={(el) => queueMicrotask(() => {
+          <div id={id} role="tooltip" class="ui-tip ui-pop" ref={(el) => queueMicrotask(() => {
             const a = o.anchor.getBoundingClientRect();
             const block = (beside ? o.anchor.closest(beside) : null)?.getBoundingClientRect() ?? a;
             const at = placeTip({ left: block.left, width: block.width, top: a.top, height: a.height }, { width: el.offsetWidth, height: el.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }, side);

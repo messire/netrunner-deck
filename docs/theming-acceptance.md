@@ -6,7 +6,53 @@ the original commit `31c2e56` (v0.21.1). Checked on `main` after `43051b7` plus 
 step (see [Changes in this step](#changes-in-this-step)). Guide: [theming-guide.md](theming-guide.md);
 reference: [theming.md](theming.md).
 
+**Since #233 this page is history for the look.** The redesign (#232) changes every theme on purpose,
+Netrunner Dark too: "identical to v0.21.1" below is what held at #23, not a rule to keep. What still
+holds are the contracts and their checks; the sizes and levels now in force are in
+[ui.md › Three levels](ui.md#three-levels), what became of each token in
+[theming-inventory.md §12](theming-inventory.md#12-after-the-review-of-18).
+
 Nothing below is marked passed unless it was run in this step; what was not run says why.
+
+## The redesign of the whole interface (#232, accepted by #244)
+
+One tree was checked, `a300431`, against stage `2493e3a`, with the stand-in's invented data, the same
+window and the same words in both. All five looks: Netrunner Dark, Classic Light and Dark, Zen Light
+and Dark.
+
+| Check | Window | Result |
+| --- | --- | --- |
+| Scenarios A (RUN, two agents, HOLD, reply, dock, notice), B (USAGE, HEALTH, lost link), C (Quickhacks, LOADOUT, settings) clicked through | 1440×900; critical places at 1100×700, 100 % and 125 % | no sideways scroll, no cut button, no page error; done on `5964bd6`, one finding (#240, squeezed rows of the quickhack dialog), cured and seen again |
+| Title bar, tabs, sidebar and dock at their limits | 1280×800, 1920×1080 | pass |
+| Words of another theme | 1440, 1100 | pass |
+| `behaviour.mjs` | as each test says | 437 of 437 |
+| `contrast.mjs` | its set, five looks | text, graphic and focus: none under the limit |
+| Reduced motion | 1440 | nothing moves |
+| Idle, 20 s | 1440 | no new requests, intervals or long tasks |
+
+Sizes, stage → now, the same in every look unless said: title bar 44 → 38, tab strip 36 → 30, key bar
+34 → 26, section head 31 → 28, section title 14 (Zen 16 → 15), button 29 → 26, compact button 21 → 22,
+icon 13 → 16, run row 30 → 28 (from one to the next 35 → 30), menu row 31 → 26, USAGE row 51 → 28. Text
+size and line height of chat and terminal are unchanged.
+
+| In sight at 1440×900 / 1100×700 | stage | now |
+| --- | --- | --- |
+| Runs, by repository | 7 / 6 | 10 / 8 |
+| USAGE rows, one open | 5 / 2 | 17 / 11 |
+| Bot cards | 5 / 3 | 8 / 7 |
+| LOADOUT files | 14 / 5 | 23 / 12 |
+| Archive rows | 5 / 2 | 12 / 7 |
+| Map of an orchestrator with 124 runs | 105 | 124 |
+
+Known deviations:
+
+- The real window (#248) was tried on a Windows Server 2025 with WebView2 at 100 % and 125 %: buttons, drag, double click, edges and corners, minimize, close. Not
+  tried: the installed release, a desktop Windows, several monitors, another scale while it runs. The narrowest window gives the page about 1085 px, not 1100.
+- Idle (#246): the blinking sign of INPUT REQUIRED and the title's glitch still draw; in Zen the soft blink and the working mark do so at 60 frames/s. The limit bars stand still.
+- Memory (#247): the app holds 0.9 MiB more JS heap than before the redesign when no chat is open; a chat of 400 entries adds 9.6 MiB, as it did (9.4). The process is not larger.
+- FAILED stands first among the bots' groups, before ACTIVE and PAUSED.
+- In Zen the two selects of SYNC show only the distinct part of long node names; the whole names stand below and in the list.
+- Masking in LOADOUT knows places and shapes of secrets, not meanings: `docs/ui.md` lists what it does not cover.
 
 ## Contracts and the checks that hold them
 
@@ -24,7 +70,7 @@ Nothing below is marked passed unless it was run in this step; what was not run 
 | 10 | The #18 inventory is closed: every token name in it is a token of the contract, or a rename whose replacement is a token | `acceptance.test.ts › the theming inventory has no open row` (new) | a name nobody defines, a rename to a non-token, a renamed name still in the contract | passed (it found 3 open rows, closed in this step) |
 | 11 | Roles Netrunner paints alike are told apart in the fixture (accent / selected / danger / brand …), key roles stay apart in every theme | `theme.test.ts` (`SAME_IN_NETRUNNER`, `DIFFERENT`); `behaviour.mjs › role-split` (new, at the consumers) | accent painted like danger | passed |
 | 12 | The fixture does not lean on Netrunner (hidden dependency) | `theme.test.ts › leak check` (colours ±2 per channel in any notation, fonts); `terminal.test.ts`; `scan.mjs` over the fixture captures (new) | copied colour in hex / space `rgb()` / near-miss `rgba()` / shadow, copied font | passed |
-| 13 | Every fill that carries text has its own ink; contrast 4.5:1 (text) and 3:1 (contours) in the fixture's modes; Netrunner's known low pairs listed | `theme.test.ts › contrast` | a shared ink on a dark and a light fill | passed (2 missing inks found in the QA matrix, fixed in this step) |
+| 13 | Every fill that carries text has its own ink; contrast 4.5:1 (text) and 3:1 (contours) in the fixture's modes; no variant below since #233 | `theme.test.ts › contrast` | a shared ink on a dark and a light fill | passed (2 missing inks found in the QA matrix, fixed in this step) |
 | 14 | Effects follow the theme and reduced motion; under a family without them no decorative timer, frame or animation runs | `fx.test.ts`, `theme.test.ts › engine`, `behaviour.mjs › effects-switch` | — | passed |
 | 15 | QuotaBar shows whole segments only, re-counted at the same width on a theme switch | `quota.test.ts`, `behaviour.mjs › effects-switch` | — | passed |
 | 16 | The terminal takes a switch in place: same xterm, buffer, scrollback, selection, no PTY call; ANSI palette readable in both fixture modes | `terminal.test.ts`, `behaviour.mjs › terminal-theme-switch` | translucent / mixed terminal colour | passed |

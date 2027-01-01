@@ -1,0 +1,19 @@
+/* the sidebar: resize handle, its picture, the lines of text and server headers between rows, map cells. */
+/* sidebar */
+/* Sidebar resize handle on its right edge (rows 2–3 of the frame; the titlebar spans both columns). */
+.side-grip{position:absolute;top:var(--bar-title);bottom:var(--bar-keys);width:6px;cursor:col-resize;z-index:5;touch-action:none}
+/* the dock's own, so that its panel does not lie over half of it and its dialogs lie over all of it */
+.side-grip.right{top:0;bottom:0}
+.side-grip:hover,.side-grip:active,.hgrip:hover,.hgrip:active{background:linear-gradient(90deg,transparent,var(--line-frame),transparent)}
+/* Panel backdrops: anchored to the WINDOW (background-attachment: fixed), so a
+   panel resize only reveals more or less of the picture — nothing slides.
+   Left pins to the top-left corner at the panel's maximum width (a third of
+   the window), right to the top-right the same way, centre to the top centre
+   at window height. A dark wash keeps text readable. */
+.side{background:linear-gradient(var(--overlay-wash-side),var(--overlay-wash-side)),var(--backdrop-side) var(--backdrop-side-place);border-right:var(--border-hairline) solid var(--line-default);border-image:var(--rule-side) 0 100% 0 0/0 var(--rule-side-width) 0 0/0 calc(var(--rule-side-width) / 2) 0 0 stretch;padding:var(--panel-inset);overflow:auto;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+/* A line between the rows: a note (.micro) or, as a .ui-row, what waits for the user and a server's header */
+.row{display:flex;align-items:center;gap:var(--space-2);min-width:0;min-height:var(--row-tree);padding:0 var(--space-2) 0 10px;box-sizing:border-box}
+.row.micro{white-space:normal;overflow-wrap:anywhere}
+.row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--weight-strong)}
+.cnt{font:var(--weight-strong) var(--size-figure-large) var(--font-display);color:var(--text-figure);letter-spacing:var(--tracking-label)}
+@keyframes pulse{from{opacity:.75}to{opacity:1}}

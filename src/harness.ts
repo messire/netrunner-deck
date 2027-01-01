@@ -1,5 +1,6 @@
 import type { ArchiveEntry, HarnessRepo, HarnessItem, RepoGroup } from "./api";
 import { placement } from "./archive-tree";
+import { hideInLine } from "./harness-mask";
 import { LEXICON_IDS, activeLexicon, cached, live } from "./lexicon";
 import { wordingFor } from "./lexicon/copy";
 
@@ -68,6 +69,25 @@ export function byKind(items: HarnessItem[]): { kind: string; items: HarnessItem
   return KIND_ORDER.filter((k) => m.has(k)).map((k) => ({ kind: k, items: [...m.get(k)!].sort((a, b) => order(a).localeCompare(order(b))) }));
 }
 
+export type KindGroup = ReturnType<typeof byKind>[number];
+/** What the agent is told and how it is set up stand over the area, what it can do under it; two columns each. */
+const SETUP = [["claude_md", "rule"], ["settings", "mcp"]], ABLE = [["skill"], ["agent", "command", "hook"]];
+
+/**
+ * The files of an area as its equipment (#240): two halves of up to two columns, without the empty ones.
+ * `stacked`: one column is so much longer than the other that the room beside it would stay empty, so the
+ * groups stand one under another and share the whole width.
+ */
+export function equipment(items: HarnessItem[]): Record<"setup" | "skills", { columns: KindGroup[][]; stacked: boolean }> {
+  const groups = byKind(items);
+  const half = (kinds: string[][]) => {
+    const columns = kinds.map((k) => k.flatMap((x) => groups.filter((g) => g.kind === x))).filter((c) => c.length);
+    const rows = columns.map((c) => c.reduce((n, g) => n + g.items.length + 1, 0));
+    return { columns, stacked: rows.length > 1 && Math.max(...rows) > 2 * Math.min(...rows) + 4 };
+  };
+  return { setup: half(SETUP), skills: half(ABLE) };
+}
+
 /** Tags used across a repo's items with their counts, most used first. */
 export function tagCounts(items: HarnessItem[]): { tag: string; n: number }[] {
   const m = new Map<string, number>();
@@ -77,6 +97,14 @@ export function tagCounts(items: HarnessItem[]): { tag: string; n: number }[] {
 
 /** Items CLASSIFY would still tag (markdown instructions without tags). */
 export const untagged = (items: HarnessItem[]) => items.filter((i) => ["skill", "agent", "command", "rule"].includes(i.kind) && /\.md$/i.test(i.path) && !i.tags.length).length;
+
+const abouts = new WeakMap<HarnessItem, string>();
+/** An item's description as it may be shown and searched (#251). */
+export function aboutOf(i: HarnessItem): string {
+  let s = abouts.get(i);
+  if (s === undefined) abouts.set(i, s = hideInLine(i.description ?? ""));
+  return s;
+}
 
 /**
  * Filter repos (and their items): `query` words match repo name, item name,
@@ -89,7 +117,7 @@ export function matchHarness(repos: HarnessRepo[], query: string, tags: Readonly
   if (!words.length && !tags.size) return repos;
   const tagged = (i: HarnessItem) => !tags.size || i.tags.some((t) => tags.has(t));
   // Every set's kind label finds it, so the result does not depend on (or follow) the active set.
-  const hay = (i: HarnessItem) => `${i.kind} ${LEXICON_IDS.map((id) => kindLabels(id)[i.kind] ?? "").join(" ")} ${i.name} ${i.description ?? ""}`.toLowerCase();
+  const hay = (i: HarnessItem) => `${i.kind} ${LEXICON_IDS.map((id) => kindLabels(id)[i.kind] ?? "").join(" ")} ${i.name} ${aboutOf(i)}`.toLowerCase();
   return repos
     .map((r) => {
       const repoHit = words.every((w) => r.name.toLowerCase().includes(w));

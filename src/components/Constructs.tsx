@@ -1,18 +1,19 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
-import { DockGlyph, DockHead } from "./SideDock";
+import { For, Show, createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js";
+import { DockHead } from "./SideDock";
 import Reveal from "./Reveal";
 import type { MenuItem } from "./ContextMenu";
 import { Archive, KeptBox, MigrationBox, type Kept } from "./BotArchive";
 import { DecisionBox, Decisions } from "./BotDecisions";
 import { Details, type Part } from "./BotDetails";
 import type { Constructs as Store } from "../constructStore";
-import { GROUPS, aimAt, brokenOf, doubtOf, does, groupOf, lastOf, lifeOf, mainAct, needsUser, newConstructText, parseDoubt, parsePeriod, periodOf, placed, plain, slotsOf, span, strayed, type Act, type Aim, type Doubt, type Group, type Placed } from "../constructs";
+import { GROUPS, aimAt, brokenOf, doubtOf, does, groupOf, lastOf, lifeOf, mainAct, needsUser, newConstructText, parseDoubt, parsePeriod, periodOf, placed, plain, slotsOf, span, strayed, type Act, type Aim, type Doubt, type Group, type Placed, type Trigger } from "../constructs";
 import { waiting, type Decision } from "../decisions";
 import { NotConfirmed } from "../node";
 import { kept, snapshot } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button, CardActions, ChoiceGroup, Dialog, IconButton, Notice, Option } from "../ui";
+import { BOT_STATE, Button, CardActions, ChoiceGroup, Dialog, FoldIcon, Icon, IconButton, Notice, Option, StateIcon } from "../ui";
+import type { IconKey } from "../theme/icons";
 import PromptBox from "./PromptBox";
 
 const FOLDED = "deck.constructs.folded";
@@ -41,6 +42,13 @@ interface Props {
   onAsked?: () => void;
 }
 type View = "list" | "decisions" | "archive";
+/** Px on a card: the least of a node's name with its gap, and the fold's button (`.ct-w`, `.ct-s` in dock.css). */
+const NODE_ROOM = 42, FOLD_ROOM = 26;
+/** What sets a bot to work, as a picture; its words stand in the card's second line. */
+const KIND: Record<Trigger["kind"], IconKey> = { interval: "bot.interval", cron: "bot.cron", live: "bot.live", event: "bot.event" };
+/** The card last opened and the unfolded ones (`Placed.id`): they outlive the closed panel, not the window. */
+const [chosen, setChosen] = createSignal<string | null>(null);
+const [unfolded, setUnfolded] = createSignal<Record<string, boolean>>({});
 
 /** CONSTRUCTS (#76): the bots of every linked node, whichever chat is open. */
 export default function Constructs(p: Props) {
@@ -49,10 +57,25 @@ export default function Constructs(p: Props) {
   // One flat list, so that a card, its menu and its boxes stay with their bot whatever moves around it (#106).
   const bots = kept(() => placed(nodes()), "id");
   const inGroup = (g: Group) => bots().filter((x) => groupOf(x) === g);
-  const shown = createMemo(() => GROUPS.filter((g) => bots().some((x) => groupOf(x) === g)), undefined, { equals: (a, b) => a.join() === b.join() });
   const broken = kept(() => brokenOf(nodes()), "id");
   const [folded, setFolded] = createSignal<Record<string, boolean>>(parsed(FOLDED));
   const fold = (g: Group) => { const next = { ...folded(), [g]: !folded()[g] }; setFolded(next); write(FOLDED, JSON.stringify(next)); };
+  /** The list as it stands: a group's head, then its cards. One flat list, so that a bot whose state changes takes its card along. */
+  const rows = createMemo(() => GROUPS.flatMap((g): (Group | Placed)[] => { const of = inGroup(g); return of.length ? [g, ...(folded()[g] ? [] : of)] : []; }));
+  // A moved element loses the focus: the same button gets it back, or the card's group when that is folded.
+  let list!: HTMLDivElement;
+  let held: { el: HTMLElement; id: string } | null = null;
+  createComputed(on(rows, () => {
+    const el = document.activeElement, id = el instanceof HTMLElement ? el.closest<HTMLElement>(".ct[data-bot]")?.dataset.bot : undefined;
+    held = id ? { el: el as HTMLElement, id } : null;
+  }, { defer: true }));
+  createEffect(on(rows, () => {
+    const was = held;
+    held = null;
+    if (!was || (document.activeElement && document.activeElement !== document.body)) return;
+    const x = find(was.id);
+    (was.el.isConnected ? was.el : x && list.querySelector<HTMLElement>(`.ct-gh[data-group=${groupOf(x)}]`))?.focus({ preventScroll: true });
+  }, { defer: true }));
   const [view, setView] = createSignal<View>("list");
   // An archive is offered where a node has one.
   const views = (): View[] => ["list", "decisions", ...(nodes().some((n) => does(n, "life")) ? ["archive" as const] : [])];
@@ -92,7 +115,23 @@ export default function Constructs(p: Props) {
   const drafts = new Map<string, string>();
   const [keptBot, setKeptBot] = createSignal<Kept | null>(null);
   const [report, setReport] = createSignal<string | null>(null);
-  const details = (id: string, part?: Part, task?: string | null) => { const x = find(id); if (x) setOpen({ aim: aimAt(x), part, task }); };
+  const details = (id: string, part?: Part, task?: string | null) => { const x = find(id); if (x) { setChosen(id); setOpen({ aim: aimAt(x), part, task }); } };
+  // Opened again, the panel stands where it was left.
+  /** What has no room on a card: `name` leaves none for the node, which goes to the line below; `says`: the reason is cut, so it unfolds. */
+  const [tight, setTight] = createSignal<Record<string, { name: boolean; says: boolean }>>({});
+  const measure = () => {
+    const was = tight(), next: Record<string, { name: boolean; says: boolean }> = {};
+    for (const card of list.querySelectorAll<HTMLElement>(".ct")) {
+      const id = card.dataset.bot!, name = card.querySelector(".ct-n")!, line = card.querySelector(".ct-s")!, why = line.querySelector<HTMLElement>("b");
+      const open = card.classList.contains("open");
+      next[id] = open && was[id] ? was[id] : { name: name.scrollWidth + NODE_ROOM > name.parentElement!.clientWidth, says: !!why && why.offsetWidth > line.clientWidth - (card.querySelector(".ct-fold") ? FOLD_ROOM : 0) };
+    }
+    if (JSON.stringify(next) !== JSON.stringify(was)) setTight(next);
+  };
+  const said = createMemo(() => `${shownView()}${JSON.stringify(rows().map((x) => (typeof x === "string" ? x : [x.id, x.bot.name, groupOf(x) === "failed" || needsUser(x) ? lastOf(x, now()) : ""])))}`);
+  createEffect(on(said, measure));
+  onMount(() => { const sized = new ResizeObserver(measure); sized.observe(list); onCleanup(() => sized.disconnect()); });
+  onMount(() => { const id = chosen(); if (id) [...list.querySelectorAll<HTMLElement>(".ct")].find((el) => el.dataset.bot === id)?.scrollIntoView?.({ block: "nearest" }); });
   createEffect(on(() => p.asked, (id) => { if (id) { details(id); p.onAsked?.(); } }));
   const press = (x: Placed, a: Act) => { if (x.bot.chat) p.onOpenPane(x.bot.chat.pane); else if (a === "details") details(x.id); else void act(aimAt(x), a); };
   /** A command from the details: what changed under them is said once, then they stand for what is shown now. */
@@ -117,6 +156,7 @@ export default function Constructs(p: Props) {
   const migrated = (all: boolean) => nodes().filter((n) => n.migration && does(n, "migration") && (all || n.migration.state !== "" || reports()[n.id] !== n.migration.version));
 
   const menu = (e: MouseEvent, x: Placed) => {
+    setChosen(x.id);
     if (x.bot.chat) { const { pane } = x.bot.chat; p.onMenu(e, x.bot.name, [{ label: w().acts.open, run: () => p.onOpenPane(pane) }]); return; }
     // Everything a row does is meant for this bot as it is now, not for whatever the card shows when it is pressed.
     const aim = aimAt(x), m = w().menu, b = x.bot, up = x.node.error === null, still = up && !b.leaving && !b.arriving, over = !!b.life?.ended;
@@ -138,27 +178,34 @@ export default function Constructs(p: Props) {
   const restore = (aim: Aim) => run(aim.id, () => { const x = same(aim); return p.store.act(aim.node, "archive.restore", { id: aim.bot, revision: x.bot.revision }); });
 
   const Bot = (q: { x: Placed }) => {
-    const b = () => q.x.bot;
+    const b = () => q.x.bot, up = () => q.x.node.error === null, state = () => groupOf(q.x);
     const button = () => mainAct(q.x);
-    /** Its life under its state: until when, who is busy, what comes next. An older server says none of it. */
-    const more = () => { const x = b(), look = x.life?.last_look; return x.life?.ended ? [] : [lifeOf(x.life?.spec), look && x.life!.spec.kind !== "persistent" ? w().looked(w().looks[look.evidence.state] ?? look.evidence.state, span(now() + q.x.node.skew - look.at_ms)) : null, x.queue ? slotsOf(x.queue) : null, x.next ? w().upNext(x.next) : null].filter((t) => t !== null); };
+    const failed = () => state() === "failed", asks = () => up() && needsUser(q.x), says = createUniqueId();
+    const period = () => [periodOf(b().trigger), b().chat && w().chatUntil(span(b().chat!.ends_ms - now() - q.x.node.skew))].filter(Boolean).join(" · ");
+    /** What unfolds under it: until when, who is busy, what comes next, what it is for. An older server says little of it. */
+    const more = () => { const x = b(), look = x.life?.last_look; return [...(x.life?.ended ? [] : [lifeOf(x.life?.spec), look && x.life!.spec.kind !== "persistent" ? w().looked(w().looks[look.evidence.state] ?? look.evidence.state, span(now() + q.x.node.skew - look.at_ms)) : null, x.queue ? slotsOf(x.queue) : null, x.next ? w().upNext(x.next) : null]), x.about].filter((t): t is string => !!t); };
+    const room = () => tight()[q.x.id], unfolds = () => !!more().length || !!room()?.says;
+    const isOpen = () => unfolded()[q.x.id] && unfolds();
+    /** The node, where the name took its place. */
+    const node = () => (room()?.name ? `${q.x.node.name} · ` : "");
     return (
-      <article class={`ct is-${q.x.node.error !== null ? "unknown" : b().state}`} data-bot={q.x.id} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
-        <span class="ct-seal" aria-hidden="true"><DockGlyph tab="constructs" /></span>
-        <button type="button" class="ct-main" onClick={() => press(q.x, "details")} title={[b().name, b().about].filter(Boolean).join("\n")}>
-          <b class="ct-n">{b().name}</b>
-          <span class="ct-w">{q.x.node.name} · {periodOf(b().trigger)}<Show when={b().chat}>{(c) => <> · {w().chatUntil(span(c().ends_ms - now() - q.x.node.skew))}</>}</Show></span>
-          <span class="ct-s" classList={{ bad: q.x.node.error === null && b().state === "failed", ask: q.x.node.error === null && needsUser(q.x) }}>{lastOf(q.x, now())}</span>
+      <article class={`ct ui-row is-card is-${state()}`} classList={{ sel: chosen() === q.x.id, open: isOpen(), "is-tall": isOpen(), "is-success": state() === "active" && !asks(), "is-attention": asks() && !failed(), "is-error": failed() }} data-bot={q.x.id} aria-label={`${b().name} · ${w().groups[state()]}`} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
+        <span class="ct-seal"><span class="ct-kind"><Icon name={b().chat ? "bot.chat" : KIND[b().trigger.kind] ?? "bot.event"} size={20} /></span><StateIcon state={asks() ? "input" : BOT_STATE[state()]} /></span>
+        <button type="button" class="ct-main" aria-describedby={says} onClick={() => press(q.x, "details")} title={[`${b().name} · ${q.x.node.name}`, period(), lastOf(q.x, now()), b().about].filter(Boolean).join("\n")}>
+          <b class="ct-n">{b().name}</b><Show when={!room()?.name}><span class="ct-w">{q.x.node.name}</span></Show>
         </button>
         <span class="ct-ops">
-          <Show when={button()}>{(a) => <Button size="compact" variant={a() === "retry" || a() === "details" ? "caution" : "secondary"} disabled={busy()[q.x.id]} aria-label={`${w().acts[a()]} · ${b().name}`} onClick={(e) => { if (e.detail < 2) press(q.x, a()); }}>{w().acts[a()]}</Button>}</Show>
-          <IconButton size="compact" variant="quiet" label={w().more(b().name)} title={w().more(b().name)} onClick={(e) => menu(e, q.x)}>⋮</IconButton>
+          <Show when={button()}>{(a) => <Button size="compact" variant={a() === "retry" || a() === "details" ? "caution" : "secondary"} aria-disabled={busy()[q.x.id] || undefined} aria-label={`${w().acts[a()]} · ${b().name}`} onClick={(e) => { if (e.detail < 2 && !busy()[q.x.id]) press(q.x, a()); }}>{w().acts[a()]}</Button>}</Show>
+          <IconButton size="compact" variant="quiet" label={w().more(b().name)} title={w().more(b().name)} onClick={(e) => menu(e, q.x)}><Icon name="action.more" /></IconButton>
         </span>
-        <Show when={more().length}><div class="ct-more"><For each={more()}>{(t) => <span class="ct-s" title={t}>{t}</span>}</For></div></Show>
-        <Show when={errors()[q.x.id]}>{(e) => <p class="ct-err" role="alert">✕ {e()}</p>}</Show>
+        <span class="ct-s" id={says}><Show when={failed() || asks()} fallback={<>{node()}{period()} · {lastOf(q.x, now())}</>}><b classList={{ bad: failed(), ask: !failed() }}>{lastOf(q.x, now())}</b> · {node()}{period()}</Show></span>
+        <Show when={unfolds()}><button type="button" class="ct-fold" aria-expanded={isOpen()} aria-label={`${w().parts.about} · ${b().name}`} onClick={() => setUnfolded({ ...unfolded(), [q.x.id]: !isOpen() })}><FoldIcon open={isOpen()} /></button></Show>
+        <Show when={isOpen() && more().length}><div class="ct-more"><For each={more()}>{(t) => <span>{t}</span>}</For></div></Show>
+        <Show when={errors()[q.x.id]}>{(e) => <p class="ct-err" role="alert"><StateIcon state="failed" /> {e()}</p>}</Show>
       </article>
     );
   };
+  const Head = (q: { g: Group }) => <button type="button" class={`ct-gh is-${q.g}`} data-group={q.g} aria-expanded={!folded()[q.g]} onClick={() => fold(q.g)}><FoldIcon open={!folded()[q.g]} /> {w().groups[q.g]} <b>{inGroup(q.g).length}</b></button>;
 
   const names = (f: (n: ReturnType<typeof nodes>[number]) => boolean) => nodes().filter(f).map((n) => n.name).join(", ");
   return (
@@ -166,28 +213,23 @@ export default function Constructs(p: Props) {
       <DockHead tab="constructs" />
       <div class="ct-views"><ChoiceGroup size="compact" label={w().views.label} value={shownView()} onChange={setView}
         items={views().map((id) => ({ id, get label() { return id === "decisions" ? w().views.decisions(waits()) : w().views[id]; }, get title() { return id === "decisions" && waits() ? w().nAsking(waits()) : undefined; } }))} /></div>
-      <div class="hk-list ct-list" data-view={shownView()}>
+      <div ref={list} class="hk-list ct-list" data-view={shownView()}>
         <Show when={notice()}>{(t) => <div class="ct-notice"><Notice tone="warning"><span role="alert">{t()}</span></Notice><Button size="compact" variant="quiet" onClick={() => setNotice(null)}>{w().dismiss.toUpperCase()}</Button></div>}</Show>
         <Show when={shownView() !== "decisions"}><For each={migrated(shownView() === "archive")}>{(n) => (
-          <div class="ct-report"><span class="micro">{wording.migration.line(n.name, n.migration!.done, n.migration!.total)}</span><Button size="compact" onClick={() => openReport(n.id)}>{wording.migration.open}</Button></div>
+          <div class="ct-report"><span class="micro" title={wording.migration.line(n.name, n.migration!.done, n.migration!.total)}>{wording.migration.line(n.name, n.migration!.done, n.migration!.total)}</span><Button size="compact" onClick={() => openReport(n.id)}>{wording.migration.open}</Button></div>
         )}</For></Show>
         <Show when={shownView() === "decisions"}><Decisions store={p.store} now={now()} onOpen={decide} onBot={(id) => details(id)} /></Show>
         <Show when={shownView() === "archive"}><Archive nodes={nodes()} onOpen={(k) => { setNotice(null); setKeptBot(k); }} /></Show>
         <Show when={shownView() === "list"}>
           <For each={broken()}>{(n) => (
             <section class="ct-broken" tabindex="0" aria-label={w().broken(n.name)}>
-              <Notice tone="danger">✕ {w().broken(n.name)}</Notice>
+              <Notice tone="danger">{w().broken(n.name)}</Notice>
               <Show when={n.stale}><p class="micro ct-note">{w().brokenStale}</p></Show>
               <ul><For each={n.records}>{(r) => <li><b>{r.id}</b> — {r.reason}</li>}</For></ul>
             </section>
           )}</For>
-          <For each={shown()}>{(g) => (
-            <section class={`ct-group is-${g}`} aria-label={w().groups[g]}>
-              <button type="button" class="ct-gh" aria-expanded={!folded()[g]} onClick={() => fold(g)}><span aria-hidden="true">{folded()[g] ? "▸" : "▾"}</span> {w().groups[g]} <b>{inGroup(g).length}</b></button>
-              <Show when={!folded()[g]}><For each={inGroup(g)}>{(x) => <Bot x={x} />}</For></Show>
-            </section>
-          )}</For>
-          <Show when={!bots().length && !broken().length}><div class="hk-empty">▞ {lexicon.empty.constructs}<br />{w().noneHint}</div></Show>
+          <For each={rows()}>{(r) => (typeof r === "string" ? <Head g={r} /> : <Bot x={r} />)}</For>
+          <Show when={!bots().length && !broken().length}><div class="hk-empty">{lexicon.empty.constructs}<br />{w().noneHint}</div></Show>
         </Show>
         <Show when={shownView() !== "archive"}>
           <Show when={names((n) => n.error === null && does(n, "holds") && !n.ice)}>{(t) => <p class="micro ct-note">{wording.ice.toggle(t())}: off</p>}</Show>
@@ -195,7 +237,7 @@ export default function Constructs(p: Props) {
           <Show when={names((n) => n.error !== null && !n.broken.length && (shownView() === "decisions" || !n.bots.length))}>{(t) => <p class="micro ct-note">{w().lostNodes(t())}</p>}</Show>
         </Show>
       </div>
-      <div class="dock-foot"><Button size="compact" onClick={() => setMaking(true)} title={w().newHint} icon="+">{lexicon.actions.construct.new}</Button></div>
+      <div class="dock-foot"><Button size="compact" onClick={() => setMaking(true)} title={w().newHint} icon={<Icon name="action.add" />}>{lexicon.actions.construct.new}</Button></div>
 
       <Reveal as="window" when={open() && find(open()!.aim.id) ? { o: open()!, x: find(open()!.aim.id)! } : null}>{(v) => (
         <Details x={v().x} now={now()} part={v().o.part} task={v().o.task} busy={!!busy()[v().x.id]} error={errors()[v().x.id] ?? null} decisions={p.store.decisions().filter((d) => d.hold && d.node === v().x.node.id && d.botId === v().x.bot.id)}
@@ -218,8 +260,8 @@ export default function Constructs(p: Props) {
           ok={(v) => { const { aim } = x(); const trigger = parsePeriod(v); void run(aim.id, async () => { if (!trigger) throw new Error(w().periodBad); const at = same(aim, true); await p.store.act(aim.node, "update", { id: aim.bot, revision: at.bot.revision, set: { trigger } }); }); }} />
       )}</Reveal>
       <Reveal as="window" when={removing()}>{(r) => (
-        <Dialog label={lexicon.actions.construct.delete} title={`▞ ${lexicon.actions.construct.delete}`} crumb={`${r().aim.name} · ${r().node}`} onClose={() => setRemoving(null)}
-          actions={<><Button onClick={() => setRemoving(null)}>{lexicon.verbs.cancel}</Button><Button variant="danger" onClick={() => { const { aim } = r(); setRemoving(null); void act(aim, "delete", { confirm: true }); }}>{lexicon.actions.construct.delete}</Button></>}>
+        <Dialog tone="danger" label={lexicon.actions.construct.delete} title={`${lexicon.actions.construct.delete}`} crumb={`${r().aim.name} · ${r().node}`} onClose={() => setRemoving(null)}
+          actions={<><Button keyName="Esc" onClick={() => setRemoving(null)}>{lexicon.verbs.cancel}</Button><Button variant="danger" onClick={() => { const { aim } = r(); setRemoving(null); void act(aim, "delete", { confirm: true }); }}>{lexicon.actions.construct.delete}</Button></>}>
           <p class="ct-text">{w().deleteText(r().would.runs, r().would.events, bytes(r().would.data_bytes))}</p>
           <Show when={r().would.unknown}><Notice tone="warning">{w().deleteUnknown(r().would.unknown)}</Notice></Show>
         </Dialog>
@@ -240,8 +282,8 @@ const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(
 export function MoveBox(p: { name: string; from: string; to: string; asked?: boolean; onGo: () => void; onClose: () => void }) {
   const title = () => lexicon.actions.construct.move;
   return (
-    <Dialog label={title()} title={`▞ ${title()}`} crumb={`${p.from} → ${p.to}`} onClose={() => p.onClose()}
-      actions={<><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" onClick={() => p.onGo()}>{title()}</Button></>}>
+    <Dialog icon="action.swap" label={title()} title={`${title()}`} crumb={`${p.from} → ${p.to}`} onClose={() => p.onClose()}
+      actions={<><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button><Button variant="primary" onClick={() => p.onGo()}>{title()}</Button></>}>
       <p class="ct-text">{p.asked ? `${wording.constructs.moveAsked} ` : ""}{wording.constructs.moveText(p.name, p.from, p.to)}</p>
     </Dialog>
   );
@@ -272,13 +314,13 @@ function NewBox(p: { mains: MainChat[]; onSend: (pane: string, text: string) => 
   };
   const title = () => lexicon.actions.construct.new;
   return (
-    <Dialog size="wide" label={title()} title={`▞ ${title()}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => box} hint={w().newHint}
+    <Dialog size="wide" icon="action.add" label={title()} title={`${title()}`} busy={busy()} dismiss="press" onClose={() => p.onClose()} initialFocus={() => box} hint={w().newHint}
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey) { void send(); return true; } }}
-      actions={<><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button>
+      actions={<><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button>
         <Show when={p.mains.length} fallback={<Button variant="primary" onClick={() => { p.onClose(); p.onNewMain(); }}>{w().startMain}</Button>}>
-          <Show when={!doubt()}><Button variant="primary" disabled={busy() || !text().trim() || !main()} onClick={() => void send()}>{w().send}</Button></Show>
+          <Show when={!doubt()}><Button keyName="Ctrl+Enter" variant="primary" disabled={busy() || !text().trim() || !main()} onClick={() => void send()}>{w().send}</Button></Show>
         </Show></>}>
-      <textarea ref={box} class="arc-q wide ct-wish" rows={5} aria-label={w().wish} placeholder={`${w().wish}.\n\n${w().wishExample}`} value={text()} onInput={(e) => { setText(e.currentTarget.value); write(DRAFT, e.currentTarget.value || null); }} />
+      <textarea ref={box} class="ui-field arc-q wide ct-wish" rows={5} aria-label={w().wish} placeholder={`${w().wish}.\n\n${w().wishExample}`} value={text()} onInput={(e) => { setText(e.currentTarget.value); write(DRAFT, e.currentTarget.value || null); }} />
       <Show when={p.mains.length > 1}>
         <div class="lbl">{w().whichMain}</div>
         <For each={p.mains}>{(m) => <Option mark={main()?.pane === m.pane ? "●" : "○"} label={m.name} hint={m.node} state={main()?.pane === m.pane ? "selected" : undefined} onPick={() => setPick(m.pane)} />}</For>

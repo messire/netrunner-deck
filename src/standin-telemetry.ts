@@ -7,7 +7,7 @@
  * in place of the stand-in's servers), `partial` (one node lacks calls, one
  * began in mid-week), `late` (every node began in mid-week, and on one day nothing was asked), `offline`, `old` (a deck-server without it), `fail`
  * (every node), `empty`, `slow` (the first answer after 3 s, the others one by one), `never`, `many` (groups
- * with long names), `bots` (bots with equal, long and missing names, one renamed on one node), with it one of `waste` (some ask the model for nothing),
+ * with long names), `huge` (figures of many digits), `bots` (bots with equal, long and missing names, one renamed on one node), with it one of `waste` (some ask the model for nothing),
  * `few` (hardly any runs), `clear` (nothing to see in any), `oldbots` (no node knows `deck.usage.bots`), `folded` (the bots are among a node's `other`). Test hook: `window.__deckUsage` (what was asked).
  */
 import { USAGE_HEADER, type UsageAttribution, type UsageBot, type UsageBotAsk, type UsageBotRow, type UsageBots, type UsageBotsAsk, type UsageCall, type UsageCell, type UsageCoverage, type UsageDetailAsk, type UsageGroup, type UsageReport, type UsageShare, type UsageSlice, type UsageSliceName, type UsageWhere } from "./usage-rpc";
@@ -99,7 +99,7 @@ export function telemetryScene(kinds: string) {
     cell[at("no_paid")] = calls;
     if (node === 3) { cell[at("paid")] = 180_000; cell[at("no_paid")] = calls - 10; }
     if (is.has("partial") && node === 1) { cell[at("no_cw")] = 3; cell[at("no_est")] = 3; cell[at("more")] = 1; cell[at("no_ms")] = 2; cell[at("rest")] = Math.round(input / 40); }
-    return cell;
+    return is.has("huge") ? cell.map((n) => n && n * 100_003) : cell;
   };
   const from = (node: number, edges: number[]) => (is.has("late") || (is.has("partial") && node === 2) ? edges[2] + 9 * 3600 * K : null);
   const columns = (node: number, edges: number[]) => edges.slice(0, -1).map((_, i) => { const f = from(node, edges); return f !== null && f >= edges[i + 1] ? zero() : column(node, i); });

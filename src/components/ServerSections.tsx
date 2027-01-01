@@ -1,6 +1,7 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
 import { kindLabel, type Source } from "../sources";
-import { Badge, ServerSection } from "../ui";
+import { lexicon } from "../lexicon";
+import { Badge, Button, Notice, ServerSection, Icon, LINK_STATE, StateIcon } from "../ui";
 
 /**
  * HARNESS, UPLINK, ARCHIVE and QUICKHACKS show the server picked on the
@@ -18,7 +19,15 @@ export default function ServerSections<T>(p: {
   /** The number on a section's header (files, sessions, pulls, hacks). */
   count: (s: Source<T>) => number | string;
   children: (s: Source<T>) => JSX.Element;
+  /** In a narrow column: what a server runs is said by the tooltip, its name has the room. */
+  narrow?: boolean;
+  /** Asks the servers again: a button beside the reason of a failure. */
+  onRetry?: () => void;
 }) {
+  /** Why a server shows nothing, and what can be done about it, side by side. */
+  const Failed = (q: { why: string }) => (
+    <div class="src-fail" role="alert"><Notice tone="danger">{q.why}</Notice><Show when={p.onRetry}>{(again) => <Button icon={<Icon name="action.refresh" />} onClick={() => again()()}>{lexicon.verbs.refresh}</Button>}</Show></div>
+  );
   const [folded, setFolded] = createSignal<Record<string, boolean>>(loadFolded(p.view));
   const fold = (id: string) => {
     const next = { ...folded(), [id]: !folded()[id] };
@@ -28,16 +37,16 @@ export default function ServerSections<T>(p: {
   return (
     <Show when={p.sources.length > 1} fallback={<Show when={p.sources[0]}>{(s) => (
       // One server: its failure stands in for its data (never an endless SCANNING…).
-      <Show when={!(s().error && s().data === undefined)} fallback={<div class="arc-empty src-err" title={s().error ?? ""}>✕ {s().error}</div>}>{p.children(s())}</Show>
+      <Show when={!(s().error && s().data === undefined)} fallback={<Failed why={s().error ?? ""} />}><Show when={s().down}>{(m) => <Failed why={m()} />}</Show>{p.children(s())}</Show>
     )}</Show>}>
       <For each={p.sources}>{(s) => (
-        <ServerSection variant="view" name={s.name} link={s.error ? "bad" : s.data === undefined ? "wait" : "ok"} down={!!s.error}
-          folded={!!folded()[s.id]} onFold={() => fold(s.id)} title={`${s.error ?? s.name} · click to ${folded()[s.id] ? "unfold" : "fold"}`}
+        <ServerSection variant="view" name={s.name} link={s.error || s.down ? "bad" : s.data === undefined ? "wait" : "ok"} down={!!(s.error || s.down)}
+          folded={!!folded()[s.id]} onFold={() => fold(s.id)} title={`${s.error ?? s.down ?? `${s.name} · ${kindLabel(s.kind)}`} · click to ${folded()[s.id] ? "unfold" : "fold"}`}
           marks={<>
-            <Badge>{kindLabel(s.kind)}</Badge>
-            <Show when={s.error}><Badge tone="warning" title={s.error ?? ""}>UNAVAILABLE</Badge></Show>
+            <Show when={!p.narrow}><Badge>{kindLabel(s.kind)}</Badge></Show>
+            <Show when={s.error ?? s.down}><Badge tone="warning" title={s.error ?? s.down ?? ""}>UNAVAILABLE</Badge></Show>
           </>} count={p.count(s)}>
-          <Show when={s.error} fallback={p.children(s)}>{(m) => <div class="arc-empty src-err" title={m()}>✕ {m()}</div>}</Show>
+          <Show when={s.error} fallback={<><Show when={s.down}>{(m) => <Failed why={m()} />}</Show>{p.children(s)}</>}>{(m) => <Failed why={m()} />}</Show>
         </ServerSection>
       )}</For>
     </Show>
@@ -48,7 +57,7 @@ export default function ServerSections<T>(p: {
 export function SourceTag(p: { sources: Source<unknown>[] }) {
   return (
     <Show when={p.sources.length === 1 && p.sources[0]}>{(s) => (
-      <span class="src-on micro" title={s().id}>ON <b>{s().name.toUpperCase()}</b> · {kindLabel(s().kind)}</span>
+      <span class="src-on micro" title={s().error ?? s().down ?? s().id}><StateIcon state={LINK_STATE[s().error || s().down ? "bad" : s().data === undefined ? "wait" : "ok"]} /> ON <b>{s().name.toUpperCase()}</b> · {kindLabel(s().kind)}</span>
     )}</Show>
   );
 }

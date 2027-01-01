@@ -22,3 +22,8 @@ export function withOpen(folders: readonly { name: string; root: string }[], che
   const open = new Set(checkouts.map(pathKey));
   return folders.map(({ name, root }) => ({ name, root, open: open.has(pathKey(root)) }));
 }
+
+/** Every long path in a text with its middle left out: where it starts and its last name stay (`/home/…/build.mjs`). Addresses stay whole. */
+export const shortPaths = (text: string): string =>
+  text.replace(/(^|[\s"'`=(])((?:~|\.{1,2}|[A-Za-z]:)?[\\/])([^\s"'`\\/]+)(?:[\\/][^\s"'`\\/]+){2,}([\\/])([^\s"'`\\/]+)/g,
+    (all, before: string, root: string, first: string, sep: string, last: string) => (all.length > 28 ? `${before}${root}${first}${sep}…${sep}${last}` : all));

@@ -126,12 +126,15 @@ export function styledShared(src: string): string[] {
  */
 const POLICY = /^:root\[data-fx-[\w-]+="off"\]/;
 
+/** Rules outside ui.css that feed the contour by hand (`--ui-*`): a row's tone, a popup, a region say it there. */
+export const handFed = (css: string): string[] => [...stripComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , b]) => /(?:^|;)\s*--ui-[\w-]+\s*:/.test(b)).map(([, s]) => s.trim());
+
 describe("no screen restyles a shared control", () => {
   const ui = readFileSync(join(SRC, "ui/ui.css"), "utf8");
   const shared = sharedClasses(ui);
 
   it("the scans fire on planted samples", () => {
-    expect(shared.has("ui-btn") && shared.has("ui-field") && shared.has("ui-choice") && shared.has("ui-q-bar")).toBe(true);
+    expect(shared.has("ui-btn") && shared.has("ui-field") && shared.has("ui-seg") && shared.has("ui-q-bar")).toBe(true);
     const s = new Set(["ui-btn", "ui-badge", "ui-field"]);
     expect(sharedOverrides(".archive .ui-btn{color:var(--danger)}", s)).toEqual([".archive .ui-btn{color}"]);
     expect(sharedOverrides(".prefs td>.ui-badge.x{border-color:var(--line-default);margin:0}", s)).toEqual([".prefs td>.ui-badge.x{border-color}"]);
@@ -148,6 +151,11 @@ describe("no screen restyles a shared control", () => {
     expect(css.length).toBeGreaterThan(0);
     const bad = css.flatMap(([f, s]) => sharedOverrides(s, shared).filter((r) => !POLICY.test(r)).map((r) => `${f}: ${r}`));
     expect(bad).toEqual([]);
+  });
+
+  it("no stylesheet outside ui.css sets the contour's variables (#233)", () => {
+    expect(handFed(".a{color:red;--ui-edge:var(--danger)}.b{border-color:var(--ui-line)}")).toEqual([".a"]);
+    expect(Object.entries(files(/\.css$/)).filter(([f]) => f !== "ui/ui.css").flatMap(([f, s]) => handFed(s).map((r) => `${f}: ${r}`))).toEqual([]);
   });
 
   it("no screen gives a shared component a style of its own", () => {

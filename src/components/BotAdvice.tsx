@@ -4,7 +4,7 @@ import { constructCall } from "../constructStore";
 import { plain, type ConstructDetails, type Placed } from "../constructs";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, Notice, createArmed, type BadgeTone } from "../ui";
+import { Badge, Button, FoldIcon, Notice, createArmed, type BadgeTone } from "../ui";
 
 const TONE: Record<Verdict, BadgeTone> = { same: "success", better: "success", other: "warning", worse: "danger", neither: "danger" };
 const List = (q: { k: string; v: string[] }) => <Show when={q.v.length}><dt>{q.k}</dt><dd><ul class="ct-lines"><For each={q.v}>{(x) => <li>{x}</li>}</For></ul></dd></Show>;
@@ -78,9 +78,9 @@ export default function BotAdvice(p: { x: Placed; stamp: string | null; off: boo
         <dt>{w().safe}</dt><dd>{q.v.whole ? w().safeWhole : w().safeAsk}</dd>
       </dl>
       <Show when={q.v.unjudged}><p class="ct-text">{w().unjudged(q.v.unjudged)}</p></Show>
-      <details class="ct-over ba-examples"><summary>{w().examples(q.v.examples.length)}</summary>
+      <details class="ct-over ba-examples"><summary><FoldIcon open={false} /> {w().examples(q.v.examples.length)}</summary>
         <p class="micro ct-note">{w().examplesHint}{q.v.servers.length ? ` ${w().answersFor(q.v.servers.join(", "))}` : ""}</p>
-        <textarea class="arc-q wide ct-wish" rows={8} spellcheck={false} aria-label={w().examplesLabel} value={typed() ?? JSON.stringify(q.v.examples, null, 2)} onInput={(e) => setTyped(e.currentTarget.value)} />
+        <textarea class="ui-field arc-q wide ct-wish" rows={8} spellcheck={false} aria-label={w().examplesLabel} value={typed() ?? JSON.stringify(q.v.examples, null, 2)} onInput={(e) => setTyped(e.currentTarget.value)} />
         <div class="ct-row"><Button size="compact" disabled={off() || typed() === null} onClick={() => void look()}>{w().readExamples}</Button></div>
       </details>
       <div class="ct-row"><Button size="compact" variant="success" disabled={off() || !q.v.can || typed() !== null} onClick={(e) => { if (e.detail < 2) void start(); }}>{w().start}</Button><Button size="compact" variant="quiet" onClick={() => { setPlan(null); setTyped(null); }}>{lexicon.verbs.cancel}</Button></div>
@@ -88,7 +88,7 @@ export default function BotAdvice(p: { x: Placed; stamp: string | null; off: boo
   );
   return (
     <details class="ct-over ba" data-advice={a()?.is} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
-      <summary>{w().title}</summary>
+      <summary><FoldIcon open={false} /> {w().title}</summary>
       <Show when={got.state === "errored"}><Notice tone="danger">{plain(got.error)}</Notice></Show>
       <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
       <Show when={before() !== null && p.x.bot.version !== before()}>

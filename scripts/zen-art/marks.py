@@ -1,5 +1,5 @@
 """Writes the Zen marks of ZEN-FIX (#31-#36): seals of the views, brush arrows, the tree's
-connectors and open outlines, the session-map state marks, the soft edges of messages and
+the session-map state marks, the soft edges of messages and
 steps, the QuotaBar prints and the ragged sides of a dialog's paper.
 
     python3 scripts/zen-art/marks.py
@@ -39,23 +39,6 @@ def mask_file(name, paths, w, h):
     write(name, f'<g fill="#fff" fill-rule="evenodd">{group(paths)}</g>', w, h)
 
 # ---- shapes ----------------------------------------------------------------------------
-
-def band(seed, cx, cy, r, w, a0, a1, n=64, rough=0.12, taper=0.6, squash=1.0):
-    """An arc of a brush ring from angle a0 to a1 (radians): thick in the middle, thinner at its ends."""
-    rng = random.Random(seed)
-    ro, ri = noise1d(rng, 4, 2.0), noise1d(rng, 4, 2.0)
-    thick = noise1d(rng, 3, 1.0)
-    out, inn = [], []
-    for k in range(n + 1):
-        t = k / n
-        a = a0 + (a1 - a0) * t
-        press = (1 - taper) + taper * math.sin(math.pi * min(1.0, max(0.0, t))) ** 0.5
-        hw = w / 2 * press * (1 + 0.15 * thick(t))
-        r1 = r + hw + rough * w * ro(t)
-        r2 = max(0.2, r - hw + rough * w * ri(t))
-        out.append((cx + r1 * math.cos(a), cy + r1 * math.sin(a) * squash))
-        inn.append((cx + r2 * math.cos(a), cy + r2 * math.sin(a) * squash))
-    return ring(out + inn[::-1])
 
 def disc(seed, cx, cy, r, n=48, rough=0.1, a0=0.0, a1=2 * math.pi, chord=False):
     """A filled blot; with a0..a1 and chord, the part of it on one side of a chord (a half disc)."""
@@ -158,47 +141,7 @@ seal("seal-telemetry", 233, False, [
     R(46, 7.4, 7.3, 9.6, 8.7), R(47, 10.9, 6.9, 13.1, 8.3), R(48, 14.4, 7.3, 16.6, 8.7),
     R(49, 7.4, 12, 9.6, 13.5), R(50, 10.9, 12, 13.1, 13.5), R(51, 10.9, 14.4, 13.1, 15.9), R(52, 14.4, 15.1, 16.6, 16.6)])
 
-# ---- arrows (#31): two strokes of a brush, a chevron that turns open; the active filter a dot in it
-def along(paths, p0, p1, t):
-    """Lays a horizontal stroke drawn in a (length × t) box along the segment p0 → p1."""
-    (x0, y0), (x1, y1) = p0, p1
-    L = math.hypot(x1 - x0, y1 - y0); ux, uy = (x1 - x0) / L, (y1 - y0) / L
-    return mapxy(paths, lambda x, y: (x0 + ux * x - uy * (y - t / 2), y0 + uy * x + ux * (y - t / 2)))
-
-def chevron(seed, t=2.6):
-    """Two strokes of a brush meeting at a point on the right: > (turned 90° when open)."""
-    tip, top, bot = (9.6, 6.0), (3.0, 1.4), (3.0, 10.6)
-    L = math.hypot(tip[0] - top[0], tip[1] - top[1])
-    a = stroke2(seed, L, t, rough=0.08, wobble=0.04, taper_in=0.25, taper_out=0.45, in_len=0.12, out_len=0.3, holes=1, edge_holes=0, hole_from=0.6)
-    b = stroke2(seed + 1, L, t, rough=0.08, wobble=0.04, taper_in=0.2, taper_out=0.75, in_len=0.1, out_len=0.45, holes=1, edge_holes=1, hole_from=0.5)
-    return along(a, top, tip, t) + along(b, tip, bot, t)
-
-arrow = chevron(301)
-mask_file("mask-arrow", arrow, 12, 12)
-mask_file("mask-arrow-filter", chevron(311) + [(d, 1.0) for d, _ in blob(317, r=1.7, cx=3.2, cy=6, rough=0.18, lobes=0)], 12, 12)
-
-# ---- connectors (#31) ------------------------------------------------------------------
-# a dry horizontal stroke for the worktree rule and the tree buttons' lines (stretched to any length)
-mask_file("mask-connector", stroke2(401, 600, 6, rough=0.12, wobble=0.18, taper_in=0.5, taper_out=0.85, in_len=0.05, out_len=0.5,
-                                    holes=9, hole_from=0.2, edge_holes=4, hole_len=(0.04, 0.16)), 600, 6)
-# an open outline round a button: four strokes that do not meet at the corners
-def outline(seed, w=240, h=30, t=2.4):
-    top = shift(stroke2(seed, w * 0.86, t, rough=0.1, wobble=0.15, taper_in=0.55, taper_out=0.9, in_len=0.06, out_len=0.4, holes=4, hole_from=0.4, edge_holes=2), dx=w * 0.035, dy=0.6)
-    bot = shift(stroke2(seed + 1, w * 0.9, t, rough=0.1, wobble=0.15, taper_in=0.4, taper_out=0.85, in_len=0.05, out_len=0.45, holes=4, hole_from=0.35, edge_holes=2), dx=w * 0.08, dy=h - t - 0.6)
-    lv = swap_xy(stroke2(seed + 2, h * 0.7, t * 1.4, rough=0.08, taper_in=0.5, taper_out=0.8, in_len=0.15, out_len=0.4, holes=1, edge_holes=0))
-    rv = swap_xy(stroke2(seed + 3, h * 0.62, t * 1.4, rough=0.08, taper_in=0.6, taper_out=0.9, in_len=0.15, out_len=0.5, holes=1, edge_holes=0))
-    return top + bot + shift(lv, dx=0.4, dy=h * 0.14) + shift(rv, dx=w - t * 1.4 - 0.4, dy=h * 0.22)
-mask_file("mask-outline", outline(411), 240, 30)
-
-# ---- session map states (#33): one shape per state, readable without colour or motion
-mask_file("mask-state-working", [(d, 1.0) for d, _ in blob(501, r=7.4, cx=10, cy=10, rough=0.16, lobes=2)], 20, 20)
-mask_file("mask-state-blocked", [(band(511, 10, 10, 7.6, 2.2, 0, 2 * math.pi, taper=0.15) + band(513, 10, 10, 3.6, 2.0, 0, 2 * math.pi, taper=0.15), 1.0)], 20, 20)
-mask_file("mask-state-recent", [(disc(521, 10, 11.2, 7.6, a0=math.pi, a1=2 * math.pi, chord=True, rough=0.12), 1.0)], 20, 20)
-mask_file("mask-state-idle", [(band(531, 10, 10, 6.6, 2.4, math.radians(-60), math.radians(235), taper=0.8, rough=0.18), 1.0)], 20, 20)
-# shell: a short indigo smear, centred in the same 20×20 box
-mask_file("mask-state-shell", shift(stroke2(541, 17, 6.5, bend=0.15, rough=0.12, wobble=0.1, taper_in=0.35, taper_out=0.8, in_len=0.12, out_len=0.5, holes=2, edge_holes=1, hole_from=0.45), dx=1.5, dy=6.8), 20, 20)
-
-# ---- soft edges of messages and steps (#34) --------------------------------------------
+# ---- paper edges and the edge of a message (#34) --------------------------------------------
 # A fill's edge: solid towards the inside (y = h), dry and ragged towards the outside (y = 0).
 def edge_strip(seed, w=1000, h=14):
     rng = random.Random(seed)
@@ -218,15 +161,9 @@ def edge_strip(seed, w=1000, h=14):
     return paths
 def flip_y(paths, h):
     return mapxy(paths, lambda x, y: (x, h - y))
-top_edge = edge_strip(601)
-mask_file("mask-edge-top", top_edge, 1000, 14)
-mask_file("mask-edge-bottom", flip_y(edge_strip(607), 14), 1000, 14)
-mask_file("mask-edge-left", swap_xy(edge_strip(613)), 14, 1000)
-mask_file("mask-edge-right", mapxy(swap_xy(edge_strip(619)), lambda x, y: (14 - x, y)), 14, 1000)
 # the rim: a thin dry line along an edge, broken in places (the real edge of a message)
 def rim_line(seed, w=1000, h=4):
     return stroke2(seed, w, h, rough=0.14, wobble=0.2, taper_in=0.6, taper_out=0.85, in_len=0.04, out_len=0.3, holes=10, hole_from=0.1, edge_holes=5, hole_len=(0.03, 0.12))
-mask_file("mask-rim-h", rim_line(631), 1000, 4)
 mask_file("mask-rim-v", swap_xy(rim_line(641)), 4, 1000)
 
 # ---- QuotaBar (#35): three vertical prints of a flat brush, each edge its own ----------

@@ -40,7 +40,7 @@ export function HoldBox(p: { hold: TaskHold; of: Pick<PlacedTask, "node" | "node
   const call = () => p.hold.kind === "call";
   const asked = () => { const q = p.hold.call.question; return typeof q === "string" ? q : p.hold.risk || callText(p.hold); };
   return (
-    <Dialog size="wide" class="ct-box dc-box" label={`${w().kinds[p.hold.kind]} · ${p.of.title}`} title={`▞ ${w().kinds[p.hold.kind]}`} crumb={`${p.of.title} · ${p.of.nodeName} · ${p.hold.id}`} busy={busy()} dismiss="press"
+    <Dialog size="wide" class="ct-box dc-box" tone="warning" icon="state.input" label={`${w().kinds[p.hold.kind]} · ${p.of.title}`} title={`${w().kinds[p.hold.kind]}`} crumb={`${p.of.title} · ${p.of.nodeName} · ${p.hold.id}`} busy={busy()} dismiss="press"
       onClose={() => p.onClose()} initialFocus={() => first}
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey && words()) { void send("reply"); return true; } }}
       actions={<Show when={!putOff()} fallback={<>
@@ -48,10 +48,10 @@ export function HoldBox(p: { hold: TaskHold; of: Pick<PlacedTask, "node" | "node
         <For each={LATER}>{(c) => <Button disabled={off()} onClick={(e) => { if (e.detail > 1) return; const at = laterAt(c, Date.now()); void send("later", at === null ? undefined : at + p.of.skew); }}>{w().laterIn[c]}</Button>}</For>
         <Button variant="quiet" onClick={() => setPutOff(false)}>{lexicon.verbs.cancel}</Button>
       </>}>
-        <Button variant="quiet" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button><span class="sp" />
+        <Button keyName="Esc" variant="quiet" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button><span class="sp" />
         <Button disabled={off()} onClick={() => setPutOff(true)}>{w().later}</Button>
         <Button variant="caution" disabled={off()} onClick={() => void send("decline")}>{w().decline}</Button>
-        <Button variant={call() ? "secondary" : "primary"} disabled={off() || !words()} title={words() ? "CTRL+ENTER" : w().needsWords} onClick={() => void send("reply")}>{w().answer}</Button>
+        <Button keyName="Ctrl+Enter" variant={call() ? "secondary" : "primary"} disabled={off() || !words()} title={words() ? undefined : w().needsWords} onClick={() => void send("reply")}>{w().answer}</Button>
         <Show when={call()}><Button variant="success" disabled={off() || !!words()} title={words() ? w().allowHasWords : undefined} onClick={() => void send("allow_once")}>{w().allowOnce}</Button></Show>
       </Show>}>
       <div class="ct-body">
@@ -84,7 +84,7 @@ export function HoldBox(p: { hold: TaskHold; of: Pick<PlacedTask, "node" | "node
         <h4>{call() ? w().scope : w().scopeAnswer}</h4>
         <p class="ct-text">{w().scopes[p.hold.kind]}</p>
         <label class="dc-words"><span class="ct-k">{w().words}</span>
-          <textarea ref={(el) => { if (!call()) first = el; }} class="arc-q wide" rows={2} disabled={off()} placeholder={call() ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => write(e.currentTarget.value)} />
+          <textarea ref={(el) => { if (!call()) first = el; }} class="ui-field arc-q wide" rows={2} disabled={off()} placeholder={call() ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => write(e.currentTarget.value)} />
         </label>
       </div>
     </Dialog>

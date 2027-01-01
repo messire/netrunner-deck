@@ -9,7 +9,7 @@ import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { dataOf } from "../orch";
 import { createPart, orch } from "../orchPart";
-import { Badge, Button, Notice, Tag, createArmed } from "../ui";
+import { Badge, Button, createArmed, Icon, Notice, Tag } from "../ui";
 import { trialOf, useOf } from "../curatorRules";
 import { TrialCard } from "./CuratorView";
 import { DiffFields, Fact, Lost, OriginText, Sect, Uses } from "./OrchParts";
@@ -63,7 +63,7 @@ export default function RoleDetail(p: { node: string; nodeName: string; id: stri
             <Button size="compact" variant="danger" disabled={busy()} confirm={w().sure} armed={arming.is("delete")} {...arming.confirm()} onClick={() => arming.press("delete", () => void run(async () => { await orch(p.node, "role.delete", { id: p.id, revision: item().revision }); if (alive) p.onGone(); }))}>{lexicon.verbs.delete}</Button>
           </div>
           <Show when={cloning() !== null}><div class="ct-row tk-do">
-            <input class="arc-q" aria-label={w().asId} value={cloning()!} disabled={busy()} onInput={(e) => setCloning(e.currentTarget.value)} />
+            <input class="ui-field arc-q" aria-label={w().asId} value={cloning()!} disabled={busy()} onInput={(e) => setCloning(e.currentTarget.value)} />
             <Button size="compact" disabled={busy() || old() !== null || !goodId(cloning()!)} onClick={() => void run(async () => { const c = await orch<RoleShow>(p.node, "role.clone", { id: p.id, as: cloning() }); if (alive) p.onRole(c.item.id); })}>{w().clone}</Button>
             <Show when={!goodId(cloning()!)}><span class="micro">{w().badId}</span></Show>
           </div></Show>
@@ -72,7 +72,7 @@ export default function RoleDetail(p: { node: string; nodeName: string; id: stri
           <Lost part={show.part()} />
 
           <Sect title={w().versions}>
-            <div class="ct-tags"><For each={versions()}>{(v) => <Tag selected={v.n === x().version.n} onClick={() => setSeen(v.n)}>{v.n}{v.n === item().active ? " ✓" : ""}</Tag>}</For></div>
+            <div class="ct-tags"><For each={versions()}>{(v) => <Tag selected={v.n === x().version.n} onClick={() => setSeen(v.n)}>{v.n}{v.n === item().active ? <> <Icon name="action.check" /></> : ""}</Tag>}</For></div>
             <p class="ct-text">{w().version(x().version.n)} · {{ all: w().counts, part: wording.curator.inPart, not: w().countsNot }[useOf(x().version.n, item().active, trial())]} · <OriginText o={x().version.origin} onTask={p.onTask} /> · {dateOf(x().version.at_ms)}</p>
             <Show when={x().version.note}>{(t) => <p class="ct-text">{w().because(t())}</p>}</Show>
             <Show when={x().version.n !== item().active}><Button size="compact" variant="caution" disabled={busy() || isAway(item())} onClick={() => change("role.rollback", { version: x().version.n })}>{w().useVersion(x().version.n)}</Button></Show>

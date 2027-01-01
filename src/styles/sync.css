@@ -1,0 +1,113 @@
+/* LOADOUT SYNC. */
+/* HARNESS › SYNC: two machines' personal harness side by side (status, both hashes, action per row). */
+.hsync .arc-head .hs-q{flex:1 1 120px;max-width:240px;width:auto;min-width:120px}
+.hs-pair{display:flex;align-items:center;gap:6px;min-width:0;flex:99 1 210px;max-width:486px}
+.hs-side{display:flex;align-items:center;gap:var(--space-1);flex:1 1 0;min-width:0;max-width:226px}
+.hs-side .micro{flex:none}
+.hs-sel{position:relative;display:grid;flex:1;min-width:0}
+.hs-side .asel{width:100%;min-width:0}
+/* The list's own text stands aside for the name that is cut in the right place. */
+.hs-side .asel:not(:disabled){text-indent:-999px}
+.hs-side option{text-indent:0}
+.hs-over{position:absolute;inset:0 22px 0 var(--space-2);display:flex;align-items:center;pointer-events:none;color:var(--text-accent);font:var(--size-field) var(--font-mono)}
+/* A node's name: what it has in common with the other side's is cut first; the large factor keeps even a part of a pixel off the rest. */
+.hs-nm{display:flex;min-width:0;max-width:100%;white-space:pre}
+.hs-nm>span{overflow:hidden;text-overflow:ellipsis}
+.hs-nm>.a{flex:0 1000000 auto;min-width:0}
+.hs-nm>.b{flex:0 1 auto;min-width:0}
+.hs-do{display:flex;gap:var(--space-2);margin-left:auto}
+.hs-box{container:hs/inline-size;flex:1;min-height:0}
+.hs-split{height:100%;grid-template-columns:minmax(0,58%) 14px minmax(0,1fr);--hs:112px minmax(0,1fr) 62px 52px 52px 158px}
+.hs-sum{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 var(--space-2) 10px}
+.hs-sum>.micro{margin-right:8px}
+/* One grid for the head and the rows. What the two machines hold is said by the status; the hashes are for who wants to be sure. */
+.hs-cols{display:grid;grid-template-columns:var(--hs);gap:8px;padding:0 8px 2px 18px;font-family:var(--font-mono);font-size:var(--size-caption);letter-spacing:var(--tracking-label);color:var(--text-muted);overflow:hidden;white-space:nowrap}
+.hs-cols>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.hs-row.ui-row{display:grid;grid-template-columns:var(--hs);gap:8px;margin-top:var(--row-tree-gap);white-space:nowrap}
+.hs-row>.ui-badge{justify-self:start;max-width:100%}
+.hs-who{min-width:0;display:flex;flex-direction:column;justify-content:center}
+.hs-open{min-width:0;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;background:none;color:var(--entity-session);font:var(--weight-medium) var(--size-name-small)/var(--leading-dense) var(--font-display);letter-spacing:var(--tracking-label);text-align:left;cursor:pointer;outline:none}
+.hs-open::after{content:"";position:absolute;inset:0}
+.hs-open:focus-visible::after{outline:1px solid var(--focus-ring);outline-offset:-2px}
+.hs-row.sel .hs-open{color:inherit;font-weight:var(--weight-strong)}
+.hs-row.is-skip:not(.sel) .hs-open{color:var(--text-muted)}
+.hs-also{overflow:hidden;text-overflow:ellipsis;font-size:var(--size-caption);line-height:var(--leading-dense);color:var(--status-sync-there)}
+.hs-also.same{color:var(--status-sync-same)}
+.hs-row:has(.hs-also){padding-block:3px}
+.hs-h{font-family:var(--font-mono);font-size:var(--size-meta);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs-h.on{color:var(--text-default)}
+.hs-act{position:relative;min-width:0;height:var(--control-height-compact);padding:0 6px;font:var(--size-meta-compact) var(--font-mono);background:none;border:var(--border-hairline) solid var(--line-default);color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;user-select:none;text-align:center}
+.hs-act.on{color:var(--c);border-color:var(--c)}
+.hs-act:hover{background:color-mix(in srgb,var(--c) 12%,transparent)}
+.hs-act:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+/* One scope: PERSONAL or a repository both machines have. */
+.hs-scope+.hs-scope{margin-top:var(--space-2)}
+.hs-hd{white-space:nowrap}
+.hs-hd .nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;background:none;color:var(--entity-repo);font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label);cursor:pointer}
+.hs-hd .nm:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+.hs-hd.personal .nm{color:var(--entity-personal)}
+.hs-hd .eq-path{flex:1 1 0}
+.hs-body{padding-left:8px}
+.hs-kind{margin-top:var(--space-1)}
+.hs-kind .lo-hd{min-height:28px}
+@container hs (max-width:1199px){
+  .hs-split{grid-template-columns:minmax(0,62%) 14px minmax(0,1fr);--hs:104px minmax(0,1fr) 62px 138px}
+  .hs-cols>:nth-child(4),.hs-cols>:nth-child(5),.hs-row>.hs-h{display:none}
+  .hs-row>.hs-h:last-child{display:block}
+}
+.hs-none{margin:var(--space-1) 0 var(--space-2) 10px;color:var(--text-muted);font-size:var(--size-text-small)}
+.hs-same{display:inline-flex;align-items:center;gap:6px;min-height:24px;margin:4px 0 8px 10px;padding:0;border:0;background:none;font-family:var(--font-mono);font-size:var(--size-code-small);color:var(--text-muted);cursor:pointer}
+.hs-same:hover{color:var(--text-accent)}
+.hs-same:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+.hs-never{margin:14px 0 8px 10px;padding:var(--space-2) 0 0;border-top:var(--border-hairline) dashed var(--line-divider);color:var(--text-muted);font-size:var(--size-text-small)}
+.hs-never .hd{font-weight:var(--weight-strong);font-size:var(--size-label);letter-spacing:var(--tracking-label);color:var(--text-warning);margin-bottom:6px}
+.hs-never .k{display:inline-block;margin:2px 6px 2px 0;padding:0 6px;border:var(--border-hairline) solid var(--line-default);font-family:var(--font-mono);font-size:var(--size-meta);color:var(--text-default)}
+.hs-never .m{margin-top:6px}
+/* The object on both machines and as it was at the last sync: three columns, the changed side under its state's colour. */
+.hs-tri{display:grid;grid-template-columns:1fr 24px 1fr 24px 1fr;align-items:stretch;margin:4px 0 var(--space-3)}
+.hs-tri .m{border-top:2px solid var(--line-default);padding:5px 2px;min-width:0}
+.hs-tri .m .l{font-family:var(--font-mono);font-size:var(--size-caption);letter-spacing:var(--tracking-heading);color:var(--text-muted)}
+.hs-tri .m .n{font-weight:var(--weight-strong);font-size:var(--size-name-small);letter-spacing:var(--tracking-label);color:var(--text-accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs-tri .m .h{font-family:var(--font-mono);font-size:var(--size-code-small);color:var(--text-default)}
+.hs-tri .m .w{font-family:var(--font-mono);font-size:var(--size-meta-compact);color:var(--text-muted)}
+.hs-tri .m.base .n{color:var(--text-muted)}
+.hs-tri .m.ch{border-color:var(--c)}.hs-tri .m.ch .h{color:var(--c)}
+.hs-tri .ar{display:grid;place-items:center;font-family:var(--font-mono);font-weight:var(--weight-heavy);font-size:var(--size-glyph-chrome);color:var(--text-muted)}
+.hs-sub{font-weight:var(--weight-strong);font-size:var(--size-label);letter-spacing:var(--tracking-label);color:var(--text-accent);margin:12px 0 4px}
+.hs-resolve{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.hs-file{font-family:var(--font-mono);font-size:var(--size-code-small);color:var(--text-muted);margin:10px 0 4px}
+.hs-diff{font-family:var(--font-mono);font-size:var(--size-code);line-height:var(--leading-diff);background:var(--surface-code);border:var(--border-hairline) solid var(--line-default);padding:6px 0;white-space:pre;overflow:auto}
+.hs-diff div{padding:0 10px}
+.hs-diff .add{color:var(--diff-add-text);background:var(--diff-add-bg)}
+.hs-diff .del{color:var(--diff-del-text);background:var(--diff-del-bg)}
+.hs-diff .same{color:var(--text-muted)}
+.hs-diff .f{color:var(--text-label);font-style:italic}
+.hs-plan{max-height:340px}
+.hs-pg .hd{display:flex;gap:8px;align-items:center;font-weight:var(--weight-heavy);font-size:var(--size-label);letter-spacing:var(--tracking-heading);color:var(--c);padding:4px 10px}
+.hs-pg .xfer-row{cursor:default}
+
+/* C X P G: which AI client uses the object */
+.hs-cl{display:flex;gap:3px;font-family:var(--font-mono);font-size:var(--size-caption);font-style:normal}
+.hs-cl i{font-style:normal;width:12px;text-align:center;color:var(--text-muted)}
+.hs-cl i.on{color:var(--text-accent)}
+.hs-clients{display:grid;gap:2px;margin:4px 0 10px}
+.hs-clients>div{display:grid;grid-template-columns:16px 92px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center;font-size:var(--size-label-small);padding:3px 6px;border-left:var(--border-bar) solid var(--accent-primary);background:var(--surface-tint)}
+.hs-clients>div.off{border-left-color:var(--line-muted);background:none}
+.hs-clients>div.off>*{color:var(--text-muted)}
+.hs-clients b{font-family:var(--font-mono);color:var(--text-accent)}
+.hs-clients .w{font-family:var(--font-mono);font-size:var(--size-meta-compact);color:var(--text-default);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Needs attention: a server waits for a reboot, an update is there. */
+.warn{display:inline-flex;flex:none}
+@keyframes rig-blink{50%{opacity:.5}}
+.prefs .pnav a .warn{margin-left:auto}
+.rigs{display:flex;flex-direction:column;margin:8px 0 14px}
+.rig{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:14px;border-bottom:var(--border-hairline) solid var(--line-divider);padding:6px 0}
+.rig.pending{box-shadow:-8px 0 0 -5px var(--status-update-pending)}
+.rig-who{display:flex;flex-direction:column;gap:3px;min-width:0}
+.rig-who .nm{font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-heading);color:var(--text-accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rig-st{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--status-update-default);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rig-st.warn{color:var(--status-update-pending)}.rig-st.restored{color:var(--status-update-restored)}.rig-st.failed{color:var(--status-update-failed)}
+.rig-st.rebooting{animation:rig-blink 1s ease-in-out infinite}
+.rig-btn{min-width:104px}
+.rig-dlg{width:min(680px,92vw)}.rig-dlg p{margin:0;line-height:var(--leading-body);color:var(--text-default)}
+@media (prefers-reduced-motion:reduce){.rig-st.rebooting{animation:none}}

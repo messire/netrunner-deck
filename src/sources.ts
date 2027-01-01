@@ -8,7 +8,9 @@ import type { ServerView } from "./servers";
 import { wording } from "./lexicon/copy";
 
 /** What one server contributes to a view. `data` is undefined while loading. */
-export interface Source<T> { id: string; name: string; kind: ServerView["kind"]; remote: boolean; data: T | undefined; error: string | null }
+export interface Source<T> { id: string; name: string; kind: ServerView["kind"]; remote: boolean; data: T | undefined; error: string | null;
+  /** Its link is down, though what is shown of it is kept here and still good (the pulls Deck logged). */
+  down?: string | null }
 
 export const kindLabel = (kind: ServerView["kind"]) => (kind === "deck-server" ? "DECK" : "HERDR");
 

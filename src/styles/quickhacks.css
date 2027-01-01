@@ -1,0 +1,111 @@
+/* QUICKHACKS: slots, icons, their tooltip, the working glyph. */
+/* ---- quickhacks panel ---------------------------------------------------------- */
+.hacks{position:relative;isolation:isolate;background:linear-gradient(var(--overlay-wash-side),var(--overlay-wash-side)),var(--backdrop-aside) var(--backdrop-aside-place);border-left:var(--border-hairline) solid var(--line-default);border-image:var(--rule-side) 0 0 0 100%/0 0 0 var(--rule-side-width)/0 0 0 calc(var(--rule-side-width) / 2) stretch;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
+/* mist over the panel's picture (a family without one has no layer); under the list, never in the way of the pointer */
+.hacks:before{content:"";position:absolute;left:0;right:0;bottom:0;height:var(--backdrop-aside-mist-height);z-index:-1;pointer-events:none;background:var(--backdrop-aside-mist) center bottom/100% 100% no-repeat;opacity:.6}
+.hk-list{flex:1;overflow:hidden auto;padding:var(--space-1) 2px;display:flex;flex-direction:column;gap:var(--space-2);min-height:0}
+.hk-empty{color:var(--text-muted);text-align:center;letter-spacing:var(--tracking-label);font-size:var(--size-label);padding:24px 8px;line-height:var(--leading-loose)}
+/* Slots (#61). Compact and Text: a row each, its actions beside the button. Icons: a grid, the actions in the slot's menu. */
+.hk-set{display:flex;flex-direction:column;gap:var(--row-tree-gap)}
+.hk-set.as-icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;justify-items:center;padding:6px 6px 0}
+.hk{--pc:var(--command-card-line);position:relative;display:flex;align-items:center;min-width:0}
+.hk.personal{--pc:var(--command-card-line-personal)}
+.hk.ui-row{gap:0;padding:0}
+/* A slot's short inset at its side. */
+.hk-btn::before{content:"";position:absolute;left:0;top:calc(50% - 6px);width:2px;height:12px;background:var(--line-default)}
+.hk:hover .hk-btn::before{background:var(--pc)}
+.as-icons .hk-btn::before{content:none}
+.hk-list .view-sec .srv-body{display:flex;flex-direction:column;gap:var(--space-2)}
+.hk-list .src-fail{margin:var(--space-1) 6px}
+/* What it starts is not on this node: the contour is broken, the sign says so and the tip says why. */
+.hk.missing{--pc:var(--text-muted)}
+.hk.missing .hk-btn::before{content:none}
+.hk-set:not(.as-icons) .hk.missing .hk-btn::after{content:"";position:absolute;inset:0;pointer-events:none;border:var(--border-hairline) dashed var(--pc);clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cut-row)),calc(100% - var(--cut-row)) 100%,0 100%)}
+/* A tile has a contour of its own: that one is broken. */
+.hk.missing .hk-ico.tile.framed:after{border-style:dashed}
+.hk.missing .hk-ico.tile:not(.framed){border:var(--border-hairline) dashed var(--pc)}
+.hk.missing :is(.hk-n,.hk-btn){color:var(--text-muted)}
+.hk-miss{margin-left:auto;flex:none;display:flex;color:var(--text-warning)}
+.as-icons .hk-miss{position:absolute;z-index:1;right:-5px;top:-5px;background:var(--surface-panel)}
+.hk:hover,.hk:focus-within{--pc:var(--accent-highlight)}
+.hk-btn{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:var(--row-tree);text-align:left;background:none;border:0;color:var(--text-accent);padding:0 10px;cursor:pointer;font:inherit}
+.hk-btn:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
+.hk-set.as-icons .hk-btn{flex:none;min-height:0;padding:0;position:relative}
+.hk-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--weight-strong) var(--size-name) var(--font-display);color:var(--text-accent);letter-spacing:var(--tracking-label)}
+.hk:hover .hk-n,.hk:hover .hk-btn,.hk:focus-within .hk-btn{color:var(--text-highlight)}
+.hk-ops{display:none;flex:none;gap:2px;padding-right:6px}
+.hk:hover .hk-ops,.hk:focus-within .hk-ops{display:flex}
+/* A slot's icon: the theme's picture as a mask over the text colour; `framed` draws a cut chip with contacts round it. */
+.hk-ico{--s:20px;--pin:0px;position:relative;isolation:isolate;flex:none;display:grid;place-items:center;width:var(--s);height:var(--s)}
+.hk-ico.tile{--s:44px}
+.hk-ico>i{width:100%;height:100%;background:currentColor;mask:var(--pic) center/contain no-repeat}
+.hk-ico.tile>i{width:72%;height:72%}
+.hk-ico.tile:not(.framed){border:var(--border-hairline) solid var(--line-divider);border-radius:var(--radius-block)}
+.hk:hover .hk-ico.tile:not(.framed),.hk-pick:hover .hk-ico:not(.framed){background:var(--interactive-hover-bg)}
+.hk-ico.framed{--s:24px;--pin:3px;--pitch:5px;--cc:4px}
+.hk-ico.framed.tile{--s:44px;--pin:4px;--pitch:7px;--cc:7px}
+.hk-ico.framed>i{width:62%;height:62%}
+.hk-ico.framed:before{content:"";position:absolute;inset:0;z-index:-2;
+  background:repeating-linear-gradient(90deg,var(--pc) 0 2px,transparent 2px var(--pitch)) center/calc(var(--pitch) * 3 + 2px) 100% no-repeat,repeating-linear-gradient(0deg,var(--pc) 0 2px,transparent 2px var(--pitch)) center/100% calc(var(--pitch) * 3 + 2px) no-repeat}
+.hk-ico.framed:after{content:"";position:absolute;inset:var(--pin);z-index:-1;border:1px solid var(--pc);background:linear-gradient(315deg,var(--pc) calc(var(--cc) * .7071 + 1px),transparent calc(var(--cc) * .7071 + 1.3px)) border-box,var(--surface-control);
+  clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cc)),calc(100% - var(--cc)) 100%,0 100%)}
+.hk-vg{display:block}
+/* CHANGE ICON (#60) */
+.hk-icons-box{width:auto}
+.hk-icons{display:grid;grid-template-columns:repeat(5,56px);gap:8px;justify-content:center;padding:14px 4px}
+.hk-pick{--pc:var(--line-quiet);display:grid;place-items:center;width:56px;height:56px;padding:0;border:var(--border-hairline) solid transparent;border-radius:var(--radius-block);background:none;color:var(--text-accent);cursor:pointer}
+.hk-pick:hover{--pc:var(--accent-highlight);color:var(--text-highlight)}
+.hk-pick[aria-checked=true]{--pc:var(--accent-primary);border-color:var(--accent-primary);background:color-mix(in srgb,var(--accent-primary) 16%,transparent)}
+.hk-pick:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
+/* A slot's tooltip (#62) */
+.hk-tip{--pc:var(--line-accent);display:flex;flex-direction:column;gap:8px}
+.hk-tip p{margin:0;white-space:pre-line}
+.ht-head{display:flex;align-items:center;gap:10px;color:var(--text-accent)}
+.ht-head b{min-width:0;font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tracking-meta)}
+.ht-head span:last-child:not(.hk-ico){margin-left:auto;flex:none;max-width:45%;color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono)}
+.hk-tip .ht-miss{color:var(--text-warning);font-weight:var(--weight-strong)}
+.ht-params{display:flex;flex-direction:column;gap:4px;padding-top:8px;border-top:var(--border-hairline) solid var(--line-default)}
+.ht-params span{color:var(--text-label);font-size:var(--size-label-small);letter-spacing:var(--tracking-label)}
+.ht-params code{font:var(--size-code) var(--font-mono);color:var(--entity-command);white-space:pre-wrap}
+.hk-runs{flex:none;border-top:var(--border-hairline) dashed var(--line-default);padding:6px 10px;font:var(--size-code-small) var(--font-mono);color:var(--status-run-working-soft)}
+.hk-run{display:flex;align-items:center;gap:8px}
+.dlgbox.wiz{min-width:min(560px,94vw);max-width:70vw}
+.dlgbox.wiz .crumb span{margin-right:8px}
+.wiz-list{max-height:52vh;overflow:auto;display:flex;flex-direction:column;gap:4px}
+.wiz-list .cm-opt .hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60vw}
+.wiz-desc{color:var(--text-default);opacity:.85;font:var(--size-text)/var(--leading-body) var(--font-text);white-space:pre-wrap}
+.wiz-cmd{display:flex;gap:10px;align-items:baseline;font:var(--weight-strong) var(--size-heading-large) var(--font-display);color:var(--text-heading)}.wiz-cmd .sa{font:var(--size-figure) var(--font-mono);color:var(--entity-command)}
+.dlgbox.wiz textarea.arc-q{resize:vertical;font-family:var(--font-text)}
+.wiz-field{display:grid;grid-template-columns:70px 1fr;align-items:center;gap:10px;font:var(--weight-strong) var(--size-label-small) var(--font-display);color:var(--text-muted);letter-spacing:var(--tracking-label);text-transform:var(--case-display)}
+
+/* ---- vector thinking glyph ------------------------------------------------------ */
+.thinkv{display:inline-block;flex:none;vertical-align:middle;overflow:visible;--tk:var(--accent-brand);--tk2:var(--accent-primary);--tk3:var(--accent-highlight)}
+.thinkv.yellow{--tk:var(--accent-highlight)}.thinkv.cyan{--tk:var(--accent-primary)}
+.thinkv path{fill:none;stroke:var(--tk);stroke-width:2.2;stroke-linejoin:miter;stroke-linecap:square;animation:tk-outer 4s cubic-bezier(.7,0,.3,1) infinite}
+.thinkv path.inner{stroke-width:1.4;animation-name:tk-inner}
+.thinkv .glow path{stroke-width:5;opacity:.35;filter:blur(2.2px)}
+.thinkv .line{animation:tk-jitter 4s steps(1) infinite}
+.thinkv .ghost path{stroke-width:1.6;opacity:0;mix-blend-mode:screen}
+.thinkv .ghost.c path{stroke:var(--tk2);animation:tk-outer 4s cubic-bezier(.7,0,.3,1) infinite,tk-ghost-c 4s steps(1) infinite}
+.thinkv .ghost.m path{stroke:var(--tk3);animation:tk-outer 4s cubic-bezier(.7,0,.3,1) infinite,tk-ghost-m 4s steps(1) infinite}
+/* shapes: every keyframe is 4 points so Chromium interpolates the path */
+@keyframes tk-outer{
+  0%,22%{d:path("M3 5 L29 5 L16 28 L16 28 Z")}
+  30%,42%{d:path("M9 9 L23 9 L23 23 L9 23 Z")}
+  48%,54%{d:path("M14.5 14.5 L17.5 14.5 L17.5 17.5 L14.5 17.5 Z")}
+  60%,68%{d:path("M3 14.5 L29 14.5 L29 17.5 L3 17.5 Z")}
+  74%,82%{d:path("M6 7 L29 7 L19 27 L15 27 Z")}
+  90%,100%{d:path("M3 5 L29 5 L16 28 L16 28 Z")}
+}
+@keyframes tk-inner{
+  0%,22%{d:path("M8 9.5 L24 9.5 L16 23 L16 23 Z")}
+  30%,42%{d:path("M12.5 12.5 L19.5 12.5 L19.5 19.5 L12.5 19.5 Z")}
+  48%,54%{d:path("M15.5 15.5 L16.5 15.5 L16.5 16.5 L15.5 16.5 Z")}
+  60%,68%{d:path("M8 15.5 L24 15.5 L24 16.5 L8 16.5 Z")}
+  74%,82%{d:path("M10 11 L24 11 L18 23 L16 23 Z")}
+  90%,100%{d:path("M8 9.5 L24 9.5 L16 23 L16 23 Z")}
+}
+/* glitch: brief horizontal tears of the main line and colour-split ghosts */
+@keyframes tk-jitter{0%,100%{transform:none}9%{transform:translate(1.5px,0)}10%{transform:translate(-1px,.5px)}11%{transform:none}51%{transform:translate(-2px,0)}52%{transform:none}86%{transform:translate(1px,-.5px)}87%{transform:translate(-1.5px,0)}88%{transform:none}}
+@keyframes tk-ghost-c{0%,100%{opacity:0;transform:none}8%,12%{opacity:.9;transform:translate(-2px,0)}50%,53%{opacity:.8;transform:translate(2px,0)}85%,89%{opacity:.9;transform:translate(-1.5px,.5px)}}
+@keyframes tk-ghost-m{0%,100%{opacity:0;transform:none}8%,12%{opacity:.8;transform:translate(2px,0)}50%,53%{opacity:.7;transform:translate(-2px,0)}85%,89%{opacity:.8;transform:translate(1.5px,-.5px)}}

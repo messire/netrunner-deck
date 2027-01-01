@@ -1,0 +1,62 @@
+/* ARCHIVES on its column grid. */
+/* ID | NAME | DESCRIPTION | RUNS | LAST ACTIVE | STATUS | ACTIONS. Every level ends with the same fixed
+   columns, so they line up whatever the indent. Each is one line at rest; the chosen run is shown whole. */
+.archive{--ac-name:clamp(120px,15vw,280px);--ac-id:84px;--ac-cnt:44px;--ac-when:110px;--ac-stat:120px;--ac-acts:330px;--ac-gap:10px}
+.ac-head,.ss.as{display:grid;grid-template-columns:var(--ac-id) var(--ac-name) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:0 var(--ac-gap)}
+.ac-head{padding:0 10px 0 30px;font:var(--weight-strong) var(--size-label-tiny)/var(--leading-loose) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-label)}
+.ac-head .r{color:inherit}
+.ac-head .r,.ac-cnt,.ac-when{text-align:right}
+.ac-cnt,.ac-when,.ac-stat,.ac-id{flex:none;font-size:var(--size-code);font-family:var(--font-mono);white-space:nowrap}
+.ac-cnt{width:var(--ac-cnt);color:var(--text-figure)}.ac-cnt .m{color:var(--text-muted)}
+.ac-when{width:var(--ac-when);color:var(--text-muted)}
+.ac-stat{width:var(--ac-stat);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis}
+.ac-stat.restored{color:var(--status-archive-restored)}
+.ac-id{color:var(--text-accent);overflow:hidden;text-overflow:ellipsis}
+/* One row of actions, never a second line of them. */
+.ac-acts{flex:none;width:var(--ac-acts);display:flex;align-items:center;justify-content:flex-end;gap:6px;white-space:nowrap}
+.ac-b>.ui-ico,.ac-b .what{display:none}
+.arc-err{margin-bottom:var(--space-2)}
+/* Group: a name and a line over the whole width, no fill: the picture behind stays whole; the one a repository is dragged over is marked. */
+.agrp{display:flex;align-items:center;gap:var(--space-2);min-height:26px;margin:6px 0 2px;padding:0 10px}
+.agrp-t{display:flex;align-items:center;gap:var(--space-2);min-width:0;min-height:24px;padding:0;border:0;background:none;color:var(--text-label);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-transform:var(--case-display);white-space:nowrap}
+.agrp-t>span{overflow:hidden;text-overflow:ellipsis}
+button.agrp-t{cursor:pointer}
+button.agrp-t:hover{color:var(--text-accent)}
+button.agrp-t:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+.agrp-m{flex:none;font:var(--size-meta) var(--font-mono);color:var(--text-dim)}
+.agrp.hid .agrp-t{color:var(--text-muted)}
+.agrp.over{outline:1px solid var(--accent-highlight);background:var(--drop-target-fill)}
+/* Repository and worktree: the name, where it lies, the columns; a repository is dragged onto a group. */
+.rp-hd.arp,.wt-hd.awt{gap:var(--ac-gap);padding-right:10px}
+.rp-hd.arp{margin-top:4px;cursor:grab}
+.rp-hd.arp>.nm{flex:0 1 auto;max-width:40%}
+.rp-hd.arp.drag{opacity:.5}
+.awt-path{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted)}
+/* Run */
+.ss.as{align-items:start;margin:0 0 var(--row-tree-gap);padding:4px 10px;white-space:nowrap}
+.ss.as>*{width:auto;line-height:20px}
+/* No arrow on a run: its buttons keep clear of the arrow column above. */
+.ss.as .ac-acts{line-height:normal;margin-block:-1px;padding-right:20px}
+.ss.as .ac-name{min-width:0;overflow:hidden;text-overflow:ellipsis;font-family:var(--font-text);font-weight:var(--weight-strong);color:var(--entity-repo)}
+.ss.as .ac-name.none{font:var(--size-code)/20px var(--font-mono);color:var(--text-muted)}
+.ss.as .desc{min-width:0;color:var(--text-default)}
+.ac-more{display:block;padding:0;border:0;background:none;text-align:left;font-size:inherit;cursor:pointer}
+.ac-more:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+.ac-text{display:block;overflow:hidden;text-overflow:ellipsis}
+.ss.as .desc.pending{color:var(--status-archive-pending);font-style:italic}
+.ss.as .desc.failed{color:var(--status-archive-failed)}
+.ss.as .desc.none{color:var(--text-muted)}
+/* Restored: quieter, as it is open again; its buttons work, so nothing is dimmed. */
+.ss.as.back:not(.sel) :is(.ac-name,.desc){color:var(--text-muted)}
+.ss.as.is-full :is(.ac-name,.ac-text){white-space:normal;overflow-wrap:anywhere}
+.ss.as.is-full .ac-text{padding:2px 0;line-height:var(--leading-field)}
+.ac-where{display:block;padding-bottom:3px;white-space:normal;overflow-wrap:anywhere;user-select:text;font:var(--size-meta)/var(--leading-dense) var(--font-mono);color:var(--text-muted)}
+/* Narrow: the description keeps its room; the second actions are their signs, named by aria-label and title. */
+@media (max-width:1360px){
+  .archive{--ac-id:60px;--ac-name:clamp(110px,15vw,200px);--ac-cnt:36px;--ac-when:96px;--ac-stat:104px;--ac-acts:206px;--ac-gap:8px}
+  .ac-b:not(.is-armed)>.ui-ico{display:inline}.ac-b:not(.is-armed)>:is(.ui-tx,.ui-arm){display:none}
+  .ac-acts .asel{max-width:120px}
+  /* The signs are the same on every level, so CONFIRM says what goes, in the room of the row's other actions. */
+  .ac-b.is-armed .what{display:inline}
+  .ac-acts:has(.is-armed) :is(.v-success,.asel,.ac-b:not(.is-armed)){display:none}
+}

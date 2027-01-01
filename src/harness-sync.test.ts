@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionsOf, bulkPick, elsewhereOf, nextAction, baseAfter, comparedBefore, expectedOf, clientUse, pairRepos, scopeRows, skipChange, diffLines, filterRows, foldDiff, groupRows, planOf, textsOf, type SyncRow } from "./harness-sync";
+import { actionsOf, bulkPick, elsewhereOf, nextAction, baseAfter, comparedBefore, expectedOf, clientUse, pairRepos, scopeRows, skipChange, diffLines, relined, tellApart, briefName, filterRows, foldDiff, groupRows, planOf, textsOf, type SyncRow } from "./harness-sync";
 
 const row = (id: string, status: SyncRow["status"], action: SyncRow["action"], here: string | null, there: string | null): SyncRow => {
   const [kind, name] = [id.split("/")[0], id.slice(id.indexOf("/") + 1)];
@@ -107,5 +107,29 @@ describe("harness sync", () => {
       "skill/pr": { id: "@team:skill/PR", scope: "team", name: "PR", same: false },
       "skill/x": { id: "skill/old-name", scope: "", name: "old-name", same: true },
     });
+  });
+});
+
+describe("relined (#251)", () => {
+  it("the same difference in the words that may be shown, line for line", () => {
+    const a = "x\nK=1\ny\nz", b = "x\nK=2\nw\nz\nn";
+    const m = (s: string) => s.replace(/K=\d/, "K=*");
+    expect(relined(diffLines(a, b), m(a), m(b)).map((l) => l.t[0] + l.s)).toEqual(["sx", "dK=*", "dy", "aK=*", "aw", "sz", "an"]);
+    expect(relined(diffLines("", "K=1"), "", "K=*")).toEqual([{ t: "add", s: "K=*" }]);
+  });
+});
+
+describe("tellApart (#250)", () => {
+  const two = (a: string, b: string) => tellApart({ id: "node/a", name: a }, { id: "node/b", name: b });
+  it("keeps the word that differs", () => {
+    expect(two("cluster-north-build-01", "cluster-north-release-02").map((n) => [n.head, n.tail, briefName(n)])).toEqual([["CLUSTER-NORTH-", "BUILD-01", "…BUILD-01"], ["CLUSTER-NORTH-", "RELEASE-02", "…RELEASE-02"]]);
+    expect(two("deck · try", "deck @ box").map((n) => n.tail)).toEqual(["· TRY", "@ BOX"]);
+    expect(two("nodewithoutanyseparator1", "nodewithoutanyseparator2").map((n) => n.tail)).toEqual(["EPARATOR1", "EPARATOR2"]);
+  });
+  it("one name inside the other, names of their own, equal names", () => {
+    expect(two("build-node", "build-node-2").map(briefName)).toEqual(["…NODE", "…NODE-2"]);
+    expect(two("PC", "remote").map((n) => [n.head, briefName(n)])).toEqual([["", "PC"], ["", "REMOTE"]]);
+    expect(two("Box", "box ").map((n) => n.full)).toEqual(["BOX · NODE/A", "BOX · NODE/B"]);
+    for (const [a, b] of [["x", "x"], ["build-node", "build-node"], ["a-b", "a-b-c"], ["same-", "same"]]) { const [l, r] = two(a, b).map(briefName); expect(l).not.toBe(r); }
   });
 });

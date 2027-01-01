@@ -1,36 +1,46 @@
 /* TELEMETRY (#153): the screen, its chart (UsageChart) and ShareBar. Tokens only, as everywhere (docs/theming.md). */
-.vseal[data-view=telemetry]{--seal-mark:var(--seal-telemetry)}
-.telemetry{grid-column:1/-1;overflow:auto;padding:18px 18px 12px;font-size:var(--size-text)}
+.telemetry{grid-column:1/-1;overflow:auto;padding:var(--space-2) var(--space-3) var(--space-3);font-size:var(--size-text);background:linear-gradient(var(--overlay-wash-main),var(--overlay-wash-main)),var(--backdrop-main) var(--backdrop-main-place)}
+/* A picture behind the screen ends at a region's edge, in both views: nothing of it stands behind figures. */
+:is(.tm-by,.tm-chart,.tm-sheet,.tw,.hl-answer,.hl-time,.hl-top,.hl-events,.hl-calls){background:linear-gradient(var(--surface-app),var(--surface-app)) center/calc(100% - 12px) calc(100% - 12px) no-repeat}
 /* Small explanations, ages and reasons are read here, not skimmed: the stronger of the two quiet inks (contrast.mjs measures it, #224) */
 .telemetry :is(.micro,.arc-empty){color:var(--text-dim)}
-/* The switch's open side is filled with the accent, where the ring of the theme does not show */
-.telemetry .hs-mode button.on:focus-visible{outline-color:var(--text-on-selected)}
-.tm-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;min-height:31px}
-.tm-head .plate{margin:0}
-.tm-by{gap:10px 16px;margin:18px 0 10px}
-.tm-pick{display:flex;flex-wrap:wrap;gap:8px 16px}
-.tm-head .sp,.tm-total .sp{flex:1}
-.tm-when{position:relative;display:flex;gap:16px}
+.tm-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);min-height:var(--control-height)}
+.tm-head .sp{flex:1}
+.tm-when{position:relative;display:flex;gap:var(--space-1)}
 .tm-range{min-width:158px}
-.tm-ask{position:absolute;top:calc(100% + 6px);right:0;z-index:5;display:flex;align-items:flex-end;gap:12px;padding:12px 14px;background:var(--surface-panel);border:var(--border-hairline) solid var(--line-accent);box-shadow:var(--shadow-popover)}
+.tm-ask{position:absolute;top:calc(100% + 6px);right:0;z-index:5;display:flex;align-items:flex-end;gap:12px;padding:10px var(--space-3)}
 .tm-ask label{display:flex;flex-direction:column;gap:5px;font:var(--size-meta) var(--font-mono);color:var(--text-dim);letter-spacing:var(--tracking-meta)}
-.tm-ask .ui-field{padding:5px 8px}
-/* The field's own contour changes too little in some themes: the ring goes round it and its name */
-.tm-ask label:focus-within{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:4px}
-.tm-fail{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin-top:28px}
+.tm-fail{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-2)}
 /* The figures of the period before, until the new one has its first answer: the bars fade, the figures step back and stay readable */
-.tm-body.stale :is(.uc-fill,.uc-mark,.sb-segs){opacity:.35}
-.tm-body.stale :is(.tm-total b,.tw-cost b,.tm-row:not(.tm-th),.tm-row:not(.tm-th) .tm-main){color:var(--text-dim);font-weight:400}
-.tm-total{display:flex;align-items:center;gap:12px;min-height:40px;padding:0 12px;background:linear-gradient(90deg,var(--overlay-wash-header),transparent 60%);border-bottom:var(--border-hairline) solid var(--line-default);color:var(--text-heading);font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-heading)}
-.tm-total b{font-size:var(--size-code-display);font-weight:var(--weight-heavy);color:var(--text-figure)}
-/* On the header's wash a quiet ink is too weak */
-.tm-total small{font:var(--size-meta) var(--font-mono);color:var(--text-default);letter-spacing:var(--tracking-meta)}
-.tm-gaps{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:7px 12px 0}
+.tm-body{margin-top:var(--space-2);container-type:inline-size}
+.tm-body.stale :is(.uc-fill,.uc-mark,.sb-scale){opacity:.35}
+.tm-body.stale :is(.tm-sum b,.tw-cost b,.tm-row:not(.tm-th),.tm-row:not(.tm-th) .tm-main){color:var(--text-dim);font-weight:400}
+/* What it is grouped by at the left, the chart beside it: both as high as the higher one */
+.tm-top{display:grid;grid-template-columns:172px minmax(0,1fr);gap:var(--panel-gap) var(--space-2)}
+.tm-top>.ui-region{margin:0}
+.tm-by .tm-pick{display:grid;gap:var(--row-tree-gap)}
+.tm-slice{font:var(--weight-control) var(--size-control) var(--font-display);letter-spacing:var(--tracking-control)}
+/* The ring goes round the row: inside it would lie on the edge of the chosen one */
+.tm-by .tm-slice:focus-visible{outline-offset:0}
+/* No room for two columns: the choice is a line over the chart, without its title */
+@container (max-width:820px){
+  .tm-top{grid-template-columns:minmax(0,1fr)}
+  .tm-by{padding-block:var(--space-1)}
+  .tm-by>.ui-region-hd{display:none}
+  .tm-by .tm-pick{display:flex;flex-wrap:wrap}
+}
+.tm-chart{display:flex;flex-direction:column}
+/* The total stands on the chart's head, after the name on its ledge: the figure that is read first */
+.tm-sum{margin:0 calc(-1 * var(--panel-pad-x))}
+.tm-sum .ui-region-t{max-width:none;flex:none}
+.tm-sum b{flex:none;font:var(--weight-strong) var(--size-code-display)/1 var(--font-mono);color:var(--text-figure)}
+.tm-sum small{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--size-meta)/var(--leading-dense) var(--font-mono);color:var(--text-dim)}
+.tm-gaps{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;padding:4px var(--space-2) 0 10px;font:var(--size-text-small)/var(--leading-field) var(--font-text)}
 .tm-gaps .bad,.tm-row .bad{color:var(--text-warning)}
 
 /* ---- the chart ---- */
-.uc{position:relative;height:clamp(220px,41vh,400px);overflow:hidden}
-.uc-line{position:absolute;left:62px;right:28px;height:0;border-top:var(--border-hairline) dashed var(--line-subtle)}
+.uc{position:relative;flex:1 0 clamp(190px,calc(25vh + 6px),326px);overflow:hidden}
+.uc-line{position:absolute;left:56px;right:16px;height:0;border-top:var(--border-hairline) dashed var(--line-subtle)}
 .uc-line span{position:absolute;right:calc(100% + 6px);top:0;transform:translateY(-50%);white-space:nowrap;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
 .uc-col{position:absolute;outline:none}
 .uc-col>span{position:absolute;left:var(--uc-in);right:var(--uc-in);bottom:0;pointer-events:none}
@@ -39,38 +49,51 @@
 .uc-col.on .uc-fill{opacity:1}
 /* Brushed blocks: one print of the theme's segment each */
 .uc.stroke .uc-empty,.uc.stroke .uc-fill{mask:var(--mask-segment) left bottom/100% 9px repeat-y,repeating-linear-gradient(0deg,currentColor 0 7px,transparent 7px 9px);mask-composite:intersect}
-.uc.plain .uc-empty{opacity:0}
-.uc.plain .uc-col.on .uc-empty{opacity:1}
-.uc-mark{height:3px;margin-bottom:-1px;background:var(--chart-mark)}
-.uc.plain .uc-mark{height:2px}
+.uc-mark{height:2px;margin-bottom:-1px;background:var(--chart-mark)}
 .uc-col.on .uc-mark{margin-inline:-4px}
 .uc-col:focus-visible:after{content:"";position:absolute;inset:-6px 2px;border:var(--border-hairline) solid var(--focus-ring);pointer-events:none}
 /* No data is no zero: thin lines in ink over the whole height, where a zero leaves the empty column */
 .uc-col.none .uc-empty{visibility:hidden}
 .uc-col.none:before{content:"";position:absolute;inset:0 var(--uc-in);pointer-events:none;background:repeating-linear-gradient(135deg,var(--text-muted) 0 1.5px,transparent 1.5px 9px)}
-.uc-col .uc-day{left:0;right:0;bottom:auto;top:calc(100% + 16px);text-align:center;white-space:nowrap;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
+.uc-col .uc-day{left:0;right:0;bottom:auto;top:calc(100% + 9px);display:flex;justify-content:center;white-space:nowrap;font:var(--size-code)/var(--leading-dense) var(--font-mono);color:var(--text-accent)}
+.uc-day>span{padding:1px 6px}
+.uc-col.on .uc-day>span{color:var(--choice-ink);background:linear-gradient(var(--choice-line),var(--choice-line)) left bottom/100% 2px no-repeat,var(--choice-fill)}
 .uc-lead{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .uc-lead polyline{fill:none;stroke:var(--line-accent);stroke-width:1}
-.uc-call{position:absolute;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:11px 14px;pointer-events:none;font:var(--size-code) var(--font-mono);color:var(--text-accent);background:linear-gradient(225deg,var(--line-accent) calc(var(--cut-card) * .78),var(--surface-panel) calc(var(--cut-card) * .78));border:var(--border-hairline) solid var(--line-accent);clip-path:polygon(0 0,calc(100% - var(--cut-card)) 0,100% var(--cut-card),100% 100%,0 100%)}
-.uc-call b{font-weight:var(--weight-medium);color:var(--text-highlight)}
+.uc-call{position:absolute;isolation:isolate;display:flex;flex-direction:column;gap:5px;width:max-content;min-width:248px;padding:8px 12px;white-space:nowrap;pointer-events:none;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
+.uc-call b{font:var(--weight-strong) var(--size-code-display)/1 var(--font-mono);color:var(--text-figure)}
+.uc-more{display:flex;justify-content:space-between;gap:10px;color:var(--text-default)}
+.uc-more>span{white-space:nowrap}
+.uc-more small{display:block;font-size:var(--size-caption-tiny)}
+/* What may be long does not widen it */
+.uc-call>small{width:0;min-width:100%}
+/* No room beside the column: one line over the plot */
+.uc-call.is-line{flex-direction:row;align-items:center;gap:14px;min-width:0;height:18px;padding:0 8px;overflow:hidden}
+.uc-call.is-line b{font-size:var(--size-code)}
+.uc-call.is-line .uc-more{gap:14px}
+.uc-call.is-line .uc-more small{display:inline;margin-right:6px}
+.uc-call.is-line>small{flex:0 1 auto;width:auto;min-width:0}
 .uc-call small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-meta);color:var(--text-dim)}
 
 /* ---- the table ---- */
-.tm-table{margin-top:8px;min-width:896px}
-.tm-row{display:grid;grid-template-columns:minmax(186px,1.25fr) repeat(var(--tm-cols),minmax(112px,1fr)) minmax(150px,1.8fr);align-items:center;min-height:51px;border-bottom:var(--border-hairline) solid var(--line-default);font:var(--size-code-large) var(--font-mono);color:var(--text-default)}
-.tm-row>span{min-width:0;padding-right:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tm-sheet{margin-top:var(--space-2)}
+.tm-scroll{overflow-x:auto;margin:0 calc(-1 * var(--panel-pad-x))}
+.tm-table{--tm-share:1.2fr;min-width:calc(348px + var(--tm-cols) * 104px)}
+/* A line of the table (ui.css: .ui-tr): its columns only */
+.tm-row{grid-template-columns:minmax(190px,4.4fr) repeat(var(--tm-cols),minmax(92px,1fr)) minmax(130px,var(--tm-share))}
+@container (min-width:1200px){.tm-table{--tm-share:2fr}}
+.tm-row>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tm-row .tm-main{color:var(--text-figure);font-weight:var(--weight-strong)}
-.tm-th{min-height:36px;background:linear-gradient(90deg,var(--overlay-wash-header),transparent 60%);color:var(--text-heading);font:var(--weight-strong) var(--size-control)/1 var(--font-display);letter-spacing:var(--tracking-heading)}
-.tm-th>span{padding-right:8px}
-.tm-th>span:first-child{padding-left:17px}
-/* A line of the detail: its name over its figures, for the whole width */
-.tm-row.sub{row-gap:3px;padding:7px 0;font-size:var(--size-code)}
-.tm-row.sub>.tm-name{grid-column:1/-1}
-.tm-row.sub>.tm-name+span{grid-column-start:2}
-.tm-row.note{min-height:34px;grid-template-columns:minmax(0,1fr)}
+.tm-th>span:first-child{padding-left:10px}
+.tm-row:not(.note)>span:last-child{padding-left:var(--space-3)}
+.tm-th .ui-icon{vertical-align:-3px}
+.tm-table>.tm-row:last-child{border-bottom:0}
+/* A line of the detail: one line, its figures under those of its group */
+.tm-row.sub{font-size:var(--size-code-small)}
+.tm-row.note{min-height:26px;grid-template-columns:minmax(0,1fr)}
 .tm-row.note>span{white-space:normal;padding-left:35px}
 .tm-name{display:flex;align-items:center;gap:10px}
-.tm-open{display:flex;align-items:center;gap:12px;min-width:0;padding:4px 0;background:none;border:0;cursor:pointer;color:var(--text-accent);font:var(--weight-strong) var(--size-name) var(--font-display);text-align:left}
+.tm-open{display:flex;align-items:center;gap:10px;min-width:0;min-height:24px;padding:0;background:none;border:0;cursor:pointer;color:var(--text-accent);font:var(--weight-strong) var(--size-name) var(--font-display);text-align:left}
 /* The copy of the id: seen while the row is pointed at or the keyboard is in it. Its place is always kept, so it moves nothing and is never over the name */
 .tm-who{display:flex;align-items:center;min-width:0}
 .tm-copy{flex:none;margin-left:6px}
@@ -78,25 +101,24 @@
 .tm-tip b{display:block;font-weight:var(--weight-medium)}
 .tm-tip code{font:var(--size-meta) var(--font-mono);color:var(--text-dim)}
 /* What a bot's runs were for, above its lines */
-.tm-row.note .tm-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:6px 24px;padding:10px 0 4px}
+.tm-row.note .tm-facts{display:flex;flex-wrap:wrap;gap:2px 28px;padding:4px 0 0}
 .tm-facts b{color:var(--text-figure);font-weight:var(--weight-strong);padding-left:4px}
 .tm-facts small{font-size:inherit}
-.tm-fine{display:block;padding:3px 0}
-.tm-row.note .tm-fine:last-child{padding-bottom:10px}
+.tm-fine{display:block;padding:1px 0}
+.tm-row.note .tm-fine:last-child{padding-bottom:5px}
 .tm-open>span,.tm-leaf{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* A name of a person's own may take a second line before it is cut: its end tells two apart */
-.tm-who.named .tm-open>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:var(--leading-dense)}
-.tm-open .arr{flex:none}
+/* A name of a person's own may take a second line before it is cut: its end tells two apart; in the detail the tip and the copy say it */
+.tm-row:not(.sub) .tm-who.named .tm-open>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:var(--leading-dense)}
 .tm-open:hover{color:var(--text-default)}
 .tm-open:focus-visible{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:-1px}
 .tm-row.sub .tm-open{font-size:var(--size-name-small)}
-.tm-name small{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);color:var(--text-dim)}
+.tm-row.cause .tm-name small{white-space:normal}
+/* The note gives way first: that much, as the name would else lose a fraction of a pixel, which is an ellipsis */
+.tm-name small{flex:0 1000000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);color:var(--text-dim)}
 
 /* ---- ShareBar ---- */
-.share-bar{display:flex;align-items:center;gap:14px}
-.sb-segs{display:flex;flex:0 1 213px;min-width:80px;height:var(--quota-height);gap:var(--quota-gap)}
-.sb-segs i{flex:1;background:var(--quota-segment-off);mask:var(--mask-segment) 0 0/100% 100% no-repeat;transform:skewX(calc(-1 * atan2(var(--slant-segment),var(--quota-height))))}
-.sb-segs i.on{background:var(--accent-primary)}
-.sb-pc{white-space:nowrap}
+.sb-scale{display:flex;flex:0 1 213px;min-width:80px}
+.share-bar{display:flex;align-items:center;gap:10px}
+.sb-pc{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 /* The screen's own switch holds no box: the report or System Health stands in the window's grid (health.css) */
 .tm-screen{display:contents}

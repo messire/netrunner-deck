@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pathKey, withOpen } from "./paths";
+import { pathKey, shortPaths, withOpen } from "./paths";
 
 const oneFolder = (...paths: string[]) => expect(new Set(paths.map(pathKey)).size, paths.join(" = ")).toBe(1);
 const apart = (...paths: string[]) => expect(new Set(paths.map(pathKey)).size, paths.join(" ≠ ")).toBe(paths.length);
@@ -31,5 +31,14 @@ describe("the folders to pick from", () => {
   it("on Windows an open one is not offered again in another spelling", () => {
     expect(free(["C:/Work/App", "C:/Work/Other"], ["\\\\?\\c:\\work\\app"])).toEqual(["C:/Work/Other"]);
     expect(free(["//files/Work/App"], ["\\\\files\\Work\\App"])).toEqual([]);
+  });
+});
+
+describe("paths in a line", () => {
+  it("a long path loses its middle, never its last name; short ones and addresses stay", () => {
+    expect(shortPaths("node /home/me/a-long-folder/scripts/build-every-system.mjs --all")).toBe("node /home/…/build-every-system.mjs --all");
+    expect(shortPaths("/home/me/app/build/old/compiler: it is gone")).toBe("/home/…/compiler: it is gone");
+    expect(shortPaths('run "C:\\Work\\a-long-folder\\another\\build.cmd"')).toBe('run "C:\\Work\\…\\build.cmd"');
+    for (const same of ["cat /etc/app/a/b.conf", "open https://example.invalid/a-long-folder/another/page.html", "no path at all"]) expect(shortPaths(same)).toBe(same);
   });
 });

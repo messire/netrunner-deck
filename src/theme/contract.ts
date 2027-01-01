@@ -15,6 +15,7 @@
  * src/theme/engine.ts, so there is one source for CSS and JS.
  */
 
+import type { IconArt } from "./icons";
 import type { QuickhackArt } from "./quickhackIcons";
 
 /**
@@ -31,27 +32,27 @@ export type TokenKind = "color" | "paint" | "length" | "font" | "shadow" | "imag
  */
 export const TOKEN_GROUPS = {
   surface: {
-    "surface-app": "color", "surface-panel": "color", "surface-field": "color", "surface-field-translucent": "color", "surface-control": "color",
-    "surface-chrome": "color", "surface-tabstrip": "color", "surface-side-panel": "color", "surface-terminal": "color", "surface-plate": "color",
-    "surface-plate-soft": "color", "surface-plate-firm": "color", "surface-plate-quiet": "color", "surface-card": "color", "surface-inset": "color",
+    "surface-app": "color", "surface-panel": "color", "surface-field": "color", "surface-control": "color",
+    "surface-chrome": "color", "surface-tabstrip": "color", "surface-side-panel": "color", "surface-terminal": "color",
+    "surface-plate-soft": "color", "surface-plate-quiet": "color",
     "surface-code": "color", "surface-code-detail": "color", "surface-well": "color", "surface-well-strong": "color", "surface-media": "color",
-    "surface-name-tab": "color", "surface-banner-danger": "color", "surface-badge": "color", "surface-tint": "color", "surface-on-selected": "color"
+    "surface-banner-danger": "color", "surface-badge": "color", "surface-tint": "color",
   },
   overlay: {
     "overlay-scrim": "color", "overlay-scrim-soft": "color", "overlay-scrim-strong": "color", "overlay-drop": "color", "overlay-wash-side": "color",
-    "overlay-wash-main": "color", "overlay-wash-header": "color", "backdrop-dot": "color"
+    "overlay-wash-main": "color", "overlay-wash-page": "color", "backdrop-dot": "color"
   },
   text: {
     "text-default": "color", "text-muted": "color", "text-dim": "color", "text-accent": "color", "text-label": "color", "text-heading": "color",
-    "text-figure": "color", "text-highlight": "color", "text-on-highlight": "color", "text-on-brand": "color", "text-on-brand-accent": "color", "text-on-danger": "color",
-    "text-on-selected": "color", "text-on-selected-muted": "color", "text-on-solid": "color", "text-on-attention": "color", "text-on-hover-solid": "color", "text-danger": "color",
+    "text-figure": "color", "text-highlight": "color", "text-on-highlight": "color", "text-on-brand": "color", "text-on-danger": "color",
+    "text-on-selected": "color", "text-on-selected-muted": "color", "text-on-solid": "color", "text-on-attention": "color", "text-danger": "color",
     "text-danger-control": "color", "text-warning": "color", "text-success": "color", "text-link": "color", "text-link-hover": "color",
     "text-code-output": "color", "text-inactive-card": "color", "text-placeholder": "color"
   },
   line: {
     "line-default": "color", "line-subtle": "color", "line-field": "color", "line-accent": "color", "line-quiet": "color", "line-brand": "color",
-    "line-highlight": "color", "line-muted": "color", "line-frame": "color", "line-frame-hover": "color", "line-frame-muted": "color",
-    "line-selected": "color", "line-connector": "color"
+    "line-highlight": "color", "line-muted": "color", "line-frame": "color", "line-frame-hover": "color",
+    "line-selected": "color",
   },
   accent: {
     "accent-primary": "color", "accent-brand": "color", "accent-highlight": "color", "danger": "color", "danger-bg": "color", "warning": "color",
@@ -59,21 +60,21 @@ export const TOKEN_GROUPS = {
   },
   interactive: {
     "interactive-hover-bg": "color", "interactive-hover-bg-soft": "color", "interactive-hover-bg-faint": "color", "interactive-hover-chrome": "color",
-    "interactive-hover-solid": "color", "interactive-hover-mix": "color", "interactive-press-mix": "color", "interactive-selected": "color",
-    "interactive-checked": "color", "focus-ring": "color", "focus-field": "color", "focus-field-attention": "color", "selected-marker": "color",
+    "interactive-hover-mix": "color", "interactive-press-mix": "color",
+    "focus-ring": "color", "focus-field": "color", "focus-field-attention": "color", "selected-marker": "color",
     "checked-on": "color", "checked-off": "color", "check-accent": "color", "invalid": "color", "selection-text-bg": "color",
     "scrollbar-thumb": "color", "scrollbar-thumb-hover": "color", "opacity-disabled": "number"
   },
   status: {
     "status-run-working": "color", "status-run-working-soft": "color", "status-run-blocked": "color", "status-run-blocked-emphasis": "color",
-    "status-run-idle": "color", "status-run-idle-faint": "color", "status-run-idle-soft": "color", "status-run-recent": "color",
+    "status-run-idle-soft": "color", "status-run-recent": "color",
     "status-run-shell": "color", "status-daemon-running": "color", "status-daemon-done": "color", "status-daemon-failed": "color",
     "status-daemon-stopped": "color", "status-daemon-default": "color", "status-link-online": "color", "status-link-connecting": "color",
     "status-link-degraded": "color", "status-link-offline": "color", "status-link-off": "color", "status-link-new": "color",
     "status-quota-q0": "color", "status-quota-q1": "color", "status-quota-q2": "color", "status-quota-q3": "color", "quota-segment-off": "color",
     "status-sync-conflict": "color", "status-sync-here": "color", "status-sync-there": "color", "status-sync-new": "color",
-    "status-sync-deleted": "color", "status-sync-same": "color", "status-sync-summary": "color", "status-step-default": "color",
-    "status-step-ok": "color", "status-step-running": "color", "status-step-error": "color", "status-update-default": "color",
+    "status-sync-deleted": "color", "status-sync-same": "color", "status-sync-summary": "color",
+    "status-step-running": "color", "status-update-default": "color",
     "status-update-pending": "color", "status-update-restored": "color", "status-update-failed": "color", "status-git-behind": "color",
     "status-git-ahead": "color", "status-archive-active": "color", "status-archive-restored": "color", "status-archive-failed": "color",
     "status-archive-pending": "color", "status-file-uploading": "color", "status-file-error": "color"
@@ -94,29 +95,20 @@ export const TOKEN_GROUPS = {
     "radius-tile": "length", "radius-media": "length"
   },
   elevation: {
-    "shadow-menu": "shadow", "shadow-menu-wide": "shadow", "shadow-palette": "shadow", "shadow-window": "shadow", "shadow-dialog": "shadow",
-    "shadow-popover": "shadow", "shadow-dropdown": "shadow", "shadow-badge": "shadow", "glow-accent": "color", "glow-accent-soft": "color",
-    "glow-media": "color", "glow-attention": "color", "glow-brand": "color"
+    "shadow-menu": "shadow", "shadow-dialog": "shadow",
+    "shadow-popover": "shadow", "shadow-badge": "shadow", "glow-accent-soft": "color",
+    "glow-media": "color", "glow-brand": "color"
   },
   tree: {
-    "tree-row-line": "color", "tree-repo-line": "color", "tree-repo-bracket": "color", "tree-server-fill": "color", "tree-server-line": "color",
-    "tree-session-fill-hover-flat": "color", "card-active-fill": "color", "card-number-line-inactive": "color", "tree-row-fill-hover": "paint",
-    "tree-fill-selected": "paint", "tree-session-fill-hover": "paint", "tree-session-fill-selected": "paint", "tree-worktree-fill": "paint",
-    "tree-worktree-fill-hover": "paint"
-  },
-  create: {
-    "create-session-line": "color", "create-session-glow": "color", "create-worktree-line": "color", "create-worktree-line-hover": "color",
-    "create-worktree-fill": "color", "create-worktree-fill-hover": "color", "create-worktree-glow": "color", "create-repo-line": "color",
-    "create-repo-fill": "color", "create-repo-fill-hover": "color", "create-repo-glow-soft": "color", "create-account-line": "color",
-    "create-account-fill": "color", "create-account-fill-hover": "color", "create-account-glow": "color", "create-account-glow-soft": "color"
+    "run-fill-selected": "paint",
   },
   panels: {
-    "command-card-line": "color", "command-card-line-personal": "color", "command-card-fill-hover": "paint", "section-fill-hover": "color",
-    "drop-target-fill": "color", "progress-track": "color", "tag-fill": "color", "tag-line": "color", "tag-count": "color"
+    "command-card-line": "color", "command-card-line-personal": "color",
+    "drop-target-fill": "color", "tag-fill": "color", "tag-line": "color", "tag-count": "color"
   },
   chat: {
-    "chat-agent-rim": "color", "chat-agent-fill": "color", "chat-user-rim": "color", "chat-user-fill": "color", "chat-tool-rim": "color",
-    "chat-tool-fill": "color", "chat-compact-fill": "color", "chat-question": "color", "chat-question-bg": "color",
+    "chat-agent-rim": "color", "chat-agent-fill": "color", "chat-report-edge": "color", "chat-report-rim": "color", "chat-report-fill": "color", "chat-report-task": "color", "chat-user-rim": "color", "chat-user-fill": "color", "chat-tool-rim": "color",
+    "chat-tool-fill": "color", "chat-question": "color", "chat-question-bg": "color",
     "chat-question-bg-hover": "color", "chat-blocked-bg": "color", "chat-prompt": "color", "chat-thumb-line": "color", "chat-chip-line": "color",
     "chat-badge-line": "color", "code-inline-bg": "color", "code-inline-line": "color", "composer-code-mark": "color", "composer-field": "any",
     "composer-code-ring": "color", "diff-add-text": "color", "diff-add-bg": "color", "diff-del-text": "color", "diff-del-bg": "color",
@@ -138,8 +130,8 @@ export const TOKEN_GROUPS = {
   },
   effects: {
     "fx-channel-a": "color", "fx-channel-b": "color", "fx-slice-title": "color", "fx-slice-a": "color", "fx-slice-b": "color",
-    "fx-slice-c": "color", "fx-flash": "color", "fx-void": "color", "fx-scan-light": "color", "fx-scan-accent": "color",
-    "fx-scan-accent-soft": "color", "fx-reveal-sweep": "paint", "fx-title-fringe": "shadow", "fx-title-fringe-hot": "shadow",
+    "fx-slice-c": "color", "fx-flash": "color", "fx-void": "color", "fx-scan-light": "color",
+    "fx-reveal-sweep": "paint", "fx-title-fringe": "shadow", "fx-title-fringe-hot": "shadow",
     "fx-slice-fringe": "shadow", "fx-scanlines": "image", "fx-scanlines-hot": "image", "fx-badge-glow": "color"
   },
   /**
@@ -148,10 +140,8 @@ export const TOKEN_GROUPS = {
    * scales with it, so `0px` gives a plain rectangle with no diagonal anywhere.
    */
   shape: {
-    "cut-control": "length", "cut-control-small": "length", "cut-mark": "length", "cut-chip": "length", "cut-state": "length",
-    "cut-state-mark": "length", "cut-step": "length", "cut-row": "length", "cut-plate": "length", "cut-card": "length",
-    "cut-menu-wide": "length", "cut-panel": "length", "cut-window": "length", "slant-tab": "length", "slant-plate": "length",
-    "slant-name": "length", "slant-branch": "length", "slant-segment": "length", "slant-row-tab": "length"
+    "cut-control": "length", "cut-control-small": "length", "cut-row": "length", "cut-message": "length", "cut-state": "length",
+    "cut-panel": "length", "slant-tab": "length", "slant-segment": "length"
   },
   /**
    * Decorative layers and pictures (TH-03 #19): backdrops, the backdrop pattern, frame
@@ -160,7 +150,7 @@ export const TOKEN_GROUPS = {
    */
   decoration: {
     "backdrop-pattern": "image", "backdrop-side": "image", "backdrop-main": "image", "backdrop-aside": "image",
-    "glyph-working": "image", "frame-corner": "length", "frame-bracket": "length", "frame-dash": "length"
+    "glyph-working": "image",
   },
   /**
    * Type sizes and line heights by role (TH-08 #25). A role is what the text is (a session
@@ -175,7 +165,7 @@ export const TOKEN_GROUPS = {
     "size-title": "length", "size-name": "length", "size-name-large": "length", "size-name-medium": "length", "size-name-small": "length",
     "size-label": "length", "size-label-small": "length", "size-label-tiny": "length", "size-control": "length",
     "size-control-compact": "length", "size-badge": "length", "size-badge-compact": "length", "size-field": "length",
-    "size-field-large": "length", "size-field-prompt": "length", "size-meta": "length", "size-meta-compact": "length",
+    "size-field-large": "length", "size-meta": "length", "size-meta-compact": "length",
     "size-caption": "length", "size-caption-tiny": "length", "size-micro": "length", "size-code": "length", "size-code-small": "length",
     "size-code-large": "length", "size-code-display": "length", "size-figure": "length", "size-figure-large": "length",
     "size-glyph": "length", "size-glyph-chrome": "length", "size-glyph-small": "length", "size-glyph-remove": "length",
@@ -196,78 +186,83 @@ export const TOKEN_GROUPS = {
    * Brush and ink (ZEN-02 #28), for families whose lines and fills are painted rather than
    * drawn: alpha masks laid over the existing decorative layers (a plate, a message, a control,
    * a state mark, a QuotaBar segment), strokes that replace straight rules (`border-image`),
-   * underlines under headings and the active tab, the brand mark and where each backdrop sits.
+   * the line a field is written on (`field-rule`, whole background layers), underlines under headings and the active tab, the brand mark and where each backdrop sits.
    * `none` / `0px` leaves the shape as its clip-path and border draw it, so a family without
    * brushwork looks exactly as before. A mask never covers text, a focus ring or a hit area:
    * it is set on layers that carry none (pseudo-elements and empty marks).
    */
   brush: {
-    "mask-plate": "image", "mask-plate-selected": "any", "mask-message": "any", "mask-message-rim": "any", "mask-step": "any",
-    "mask-step-rim": "any", "mask-control": "image", "mask-mark": "image", "mask-mark-frame": "image", "mask-segment": "image",
+    "mask-message-rim": "any", "mask-mark": "image", "mask-mark-frame": "image", "mask-segment": "image",
     "mask-segment-2": "image", "mask-segment-3": "image",
-    "rule-side": "image", "rule-side-width": "length", "rule-bar": "image", "rule-bar-width": "length",
+    "rule-side": "image", "rule-side-width": "length", "rule-bar": "image", "rule-bar-width": "length", "field-rule": "any",
     "stroke-heading": "image", "stroke-heading-height": "length", "stroke-active": "image", "stroke-active-height": "length", "stroke-active-width": "length",
-    "plate-line": "color", "plate-fill": "color", "logo-fill": "paint", "logo-ink": "color", "tab-current-fill": "paint",
-    "tab-current-ink": "color", "view-current-fill": "paint", "view-current-ink": "color", "chat-question-line": "color",
-    "brand-mark": "image", "brand-mark-size": "length", "brand-mark-gap": "length",
+    "tab-current-fill": "paint",
+    "tab-current-ink": "color", "view-current-fill": "paint", "view-current-ink": "color", "dock-current-fill": "paint", "dock-current-ink": "color", "chat-question-line": "color",
     "backdrop-side-place": "any", "backdrop-main-place": "any", "backdrop-aside-place": "any",
     "backdrop-aside-mist": "image", "backdrop-aside-mist-height": "length", "motion-blink": "any"
   },
   /**
    * Marks and outlines (ZEN-FIX #31-#36). Each slot keeps a family without brushwork exactly as
-   * it was (a glyph in the text, a clip-path arrow, a 1px rule, a dashed or solid frame, a square
-   * state mark, overlapping tabs, a framed dialog) and lets another family paint the same element:
+   * it was (a glyph in the text, a clip-path arrow, a 1px rule, overlapping tabs, a framed dialog) and lets another family paint the same element:
    *
-   * - views: `view-glyph` is the text sign before a view's name (CSS `content`, a quoted string);
-   *   `seal-<view>` a picture drawn in `seal-ink` in its place, `seal-size` wide, raised by `seal-lift`;
-   * - fold arrows: `arrow-clip*` the shape a plain family cuts, `mask-arrow*` the stroke another paints;
-   * - tree: `mask-connector` / `connector-height` the worktree rule and button lines, `rule-connector`
-   *   the worktree's vertical guide (`border-image`); `create-edge` the border style of the dashed
-   *   create frames, `plate-weight` / `outline-weight` how much of the drawn frames and of the open
-   *   brush outline (`mask-outline`) the create buttons show (1 and 0 keep the frames);
-   * - inks: `create-*-ink` the label of each create button, `text-on-status-active` on the account's
-   *   ACTIVE mark (`status-active-line` round `status-active-fill`);
-   * - session map: `mask-state-*` a shape per state, `state-mark-border` the square's contour,
-   *   `state-ink` how much of the state colour fills the shape, `cell-frame-weight*` the cell's frame
-   *   at rest and on hover, `status-run-idle-label` the idle label's ink;
- * - session tree (#40): `tree-mark-*` the mask of the state mark beside a session row, per state,
- *   `tree-mark-border` its contour, `tree-mark-ink` how much of the state colour fills it (a family
- *   with shapes per state gives the session map's shapes here, so the tree matches the legend);
+   * - `seal-ink` the ink of a family's seals;
+   * - session map: `cell-frame-weight*` the cell's frame
+   *   at rest and on hover, `status-run-idle-label` and `status-run-blocked-label` the ink of those words;
    * - tabs: `tab-overlap` (negative: slanted tabs lie over each other), `tab-fill*`, `rule-tab`
    *   the stroke between two tabs;
-   * - dialogs: `dialog-frame`, `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`,
+   * - dialogs and the notices over the page: `dialog-frame`, `dialog-band` the bar at the left in the tone's colour (0: the sign
+   *   alone says it), `dialog-tone` that of a neutral one, `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`, `dialog-rule`
+   *   the divider under the heading (a background layer), `dialog-head-fill`, `dialog-foot-fill` and `dialog-foot-line` the strips above and below,
    *   `scroll-edge` the shadow along a scroll's moving edges (the `scroll` effect).
    */
   mark: {
-    "view-glyph": "any", "seal-deck": "image", "seal-loadout": "image", "seal-uplink": "image", "seal-archive": "image", "seal-telemetry": "image",
-    "seal-size": "length", "seal-lift": "length", "seal-ink": "color",
-    "arrow-clip": "any", "arrow-clip-filter": "any", "mask-arrow": "image", "mask-arrow-filter": "image",
-    "mask-connector": "image", "connector-height": "length", "rule-connector": "image", "rule-connector-width": "length",
-    "create-edge": "keyword", "mask-outline": "image", "outline-weight": "number", "plate-weight": "number",
-    "create-session-ink": "color", "create-session-fill": "color", "create-session-fill-hover": "color", "create-worktree-ink": "color", "create-repo-ink": "color", "create-account-ink": "color",
-    "status-active-line": "color", "status-active-fill": "color", "text-on-status-active": "color",
+    "seal-ink": "color",
     "text-accent-on-tint": "color", "text-danger-on-tint": "color", "text-success-on-tint": "color", "text-warning-on-tint": "color",
-    "mask-state-working": "image", "mask-state-blocked": "image", "mask-state-recent": "image", "mask-state-idle": "image",
-    "mask-state-shell": "image", "state-mark-border": "length", "state-ink": "number", "cell-frame-weight": "number",
-    "cell-frame-weight-hover": "number", "status-run-idle-label": "color",
-    "tree-mark-working": "image", "tree-mark-blocked": "image", "tree-mark-idle": "image", "tree-mark-shell": "image",
-    "tree-mark-border": "length", "tree-mark-ink": "number",
+    "cell-frame-weight": "number",
+    "cell-frame-weight-hover": "number", "status-run-idle-label": "color", "status-run-blocked-label": "color",
     "tab-overlap": "length", "tab-fill": "color", "tab-fill-hover": "color", "rule-tab": "image", "rule-tab-width": "length",
-    "dialog-frame": "color", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
+    "dialog-frame": "color", "dialog-band": "length", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
+    "dialog-tone": "color", "dialog-rule": "any", "dialog-head-fill": "paint", "dialog-foot-fill": "paint", "dialog-foot-line": "color",
     "scroll-edge": "shadow"
   },
   /**
-   * The sidebar's panels (#37): RUNS, IDENTITIES and ACTIVITY MATRIX, each a panel with its header,
-   * body and actions on one backing (docs/theming.md › Sidebar panels).
+   * The page's own measures (#233): the bars, the rows, and the steps of the 4px grid every
+   * padding and gap is taken from. A family may differ by a pixel or two, never by a screen.
    */
-  section: {
-    "panel-gap": "length", "panel-pad-x": "length", "panel-pad-bottom": "length", "panel-fill": "paint", "panel-mask": "any",
-    "panel-cut": "length", "panel-frame": "any", "panel-corner": "color", "panel-line": "color",
-    "panel-head-line": "color", "panel-head-fill": "paint", "panel-head-pad": "length",
-    "panel-title-fill": "color", "panel-title-ink": "color", "panel-title-slant": "length", "panel-title-pad": "length", "panel-rule": "color",
-    "panel-title-mask": "any", "panel-title-grow": "number", "panel-title-tail": "length", "panel-title-font": "font", "panel-title-size": "length", "panel-title-weight": "number",
-    "panel-seal-runs": "image", "panel-seal-identities": "image", "panel-seal-map": "image", "panel-seal-size": "length",
-    "card-active-frame": "color", "create-side-weight": "number"
+  page: {
+    "bar-title": "length", "bar-tabs": "length", "bar-keys": "length",
+    "row-tree": "length", "row-tree-gap": "length", "row-table": "length", "row-menu": "length",
+    "space-1": "length", "space-2": "length", "space-3": "length", "space-4": "length"
+  },
+  /**
+   * Level 1, a region (#233): a sidebar panel, a dock panel, a block of a screen, a dialog. One contour
+   * (`panel-line`) with one cut corner (`cut-panel`), the theme's ornament over it (`panel-frame`: a short
+   * thick piece of an edge, a closing brush line), the title on its ledge (`panel-title-*`) and what
+   * follows it (`panel-hatch`; Zen's seals stand there). `panel-inset` is the room round a region: 0 where
+   * regions touch and a divider parts them (docs/theming.md › The three levels).
+   */
+  region: {
+    "panel-inset": "length", "panel-gap": "length", "panel-pad-x": "length", "panel-pad-bottom": "length", "panel-fill": "color", "panel-mask": "any",
+    "panel-line": "color", "panel-frame": "any", "panel-head-height": "length", "panel-head-line": "color", "panel-head-fill": "paint",
+    "panel-title-fill": "color", "panel-title-ink": "color", "panel-title-slant": "length", "panel-title-pad": "length", "panel-hatch": "any",
+    "panel-title-mask": "any", "panel-title-tail-mask": "any", "panel-title-grow": "number", "panel-title-tail": "length", "panel-title-font": "font", "panel-title-size": "length", "panel-title-weight": "number",
+    "panel-seal-runs": "image", "panel-seal-identities": "image", "panel-seal-map": "image", "panel-seal-size": "length"
+  },
+  /**
+   * Level 2, an interactive row (#233): a session, a file, a bot, a line of a menu or a table. Quiet at
+   * rest; the pointer gives a weak fill; selected is a weak fill and an edge at the left (`row-edge*`: a
+   * strip as high as the row, or a short seal). The chosen RUN alone is a whole plate (`run-fill-selected`).
+   * `line-divider` parts nested data, level 3, which has no box at all.
+   * A row of a thing with a life of its own, a bot, may be a compact card (`card-*`, #252): a contour with
+   * its cut corner and a tile with the picture of its kind (`card-kind`: `none` or `grid`). Without one the
+   * state's sign stands alone at the first line (`card-mark`: 16px, `card-mark-rows`: `auto`).
+   */
+  row: {
+    "row-fill": "paint", "row-fill-hover": "paint", "row-fill-selected": "paint", "row-line": "color", "row-line-selected": "color",
+    "row-edge": "color", "row-edge-width": "length", "row-edge-height": "length", "row-ink-selected": "color", "line-divider": "color",
+    "card-fill": "paint", "card-line": "color", "card-cut": "length", "card-pad": "length", "card-gap": "length",
+    "card-mark": "length", "card-mark-rows": "any", "card-kind": "any", "card-kind-fill": "color", "card-kind-line": "color", "card-kind-ink": "color",
+    "choice-fill": "color", "choice-line": "color", "choice-ink": "color"
   },
   /** KeyButton (#38): a key cap and its action, [ENTER] SEND (docs/ui.md › KeyButton). */
   key: {
@@ -333,6 +328,8 @@ export interface ThemeFamily {
   lexicon?: string;
   /** Its drawing of the QUICKHACKS icons (#60), the same in both modes. A family without one shows the default family's. */
   quickhacks?: QuickhackArt;
+  /** Its hand for the interface's icons (#234), the same in both modes. A family without one shows the default family's. */
+  icons?: IconArt;
   /** A family may lack a mode; it is then not offered for that mode. */
   variants: Partial<Record<ColorMode, ThemeVariant>>;
 }

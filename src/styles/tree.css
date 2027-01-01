@@ -1,0 +1,112 @@
+/* RUNS: repositories, worktrees, sessions, orchestrators, the matrix, create rows. Every line is a
+   .ui-row (src/ui/ui.css): its fill, edge and states are there; here stand its type and its place. */
+/* Folded section summary: a count and its word, in the legend colours. */
+.fold-stats{display:flex;gap:2px 14px;flex-wrap:wrap;padding:6px 4px 2px 10px;cursor:pointer}
+.fold-stats span{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap;font:var(--size-label-tiny)/var(--leading-body) var(--font-display);color:var(--text-dim)}
+.fold-stats span b{font:var(--weight-strong) var(--size-figure-large)/var(--leading-dense) var(--font-mono);color:var(--text-muted)}
+.fold-stats .y b{color:var(--entity-repo)}.fold-stats .g b{color:var(--entity-worktree)}.fold-stats .d b{color:var(--entity-session)}.fold-stats .o b{color:var(--text-warning)}.fold-stats .r b{color:var(--text-success)}.fold-stats .t b{color:var(--status-run-recent)}.fold-stats .m b{color:var(--status-run-idle-label)}
+.md{font:var(--weight-strong) var(--size-caption)/1 var(--font-display);color:var(--text-accent);white-space:nowrap}
+
+/* The fold arrow's button of any line */
+.tg{display:grid;place-items:center;width:24px;height:24px;margin:0 -6px 0 -4px;flex:none;border:0;background:none;padding:0;color:var(--text-label);cursor:pointer}
+.tg:hover{color:var(--text-accent)}
+.tg:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
+.ui-row.sel .tg{color:inherit}
+/* A row's name is its button: Tab, Enter, the menu key and the tip by the focus; the ring is the row's */
+.rn{min-width:0;height:var(--row-tree);padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;outline:none}
+/* The middle of the capitals stands on the row's middle in every font, so a name, its count and its marks are level */
+.side :is(.rn,.rp-hd .nm,.rp-hd .cnt,.wt-cnt,.oc-t,.oc-n,.oc-cnt,.row.srv :is(.nm,.cnt),.ss .kd,.oc-prob .nm,.bm-it :is(.nm,.from),.bio .hd :is(.num,span.acc)){text-box:trim-both cap alphabetic;height:auto;padding-block:8px}
+/* The levels of RUNS: each stands further in than what holds it; only a heading has a hue, a run is plain text */
+.side .srv-sec:not(.view-sec) .srv-body{margin-left:8px}
+.side .rp-body{margin-left:10px}
+/* A repository, then its worktrees, each with its sessions along a thin line */
+.rp+.rp,.rp+.wt-grp,.wt-grp+.rp{margin-top:6px}
+.rp-hd{white-space:nowrap}
+.rp-hd .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--entity-repo);font:var(--weight-strong) var(--size-name-large) var(--font-display);letter-spacing:var(--tracking-label);text-transform:var(--case-display)}
+.rp-hd .cnt{flex:none;font:var(--size-meta) var(--font-mono);color:var(--text-dim);letter-spacing:0}
+.ui-row.sel>.nm,.ui-row.sel .wt-tab .nm{color:inherit}
+.wt-hd{white-space:nowrap}
+.wt-tab{display:flex;align-items:center;gap:var(--space-2);min-width:0;max-width:72%;flex:none}
+.wt-mk{display:flex;flex:none;color:var(--text-dim)}
+.wt-mk.on{color:var(--status-run-working)}
+.wt-tab .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--entity-worktree);font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label)}
+.wt-line{flex:1;min-width:8px;height:1px;background:var(--line-divider)}
+.wt-sp{flex:1}
+.wt-cnt{font:var(--size-meta) var(--font-mono);color:var(--text-dim)}
+.wt-body{margin-left:17px;padding:0 0 2px 2px;border-left:var(--border-hairline) solid var(--line-divider)}
+.wt-none{margin:4px 0 4px 10px}
+.ss-line{display:flex;align-items:center;gap:var(--space-1);margin:0 0 var(--row-tree-gap)}
+.ss-kids{margin-left:14px}
+/* RUNS › ORCHESTRATORS / REPOSITORIES (#50): two equal tabs under the RUNS header. */
+.rv-tabs{display:flex;margin:0 0 var(--space-2)}
+.rv-tabs>button{flex:1 1 0;padding:0 6px}
+/* The full name while both fit (Sidebar measures: its width is the theme's font and the words'), else the short one. */
+.rv-tab .long{display:inline-block}.rv-tab .short{display:none}
+.rv-tabs.tight .long{position:absolute;visibility:hidden}.rv-tabs.tight .short{display:inline}
+.rv-repos[hidden],.oc-view[hidden]{display:none}
+/* ORCHESTRATORS (#51): per server a MAIN header, a row per MAIN, then the standalone chats. */
+.oc{margin:0}
+.oc-hd{color:var(--text-label);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
+.oc-hd:not(:first-child){margin-top:6px}
+.oc-t{overflow:hidden;text-overflow:ellipsis}
+.oc-n{color:var(--text-dim);font:var(--size-meta) var(--font-mono);letter-spacing:0}
+.oc-sp{flex:1}
+.oc-alarm{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px;border:0;background:transparent;cursor:pointer;color:var(--status-run-blocked-label);font:var(--weight-strong) var(--size-caption) var(--font-mono)}
+.oc-alarm:hover{background:var(--interactive-hover-bg-soft)}
+.oc-none{margin:4px 0 6px 10px;color:var(--text-dim)}
+.oc-row{padding:0 4px 0 2px;gap:4px}
+.oc-row .oc-chev{margin:0}
+.oc-cnt{flex:none;font:var(--size-meta) var(--font-mono);color:var(--text-dim);font-variant-numeric:tabular-nums}
+.ss.sel :is(.oc-cnt,.oc-alarm){color:inherit}
+.oc :is(.oc-alarm,.oc-more,.oc-sq):focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
+.ss.sel button:focus-visible{outline-color:var(--text-on-selected)}
+/* ACTIVITY MATRIX (#52): under its owner's row, along its line. */
+.oc-frame{margin:0 0 6px 13px;padding:0 0 2px 8px;border-left:var(--border-hairline) solid var(--line-divider)}
+.oc-mhd{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-height:24px;margin:0 0 2px}
+.oc-sq{display:flex;align-items:center;gap:4px;min-height:24px;flex:none;padding:0 4px 0 0;border:0;background:none;color:var(--text-label);font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);cursor:pointer}
+.oc-sq:hover{color:var(--text-accent)}
+.oc-find{flex:1 1 100%;min-width:0;height:22px;min-height:0}
+/* What waits for the user: a row each, the first five, then + N MORE. */
+.oc-probs{display:flex;flex-direction:column;gap:var(--row-tree-gap);margin:2px 0}
+.oc-probs.all{max-height:240px;overflow:auto}
+.oc-prob{width:100%;flex:none;font:var(--weight-medium) var(--size-control) var(--font-display);letter-spacing:var(--tracking-label)}
+.oc-prob .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oc-more{align-self:flex-start;min-height:24px;border:0;background:none;padding:0 10px;cursor:pointer;color:var(--text-accent);font:var(--weight-strong) var(--size-caption-tiny) var(--font-mono)}
+.oc-more:hover{color:var(--text-highlight)}
+.oc-retry{margin:0 0 6px}.oc-retry p{margin:0 0 4px}
+/* A session */
+.ss{flex:1;white-space:nowrap}
+.ss .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font:var(--weight-medium) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label)}
+.side .ss:not(.sel) .nm{color:var(--text-default)}
+.side .ss:not(.sel) .nm.sh{color:var(--text-muted);font-weight:400}
+.ss:not(.sel) .nm{color:var(--entity-session)}
+.ss .kd{font:var(--size-meta) var(--font-mono);color:var(--text-muted);flex:none}
+.ss.sel .nm{color:inherit;font-weight:var(--weight-strong)}
+.ss.is-run.sel .kd{color:var(--text-on-selected-muted)}
+/* + on a line. On a head it makes a run, a worktree or a repository there and always shows; on a run it splits and shows
+   while the run is pointed at or the keyboard is on it. */
+.ui-row>.add{opacity:0;display:grid;place-items:center;width:24px;height:24px;margin:0 -4px;border:0;background:none;color:var(--text-accent);font:var(--weight-strong) var(--size-glyph-small) var(--font-mono);line-height:1;padding:0;cursor:pointer;flex:none}
+.ui-row:hover>.add,.ui-row>.add:focus-visible{opacity:1}
+.ui-row>.add.new{opacity:1;color:var(--text-dim)}.add.new .ui-icon{width:12px;height:12px}
+.row.srv>.add.new{order:1}
+.ui-row>.add.new:is(:hover,:focus-visible){color:var(--text-accent)}
+.ui-row.sel>.add{color:inherit}
+.ui-row>.add:focus-visible{outline:1px solid currentColor;outline-offset:-2px}
+/* A session's state: its mark beside the row. */
+.ss-st{display:grid;place-items:center;width:20px;height:var(--row-tree);flex:none}
+/* A create button with its words: + OPEN REPOSITORY where there is no head for it, + ADD IDENTITY */
+.tr-btn{text-transform:var(--case-display);color:var(--text-dim);font:var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);white-space:nowrap}
+.tr-btn.ui-row{width:100%}
+.tr-btn:is(:hover,:focus-visible){color:var(--text-accent)}
+/* The tip of a run */
+.run-tip{display:flex;flex-direction:column;gap:3px;font:var(--size-meta)/var(--leading-body) var(--font-mono);color:var(--text-muted)}
+.run-tip b{font:var(--weight-strong) var(--size-name)/var(--leading-dense) var(--font-text);color:var(--text-default)}
+.run-tip .st{display:flex;align-items:center;gap:6px;color:var(--text-default)}
+.tag.w{color:var(--text-success)}.tag.b{color:var(--text-warning)}
+/* What waits for the user, above the repositories */
+.pin{margin:0 0 var(--space-2);padding-bottom:var(--space-1);border-bottom:var(--border-hairline) solid var(--line-divider)}
+.pin .pl{display:flex;justify-content:space-between;padding:0 var(--space-2) 4px 10px;font:var(--weight-strong) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-warning)}
+.pin .row{margin-bottom:var(--row-tree-gap)}
+.pin .rn{flex:1;font-weight:var(--weight-strong)}
+.pin .path{color:var(--text-dim);font-weight:400}
+.tab.add{color:var(--text-accent);padding:0 10px;font-weight:var(--weight-strong)}

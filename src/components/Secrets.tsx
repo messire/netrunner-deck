@@ -5,7 +5,7 @@ import { applyRows, parseEnv, rowsOf, validKey, type EnvDoc, type EnvRow } from 
 import type { MachineView } from "../servers";
 import { createVault, type CopyPlan, type EnvFile, type Refusal } from "../vault";
 import { wording } from "../lexicon/copy";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, Notice, FoldIcon, Icon } from "../ui";
 
 interface Row extends EnvRow { shown: boolean }
 /** COPY TO waiting for its confirmation. */
@@ -31,8 +31,8 @@ export default function Secrets(p: { machines: MachineView[]; active?: string; o
   onCleanup(() => p.onDirty(false));
   return (
     <div class="secrets">
-      <Show when={p.machines.length} fallback={<div class="micro empty-srv">{wording.vault.none}</div>}>
-        <div class="sec-tabs" role="tablist" aria-label="machine">
+      <Show when={p.machines.length} fallback={<p class="set-h">{wording.vault.none}</p>}>
+        <div class="sec-tabs ui-seg" role="tablist" aria-label="machine">
           <For each={p.machines}>{(m) => (
             <button class={current()?.key === m.key ? "on" : ""} role="tab" aria-selected={current()?.key === m.key}
                     disabled={dirty() && current()?.key !== m.key} title={dirty() && current()?.key !== m.key ? "SAVE or RELOAD first" : m.name}
@@ -118,16 +118,21 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
 
   return (
     <div class="conn-machine sec-machine">
-      <div class="conn-h sec-h">
-        <span class="micro sec-path" title={file()?.path}>{file()?.path ?? "~/.claude/.env"}</span>
-        <span class="sp" />
+      <div class="sec-h">
+        <span class="sec-path" title={file()?.path}>{file()?.path ?? "~/.claude/.env"}</span>
+        <div class="sec-say">
+          <Show when={error() ?? refusal() ?? (bad() ? "a key is letters, digits and _, not starting with a digit" : null)} fallback={
+            <Show when={changed()} fallback={<Show when={copied()}>{(c) => <Notice tone="success">{c()}</Notice>}</Show>}><Notice tone="warning">unsaved changes · SAVE or RELOAD</Notice></Show>}>
+            {(e) => <div role="alert"><Notice tone="danger">{e()}</Notice></div>}
+          </Show>
+        </div>
         <div class="sec-copy">
           <Button disabled={busy() || !file()?.exists || changed() || !p.others.length || !!pending()} aria-haspopup="menu" aria-expanded={copyMenu()}
                   title={changed() ? "SAVE or RELOAD first" : !p.others.length ? wording.vault.noTarget : "merge this file into another machine's .env"}
-                  onClick={() => setCopyMenu(!copyMenu())}>COPY TO ▾</Button>
+                  onClick={() => setCopyMenu(!copyMenu())}>COPY TO <FoldIcon open /></Button>
           <Reveal as="menu" when={copyMenu()}>
-            <div class="sec-menu" role="menu" onMouseLeave={() => setCopyMenu(false)}>
-              <For each={p.others}>{(m) => <button role="menuitem" onClick={() => copyTo(m)}>{m.name}</button>}</For>
+            <div class="sec-menu ui-pop" role="menu" onMouseLeave={() => setCopyMenu(false)}>
+              <For each={p.others}>{(m) => <button class="ui-row" role="menuitem" onClick={() => copyTo(m)}>{m.name}</button>}</For>
             </div>
           </Reveal>
         </div>
@@ -137,8 +142,7 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
       <Reveal when={pending()}>
         {(c) => (
           <div class="sec-confirm" role="alert">
-            <span>{c().plan.added} new, {c().plan.replaced} replaced on <b>{c().to.name}</b></span>
-            <span class="sp" />
+            <Notice tone="warning">{c().plan.added} new, {c().plan.replaced} replaced on <b>{c().to.name}</b></Notice>
             <Button variant="primary" disabled={saving() || (c().plan.added === 0 && c().plan.replaced === 0)} onClick={confirmCopy}>COPY</Button>
             <Button disabled={saving()} onClick={() => setPending(null)}>CANCEL</Button>
           </div>
@@ -148,41 +152,37 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
         {(f) => (
           <>
             <Show when={!f().exists}>
-              <div class="micro">No .env on this machine yet. SAVE creates it.</div>
+              <p class="set-h">No .env on this machine yet. SAVE creates it.</p>
             </Show>
-            <table class="sec-table">
+            <table class="ui-table sec-table">
               <thead><tr><th>KEY</th><th>VALUE</th><th /></tr></thead>
               <tbody>
                 <Index each={rows()} fallback={<tr><td colspan="3" class="micro">no entries</td></tr>}>
                   {(r, i) => (
                     <tr>
                       <td>
-                        <input class={`ui-field sec-key${r().key && !validKey(r().key) ? " invalid" : ""}`} value={r().key} placeholder="KEY"
+                        <input class={`ui-field sec-key${r().key && !validKey(r().key) ? " invalid" : ""}`} aria-invalid={!!r().key && !validKey(r().key)} value={r().key} placeholder="KEY"
                                aria-label="key" spellcheck={false} autocomplete="off"
                                onInput={(e) => edit(i, { key: e.currentTarget.value.trim() })} />
                       </td>
-                      <td class="sec-val">
+                      <td><div class="sec-val">
                         <input class="ui-field" type={r().shown ? "text" : "password"} value={r().value} placeholder="value" aria-label={`value of ${r().key || "new key"}`}
                                spellcheck={false} autocomplete="off" onInput={(e) => edit(i, { value: e.currentTarget.value })} />
                         <IconButton aria-pressed={r().shown} title={r().shown ? "hide the value" : "show the value"}
-                                label={r().shown ? "hide value" : "show value"} onClick={() => edit(i, { shown: !r().shown })}>{r().shown ? "◉" : "◎"}</IconButton>
+                                label={r().shown ? "hide value" : "show value"} onClick={() => edit(i, { shown: !r().shown })}><Icon name={r().shown ? "action.conceal" : "action.show"} /></IconButton></div>
                       </td>
-                      <td class="act"><IconButton variant="danger" title="delete this entry" label={`delete ${r().key || "entry"}`} onClick={() => remove(i)}>✕</IconButton></td>
+                      <td class="act"><IconButton variant="danger" title="delete this entry" label={`delete ${r().key || "entry"}`} onClick={() => remove(i)}><Icon name="action.remove" /></IconButton></td>
                     </tr>
                   )}
                 </Index>
               </tbody>
             </table>
-            <div class="add">
-              <Button onClick={add} icon="+">ADD</Button>
-              <Show when={bad()}><span class="err">a key is letters, digits and _, not starting with a digit</span></Show>
-              <Show when={changed() && !bad()}><span class="micro sec-unsaved">unsaved changes · SAVE or RELOAD</span></Show>
-              <Show when={!changed() && copied()}>{(c) => <span class="micro">{c()}</span>}</Show>
+            <div class="set-acts">
+              <Button onClick={add} icon={<Icon name="action.add" />}>ADD</Button>
             </div>
           </>
         )}
       </Show>
-      <Show when={error() ?? refusal()}>{(e) => <div class="err" role="alert">{e()}</div>}</Show>
     </div>
   );
 }

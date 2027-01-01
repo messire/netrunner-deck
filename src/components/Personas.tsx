@@ -6,7 +6,7 @@ import { unknownMethod } from "../ice";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { LIMIT_MS, SCENES, draftOf, dropGone, setDraft, type Persona, type PreviewResult, type Scene } from "../persona";
-import { Button, ChoiceGroup, Dialog, Notice, Switch, focusSoon } from "../ui";
+import { Button, Dialog, Notice, Switch, focusSoon } from "../ui";
 import Reveal from "./Reveal";
 
 const err = (e: unknown) => String(e).replace(/^Error: /, "");
@@ -28,7 +28,7 @@ export default function Personas(p: { server: string; plugins: string }) {
   const groups = () => (list.latest?.personas ?? []).map((x) => x.group);
   return (
     <>
-      <Show when={list.latest?.error}>{(e) => <div class="err" role="alert">{e()}</div>}</Show>
+      <Show when={list.latest?.error}>{(e) => <div role="alert"><Notice tone="danger">{e()}</Notice></div>}</Show>
       {/* By name, not by object: a fresh list must not remount an editor in use. */}
       <For each={groups()}>{(group) => {
         const persona = () => list.latest?.personas.find((x) => x.group === group);
@@ -78,7 +78,7 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
     let box!: HTMLTextAreaElement;
     // The element keeps its own text while typing: only another text from outside is put in.
     createEffect(on(text, (t) => { if (box.value !== t) box.value = t; }));
-    return <textarea ref={box} class="arc-q wide ps-text" rows={q.rows} spellcheck={false} aria-label={w().text} placeholder={w().placeholder} onInput={(e) => edit(e.currentTarget.value)} />;
+    return <textarea ref={box} class="ui-field arc-q wide ps-text" rows={q.rows} spellcheck={false} aria-label={w().text} placeholder={w().placeholder} onInput={(e) => edit(e.currentTarget.value)} />;
   };
   const Buttons = () => (
     <>
@@ -91,13 +91,13 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
   const Preview = () => (
     <div class="ps-preview">
       <div class="ps-row">
-        <span class="lbl">{w().preview}</span>
-        <span class="micro">{w().previewAbout}</span>
+        <span class="set-sec">{w().preview}</span>
+        <span class="set-h">{w().previewAbout}</span>
         <span class="sp" />
         <Button size="compact" disabled={trying() || !message().trim() || !text().trim()} onClick={preview}>{trying() ? w().previewing : w().preview}</Button>
       </div>
-      <textarea class="arc-q wide ps-text" rows={3} aria-label={w().message} placeholder={w().message} value={message()} onInput={(e) => setMessage(e.currentTarget.value)} />
-      <ChoiceGroup size="compact" label={w().scene} value={scene()} onChange={setScene} items={SCENES.map((id) => ({ id, label: w().scenes[id] }))} />
+      <textarea class="ui-field arc-q wide ps-text" rows={3} aria-label={w().message} placeholder={w().message} value={message()} onInput={(e) => setMessage(e.currentTarget.value)} />
+      <select class="ui-field ps-scene" aria-label={w().scene} value={scene()} onChange={(e) => setScene(e.currentTarget.value as Scene)}><For each={SCENES}>{(id) => <option value={id}>{w().scenes[id]}</option>}</For></select>
       <Show when={failed()}>{(e) => <Notice tone="danger">{e()}</Notice>}</Show>
       <Show when={shown()}>{(s) => (
         <>
@@ -117,14 +117,14 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
   return (
     <div class="persona" role="group" aria-label={`${lexicon.sections.persona} · ${p.persona.title}`}>
       <div class="ps-row">
-        <span class="nm">{lexicon.sections.persona}</span>
-        <span class="micro">{p.persona.title} · {w().about}</span>
+        <span class="set-sec">{lexicon.sections.persona}</span>
+        <span class="set-h">{p.persona.title} · {w().about}</span>
         <span class="sp" />
         <Switch checked={p.persona.enabled} label={w().toggle(p.persona.title)} disabled={busy()} onChange={(enabled) => void set({ enabled })} />
       </div>
-      <Show when={error()}>{(e) => <div class="err" role="alert">{e()}</div>}</Show>
+      <Show when={error()}>{(e) => <div role="alert"><Notice tone="danger">{e()}</Notice></div>}</Show>
       <Show when={!p.persona.enabled && p.persona.text.trim()}><Notice tone="warning">{w().off}</Notice></Show>
-      <Show when={p.persona.enabled && !p.persona.text.trim()}><p class="micro">{w().empty}</p></Show>
+      <Show when={p.persona.enabled && !p.persona.text.trim()}><p class="set-h">{w().empty}</p></Show>
       <Show when={p.persona.enabled && p.persona.failure}>{(f) => <Notice tone="warning">{w().failure(new Date(f().at_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), f().why)}</Notice>}</Show>
       <Editor rows={5} />
       <div class="ps-row">
@@ -132,12 +132,12 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
         <Buttons />
       </div>
       <Show when={p.persona.preview}><Preview /></Show>
-      <p class="micro">{w().explain}</p>
+      <p class="set-h">{w().explain}</p>
       {/* Outside the panel, whose cut corners would cut it too. */}
       <Portal><Reveal as="window" when={expanded()}>
-        <Dialog size="wide" layer="over-panel" class="ps-box" label={lexicon.sections.persona} title={`▞ ${lexicon.sections.persona}`} crumb={p.persona.title}
+        <Dialog size="wide" layer="over-panel" class="ps-box" label={lexicon.sections.persona} title={lexicon.sections.persona} icon="action.edit" crumb={p.persona.title}
           dismiss="press" keys="box" footer="split" onClose={collapse} initialFocus={() => document.querySelector<HTMLElement>(".ps-box .ps-text") ?? undefined}
-          actions={<Button onClick={collapse}>{w().close}</Button>}>
+          actions={<Button keyName="Esc" onClick={collapse}>{w().close}</Button>}>
           <div class="ps-body">
             <div class="ps-sides">
               <Editor rows={16} />

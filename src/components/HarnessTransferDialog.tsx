@@ -4,7 +4,7 @@ import { KIND_LABEL } from "../harness";
 import TransferShell, { transferRunning, type TransferState } from "./TransferShell";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Notice } from "../ui";
+import { Badge, ChoiceGroup, Notice } from "../ui";
 
 export interface HarnessPick { rel: string; kind: string; name: string }
 
@@ -45,10 +45,8 @@ export default function HarnessTransferDialog(p: {
   return (
     <TransferShell mode={p.mode} to={p.to} state={p.state} retryLabel={p.mode === "move" ? lexicon.verbs.move : lexicon.verbs.copy} ready={!!chosen().length} onStart={start} onClose={() => p.onClose()}
       crumb={<span>{wording.loadout.personalCrumb}</span>}>
-        <div class="xfer-mode">
-          <label><input type="radio" name="hx-all" checked={all()} disabled={running()} onChange={() => setAll(true)} /> Transfer everything</label>
-          <label><input type="radio" name="hx-all" checked={!all()} disabled={running()} onChange={() => setAll(false)} /> Transfer selected</label>
-        </div>
+        <ChoiceGroup label="what travels" value={all() ? "all" : "some"} onChange={(v) => setAll(v === "all")}
+          items={[{ id: "all", label: "Transfer everything", disabled: running() }, { id: "some", label: "Transfer selected", disabled: running() }]} />
         <div class={`xfer-list ${all() ? "dim" : ""}`} inert={all() || running()}>
           <For each={p.items} fallback={<div class="hk-empty">nothing in ~/.claude that can travel</div>}>{(i) => (
             <label class="xfer-row">
@@ -62,11 +60,10 @@ export default function HarnessTransferDialog(p: {
         </div>
         <div class="micro xfer-sum">{chosen().length} {chosen().length === 1 ? "item" : "items"} · {wording.loadout.neverTravel}</div>
         <Show when={existing().length}>
-          <div class="xfer-mode conflict">
+          <div class="xfer-there">
             <span>{existing().length} already on {p.to.name}:</span>
-            <label><input type="radio" name="hx-c" checked={conflict() === "overwrite"} disabled={running()} onChange={() => setConflict("overwrite")} /> overwrite</label>
-            <label><input type="radio" name="hx-c" checked={conflict() === "skip"} disabled={running()} onChange={() => setConflict("skip")} /> skip</label>
-            <label><input type="radio" name="hx-c" checked={conflict() === "keep_both"} disabled={running()} onChange={() => setConflict("keep_both")} /> keep both</label>
+            <ChoiceGroup size="compact" label={`already on ${p.to.name}`} value={conflict()} onChange={setConflict}
+              items={([["overwrite", "overwrite"], ["skip", "skip"], ["keep_both", "keep both"]] as const).map(([id, label]) => ({ id, label, disabled: running() }))} />
           </div>
         </Show>
         <Show when={p.mode === "move"}><Notice tone="warning">This removes {chosen().length === 1 ? "this item" : `these ${chosen().length} items`} from {p.from.name} after {chosen().length === 1 ? "it arrives" : "they arrive"} on {p.to.name}.</Notice></Show>

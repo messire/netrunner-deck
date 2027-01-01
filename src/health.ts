@@ -80,7 +80,10 @@ export function whyNone(cover: Cover | undefined, col: string): string {
 // ---- what is known ------------------------------------------------------------------------------------
 
 export const coverOf = (v: View, side: Side): Cover | undefined => v.cover.find((c) => c.side === side);
+/** Whose figures a station goes by. */
 const SIDE_OF: Record<Place, Side> = { desk: "desk", transport: "link", queues: "link", server: "node", window: "desk" };
+
+export const sideAt = (place: Place): Side => SIDE_OF[place];
 
 const freshSide = (v: View, side: Side) => { const c = coverOf(v, side); return !!c && c.age_ms !== null && !c.stale; };
 
@@ -96,6 +99,41 @@ export function stateOf(v: View, place: Place, late: boolean): StationState {
 }
 /** What a finding stands on is of now. */
 export const freshFinding = (v: View, f: Finding, late: boolean): boolean => !late && freshSide(v, f.facts[0]?.side ?? f.side);
+/** One line of a station: a figure, and for a part of a whole how much of it. */
+export interface Reading extends Omit<Shown, "value"> {
+  value: number | null;
+  /** 0..100; `null`: not known now. Without it the figure has no whole: a time, a queue, a count. */
+  pct?: number | null;
+  /** Of now; an old one is shown as such. */
+  fresh: boolean;
+  /** Over its limit now. */
+  hot: boolean;
+}
+/** How many figures of a station are shown as they come, the most telling first. */
+const TOLD = 2;
+/**
+ * The figures of a station. The two machines begin with the same two, CPU and memory in use, so that they stand on the same
+ * lines; after them, and elsewhere alone, what the station goes by. The queues end with their depth: it has no whole.
+ */
+export function readingsOf(v: View, place: Place, late: boolean): Reading[] {
+  const facts = v.chain.find((x) => x.place === place)?.facts ?? [], side = SIDE_OF[place];
+  const isFresh = (of: Side) => !late && freshSide(v, of) && (v.connected || of !== "node");
+  const over = (f: Shown) => f.limit != null || v.findings.some((x) => x.ended === null && x.facts.some((y) => y.side === f.side && y.col === f.col && y.limit != null && (y.value < y.limit ? f.value <= y.limit : f.value >= y.limit)));
+  const read = (f: Omit<Shown, "value"> & { value: number | null }): Reading => { const fresh = f.value !== null && isFresh(f.side); return { ...f, fresh, hot: fresh && over(f as Shown) }; };
+  const part = (r: Reading): Reading => ({ ...r, pct: r.fresh ? r.value! / 10 : null });
+  const told = facts.slice(0, TOLD).map(read);
+  if (place === "queues") return v.connected && coverOf(v, "link")?.age_ms != null && !facts.some((f) => f.col === "out_bytes") ? [...told, read({ side: "link", col: "out_bytes", value: v.queues.reduce((a, q) => a + q.bytes, 0) })] : told;
+  if (place !== "desk" && place !== "server") return told;
+  const fact = (...cols: string[]) => facts.find((f) => cols.includes(f.col));
+  const latest = (col: string) => { const l = v.lines.find((x) => x.side === side && x.col === col); return l ? newest({ side, col, v: l.mean, peak: null }) : null; };
+  const free = fact("mem_avail_mib"), brief = fact("b_mem_avail_pm"), cpu = fact("cpu_pm", "b_cpu_pm");
+  const used = brief ? 1000 - brief.value : usedPm(free?.value ?? latest("mem_avail_mib"), coverOf(v, side)?.fixed.mem_total_mib);
+  const memory = read({ side: brief?.side ?? side, col: "mem_used_pm", value: used });
+  return [
+    part(read(cpu ?? { side, col: "cpu_pm", value: latest("cpu_pm") })), part({ ...memory, hot: memory.fresh && !!(free ?? brief) && over((free ?? brief)!) }),
+    ...told.filter((f) => f.col !== cpu?.col),
+  ];
+}
 /** Until when something that has no end is known to go on. */
 export const seenUntil = (v: View, side: Side): number => Math.min(v.to, v.now - (coverOf(v, side)?.stale ? coverOf(v, side)!.age_ms ?? 0 : 0));
 
@@ -135,12 +173,13 @@ export function verdictOf(v: View, late: boolean): Verdict {
 }
 
 /** `node: 12 s old · every 5 s · 2 gaps, 4 min missing`, its parts. `by`: how long ago the view came. */
-export function coverText(c: Cover, by: number): { text: string; bad: boolean } {
+export function coverText(c: Cover, by: number): { text: string; age: string; gaps: string; bad: boolean } {
   const w = wording.health;
-  if (c.age_ms === null) return { text: c.loading ? w.loading : w.noneYet, bad: true };
+  if (c.age_ms === null) { const none = c.loading ? w.loading : w.noneYet; return { text: none, age: none, gaps: "", bad: true }; }
   const missing = c.gaps.reduce((a, [from, to]) => a + to - from, 0);
-  const parts = [w.age(span(c.age_ms + by)), c.every_ms !== null && w.every(span(c.every_ms)), c.gaps.length && w.gaps(c.gaps.length, span(missing)), c.loading && w.loading];
-  return { text: parts.filter(Boolean).join(" · "), bad: c.stale };
+  const list = (...x: (string | false | null)[]) => x.filter(Boolean).join(" · ");
+  const age = list(w.age(span(c.age_ms + by)), c.every_ms !== null && w.every(span(c.every_ms))), gaps = list(!!c.gaps.length && w.gaps(c.gaps.length, span(missing)), c.loading && w.loading);
+  return { text: list(age, gaps), age, gaps, bad: c.stale };
 }
 
 // ---- findings -------------------------------------------------------------------------------------------
@@ -212,6 +251,8 @@ export function niceTop(most: number, least: number, binary = false): number {
   const unit = binary ? 1024 ** Math.floor(Math.log(most) / Math.log(1024)) : 1, x = most / unit, ten = 10 ** Math.floor(Math.log10(x));
   return [1, 2, 5, 10].find((n) => n * ten >= x)! * ten * unit;
 }
+/** What is in use, per mille: of what is free and the whole. */
+const usedPm = (free: number | null, all: number | undefined): number | null => (free === null || !all ? null : Math.max(0, Math.round(1000 - (free / all) * 1000)));
 const plus = (a: (number | null)[], b: (number | null)[]) => a.map((x, i) => (x === null || b[i] == null ? null : x + b[i]!));
 
 export function chartsOf(v: View): Chart[] {
@@ -223,7 +264,7 @@ export function chartsOf(v: View): Chart[] {
   const memory = (side: Side): Series | null => {
     const l = line(side, "mem_avail_mib"), all = coverOf(v, side)?.fixed.mem_total_mib;
     // The most free is the least in use: only the mean can be turned round.
-    return l && all ? { side, col: "mem_used_pm", v: l.mean.map((x) => (x === null ? null : Math.max(0, Math.round(1000 - (x / all) * 1000)))), peak: null } : null;
+    return l && all ? { side, col: "mem_used_pm", v: l.mean.map((x) => usedPm(x, all)), peak: null } : null;
   };
   const swap = (side: Side): Series | null => {
     const a = line(side, "swap_in_bs"), b = line(side, "swap_out_bs");

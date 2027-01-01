@@ -1,4 +1,5 @@
 import { Show, type JSX } from "solid-js";
+import { StateIcon } from "./Icon";
 
 /**
  * What a card in the conversation asks for.
@@ -22,7 +23,7 @@ export function ActionCard(p: { kind: CardKind; width?: CardWidth; heading: JSX.
   // `gh` is the historical name of the full-width card (first used by the GitHub sign-in).
   return (
     <div class={[...KIND[p.kind], ...(p.width === "fill" ? ["gh"] : [])].join(" ")}>
-      <div class="cm-title">{p.heading}</div>
+      <div class="cm-title"><Show when={p.kind !== "signin"}><StateIcon state="input" /></Show>{p.heading}</div>
       {p.children}
     </div>
   );

@@ -49,8 +49,6 @@ const FONT_WORDS = new Set(["serif", "sans-serif", "monospace", "cursive", "fant
  * must match at least once (the test says when one no longer does).
  */
 const ALLOWED: [file: RegExp, line: RegExp, why: string][] = [
-  [/^styles\.css$/, /font:0\/0 a[;}]/,
-    "the zero-size font hack on an empty decoration layer (account card / map frame): it never draws text"],
   [/^components\/TerminalView\.tsx$/, /lineHeight: 1\.25/,
     "the row height of xterm's character grid (terminal geometry, an xterm option)"],
 ];
@@ -62,15 +60,11 @@ const allowed = (file: string, line: string) => ALLOWED.some(([f, l]) => f.test(
  * declaration, why]. Each must match at least once.
  */
 const TYPE_ALLOWED: [file: RegExp, line: RegExp, decl: RegExp, why: string][] = [
-  [/^styles\.css$/, /\.bio \.num\{|\.chat-chip\{|\.ss\.as>\*\{/, /^line-height:20px$/,
-    "a one-line box 20px high (account number, model chip, archive row cells): the line height is the box, not the text's leading"],
-  [/^styles\.css$/, /\.ss\.as \.ac-name\.none\{/, /^font:var\(--size-code\)\/20px var\(--font-mono\)$/,
+  [/^styles\/\w+\.css$/, /\.chat-chip\{|\.ss\.as>\*\{/, /^line-height:20px$/,
+    "a one-line box 20px high (model chip, archive row cells): the line height is the box, not the text's leading"],
+  [/^styles\/\w+\.css$/, /\.ss\.as \.ac-name\.none\{/, /^font:var\(--size-code\)\/20px var\(--font-mono\)$/,
     "the same 20px archive row cell as the name beside it"],
-  [/^styles\.css$/, /\.car\{/, /^line-height:22px$/, "the expand chevron centred in its 22px button"],
-  [/^styles\.css$/, /\.tr-tg,/, /^line-height:18px$/, "the fold toggles centred in their 18px buttons"],
-  [/^styles\.css$/, /\.warn-tri\{/, /\/11px var\(--font-mono\)$/, "the \"!\" set on the warning triangle's 11px base line"],
-  [/^styles\.css$/, /\.hrp-tx \.nm\{|\.hrp-path\{/, /^line-height:1\.15$/, "name over path packed into the 50px repository header"],
-  [/^styles\.css$/, /\.offline\{/, /^line-height:1\.2$/, "the offline banner's two-line wrap inside its frame"],
+  [/^styles\/\w+\.css$/, /\.offline\{/, /^line-height:1\.2$/, "the offline banner's two-line wrap inside its frame"],
 ];
 const typeAllowed = (file: string, line: string, decl: string) => TYPE_ALLOWED.some(([f, l, d]) => f.test(file) && l.test(line) && d.test(decl));
 /** Type properties by the names a style object gives them. */
@@ -281,14 +275,10 @@ describe("the UI reads its look from the theme", () => {
     expect(show(Object.entries(ts).flatMap(([f, s]) => checkTs(f, s, known)))).toEqual([]);
   });
 
-  it("no !important beyond the three that predate theming (selected-row ink, reduced-motion quota bar)", () => {
+  it("no !important at all (the quota bar at rest has nothing left to stop since #246)", () => {
     // Effect gates and theme rules win by selector, never by !important (docs/theming.md).
     const lines = Object.entries(css).flatMap(([f, c]) => c.split("\n").filter((l) => l.includes("!important")).map((l) => `${f}: ${l.trim()}`));
-    expect(lines).toEqual([
-      expect.stringMatching(/^styles\.css: \.row\.sel \.nm,.*\{color:var\(--text-on-selected\)!important\}$/),
-      expect.stringMatching(/^styles\.css: \.row\.sel \.git\{color:var\(--text-on-selected\)!important;/),
-      expect.stringMatching(/^ui\/ui\.css: \.ui-q-glow,\.ui-q-bar i\.on,\.ui-q-scan\{animation:none!important\}$/),
-    ]);
+    expect(lines).toEqual([]);
   });
 
   it("no rule or screen defines one of the old short names again", () => {

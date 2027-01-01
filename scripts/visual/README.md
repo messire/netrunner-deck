@@ -17,10 +17,13 @@ Files:
   into Standard's words taken from `src/lexicon` (loaded through Vite; the one script that reads src/), and a
   text that keeps a Netrunner-only word stops it. For looking at, not for comparing with the baselines:
   `node capture.mjs --scenarios scenarios-standard.mjs --appearance '{"lexicon":"standard"}' --url … --out …`.
+- `scenarios-chat.mjs` — COMMS (#237): every kind of message, step and card (`?chat=`, src/standin-chat.ts), reports of two runs, an answer with its quote.
 - `scenarios-life.mjs` — the life of bots (#121): decisions, queue, archive, update report, long texts, a node without contact, an
   older server. No lexicon text in its selectors, so one file serves every `--appearance`.
 - `scenarios-telemetry.mjs` — TELEMETRY (#153): the callout, each metric, the detail, gaps, no data, an error, the window of the design (1440×840) and the smallest one
   (1100×700): a scenario's `size` is its window. Same rule for selectors.
+- `scenarios-forms.mjs` — ARCHIVES, UPLINK, every section of Deck Config, the palette, the menus and the boxes over the window (#243): empty results, a node without contact,
+  an invalid field, a long path, the choice by keyboard. Selectors are by class and place, so it runs in every look and lexicon.
 - `scenarios-health.mjs` — System Health in TELEMETRY (#169): each kind of trouble, several at once, old and missing data, an old server, long names. Same rule for selectors.
 - `contrast.mjs` — the contrast of TELEMETRY and System Health as painted (#224), in every look at 1100 and 1440 px: each text with the
   opacity of its ancestors over the pixels under it, graphics that carry meaning, the focus ring, hover; what is decorative is listed as
@@ -173,7 +176,7 @@ changed `@keyframes` body does not.
   so the panel has nothing to list (only the toggle state is captured).
 - Chat with a transcript read from disk (`window.__deckTranscript` hook), images / thumbnails, the
   image zoom veil, the drag-and-drop "DROP TO ATTACH" veil, compacted context ("MEMORY DEFRAG").
-- REBOOT dialog after a loadout sync and RIG CONTROL's reboot in progress; an update being installed.
+- RIG CONTROL's reboot in progress; an update being installed.
 - Running states of long jobs past their first moments (transfer / harness transfer progress and
   results, clone failing for a private repo, GitHub sign-in done).
 - The action error toast in the title bar, notifications, sounds.

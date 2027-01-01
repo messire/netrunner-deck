@@ -12,9 +12,13 @@ interface ButtonProps extends Native {
   size?: ControlSize;
   /** A glyph before the label; decoration, not read out. */
   icon?: JSX.Element;
+  /** The key that does the same here, drawn before the label: Esc, Enter, Ctrl+Enter. Only a key that works. */
+  keyName?: string;
   /** Second step of a destructive action: shown in the label's place while `armed`, without changing the width. */
-  confirm?: string;
+  confirm?: JSX.Element;
   armed?: boolean;
+  /** Only the words, with no element of their own: for the many buttons of a long list that nobody has come to. */
+  plain?: boolean;
 }
 
 const classes = (p: { variant?: ButtonVariant; size?: ControlSize; armed?: boolean; class?: string }, extra = "") =>
@@ -22,13 +26,16 @@ const classes = (p: { variant?: ButtonVariant; size?: ControlSize; armed?: boole
 
 /** The app's button: a native one, so events, keys, title and aria pass through. `class` is for placement only. */
 export function Button(props: ButtonProps) {
-  const [own, rest] = splitProps(props, ["variant", "size", "icon", "confirm", "armed", "class", "children"]);
+  const [own, rest] = splitProps(props, ["variant", "size", "icon", "keyName", "confirm", "armed", "plain", "class", "children"]);
+  // One choice, not a `<Show>` in a `<Show>`: a long chat has hundreds of buttons, and each `<Show>` keeps its own computations (#247).
+  const label = () => (own.confirm
+    ? <span class="ui-arm"><span classList={{ "is-off": !!own.armed }}>{own.children}</span><span classList={{ "is-off": !own.armed }}>{own.confirm}</span></span>
+    : own.plain ? own.children : <span class="ui-tx">{own.children}</span>);
   return (
-    <button type="button" {...rest} class={classes(own)}>
+    <button type="button" aria-keyshortcuts={own.keyName?.replace("Esc", "Escape").replace("Ctrl+", "Control+")} {...rest} class={classes(own)}>
+      <Show when={own.keyName}>{(k) => <kbd class="ui-kbd" aria-hidden="true">{k()}</kbd>}</Show>
       <Show when={own.icon}><span class="ui-ico" aria-hidden="true">{own.icon}</span></Show>
-      <Show when={own.confirm} fallback={own.children}>
-        <span class="ui-arm"><span classList={{ "is-off": !!own.armed }}>{own.children}</span><span classList={{ "is-off": !own.armed }}>{own.confirm}</span></span>
-      </Show>
+      {label()}
     </button>
   );
 }

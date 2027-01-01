@@ -86,6 +86,25 @@ export function actionsOf(status: SyncStatus, left: string, right: string): { va
   }
 }
 
+/** A name in two parts: what it shares with its neighbour may be cut, what tells them apart stays. */
+export interface NodeName { full: string; head: string; tail: string }
+
+/** Pure. The two sides' names, told apart without the whole of them (#250). Equal names get what differs by nature: their ids. */
+export function tellApart(a: { id: string; name: string }, b: { id: string; name: string }): [NodeName, NodeName] {
+  const same = a.name.trim().toUpperCase() === b.name.trim().toUpperCase();
+  const [x, y] = [a, b].map((m) => `${m.name.trim()}${same ? ` · ${m.id}` : ""}`.toUpperCase());
+  let n = 0;
+  while (n < x.length && n < y.length && x[n] === y[n]) n++;
+  // Back to the start of the word that differs, but not so far that the difference is out of sight.
+  let at = n;
+  while (at > 0 && n - at < 8 && !/[\s\-_./@:·]/.test(x[at - 1])) at--;
+  if (at < 4) at = 0;
+  const cut = (s: string): NodeName => (at && at < s.length ? { full: s, head: s.slice(0, at), tail: s.slice(at) } : { full: s, head: "", tail: s });
+  return [cut(x), cut(y)];
+}
+/** Pure. The name for a place too small for both parts. */
+export const briefName = (n: NodeName) => (n.head.length > 4 ? `…${n.tail.replace(/^[\s\-_./@:·]+/, "")}` : n.full);
+
 /** Pure. The action a double click switches a row to: the next one of `actionsOf`. */
 export function nextAction(status: SyncStatus, current: SyncAction): SyncAction {
   const vals = actionsOf(status, "", "").map((o) => o.value);
@@ -243,6 +262,13 @@ export function textsOf(c: SyncContent | undefined): Record<string, string> {
 }
 
 export type DiffLine = { t: "same" | "add" | "del"; s: string };
+
+/** The same difference with other words: `a` and `b` line for line as they may be shown (#251). A line that differs only in what is hidden still differs. */
+export function relined(lines: DiffLine[], a: string, b: string): DiffLine[] {
+  const x = a === "" ? [] : a.split("\n"), y = b === "" ? [] : b.split("\n");
+  let i = 0, j = 0;
+  return lines.map((l) => { const s = l.t === "del" ? x[i] : y[j]; if (l.t !== "add") i++; if (l.t !== "del") j++; return { t: l.t, s: s ?? "" }; });
+}
 
 /** Pure. Line diff of `a` → `b` (LCS; long files fall back to whole-block replace). */
 export function diffLines(a: string, b: string): DiffLine[] {

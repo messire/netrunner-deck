@@ -16,6 +16,7 @@ import { countIn, plural, type EntityKey, type Terms } from "./terms";
 /** `x` after a separator, or nothing. */
 const tail = (x: string | null | undefined | false, sep = " · ") => (x ? `${sep}${x}` : "");
 const path = (...names: string[]) => names.join(" › ");
+const WAITS = "waiting for an answer", FINISHED = "finished its turn";
 /** `Runs` at the start of a sentence. */
 const cap = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
 
@@ -45,8 +46,8 @@ export function buildWording(t: Terms) {
       noLinks: empty.activeLinks,
       thisNode: `this ${node}`,
       connecting: `${linkStates.establishing.toLowerCase()}…`,
-      scanning: `▞ ${phrases.scanning}…`,
-      nothingMatches: "▞ NOTHING MATCHES",
+      scanning: `${phrases.scanning}…`,
+      nothingMatches: "NOTHING MATCHES",
     },
 
     title: {
@@ -63,6 +64,9 @@ export function buildWording(t: Terms) {
       archives: `${states.archived.toLowerCase()} ${runs} kept for restore`,
       telemetry: `what the model calls of your ${nodes} cost`,
       updates: `${messages.update.available} (${sections.updates})`,
+      /** The menu of the sections the bar has no room for, and the window's buttons (accessible names). */
+      more: "more sections",
+      minimize: "minimize", maximize: "maximize", close: "close",
       config: `${sections.deckConfig} (Ctrl+,)`,
       configState: (down: boolean, found: boolean, rebootWaits: boolean, update: boolean) =>
         `${sections.deckConfig}${down ? ` — a ${node} is offline` : ""}${found ? ` — new ${node} ${phrases.detected.toLowerCase()}` : ""}${rebootWaits ? ` — a ${node} waits for a ${reboot}` : ""}${update ? ` — ${messages.update.available.toLowerCase()}` : ""}`,
@@ -92,7 +96,7 @@ export function buildWording(t: Terms) {
       found: `${phrases.detected}, NO ${entities.link.one}`,
       noAccess: "no access",
       establish: `+ ${actions.link.establish}`,
-      manage: `⚙ ${sections.nodes}…`,
+      manage: `${sections.nodes}…`,
     },
 
     sidebar: {
@@ -118,7 +122,6 @@ export function buildWording(t: Terms) {
         header: (mains: number) => `MAIN ${runs} on this ${node}: ${mains} · click to fold / unfold`,
         attention: (n: number) => `${n} ${n === 1 ? run : runs} ${states.inputRequired.toLowerCase()} or ${states.failed.toLowerCase()} · click: list`,
         progress: (busy: number, total: number) => `${busy} of ${total} ${runs} under it ${states.executing.toLowerCase()}`,
-        cardHint: (name: string) => `${name} · click: open this ${run} · arrow: ${sections.activityMatrix}`,
         expand: `show the ${sections.activityMatrix}`,
         collapse: `hide the ${sections.activityMatrix}`,
         gridFold: `fold / unfold the grid (the list below stays)`,
@@ -139,7 +142,6 @@ export function buildWording(t: Terms) {
         mainFailed: (name: string, e: string) => `MAIN not set on ${name}: ${e}`,
         retryMain: "SET MAIN AGAIN",
         unknown: states.unknown,
-        cell: (name: string, state: string, chain: string, where: string) => [name, state, chain, where].map(String).filter((x) => x !== "").join(" · "),
       },
       newRun: `+ ${actions.run.new}`,
       newRunHint: `new ${run} in this worktree (tab.create)`,
@@ -162,9 +164,6 @@ export function buildWording(t: Terms) {
       relogin: "SIGN-IN LOST · SIGN IN AGAIN",
       reloginHint: `the stored sign-in of this ${identity} no longer works: sign in again, the name stays`,
       quotaReset: `${quota} resets in`,
-      map: {
-        executing: states.executing.toLowerCase(), input: states.inputRequired.toLowerCase(), active: states.active.toLowerCase(), standby: states.standby.toLowerCase(),
-      },
     },
 
     /** Moving between sessions (src/nav.ts). */
@@ -214,12 +213,11 @@ export function buildWording(t: Terms) {
     },
 
     errors: {
-      noLinks: `${empty.activeLinks} — ⚙ ${path(sections.deckConfig, sections.nodes)}`,
+      noLinks: `${empty.activeLinks} — ${path(sections.deckConfig, sections.nodes)}`,
       autoSwitch: (e: unknown) => `auto-switch: ${String(e)}`,
       removeIdentity: (e: unknown) => `remove ${identity}: ${String(e)}`,
       groupHasWorktrees: "space has linked worktrees — right-click again and confirm to close the group",
       archiveHasWorktrees: `space has linked worktrees — use ${verbs.close} · ${verbs.archive} + WORKTREES to close the group`,
-      archive: (m: string) => `archive: ${m}`,
       pulled: (n: number, repo: string, branch: string) => `pulled ${plural(n, "commit")} into ${repo} · ${branch} — see ${sections.uplink}`,
       noConversation: `this ${run} has no conversation yet — nothing to transfer`,
       noInput: `no ${agent} requires input`,
@@ -241,8 +239,8 @@ export function buildWording(t: Terms) {
       ignoredGo: "Ignored files (.env, local databases) do not travel and are deleted too.",
       doneTitle: `TRANSFER ${states.complete}`,
       phase: { complete: "Complete" },
-      stopped: `✕ ${states.failed.toLowerCase()}`,
-      finished: `✓ ${states.complete.toLowerCase()}`,
+      stopped: `${states.failed.toLowerCase()}`,
+      finished: `${states.complete.toLowerCase()}`,
       noConversation: "no conversation yet — nothing to transfer",
       noRuns: `${empty.runs} in this branch — only the branch goes`,
       runFallback: run,
@@ -279,7 +277,7 @@ export function buildWording(t: Terms) {
       neverTravel: `settings, credentials, ${identities} and transcripts never travel`,
       catalogueHint: "what is on each machine",
       syncHint: `compare and sync the personal ${loadout} of two machines`,
-      sync: `⇄ ${sections.loadoutSync}`,
+      sync: sections.loadoutSync,
       scan: actions.loadout.scan,
       about: `CLAUDE.md · settings · skills · ${agents} · commands · rules · MCP, per repository`,
       classifyHint: (n: number) => `shadow claude -p (haiku) tags the ${n} untagged skills/${agents}/commands/rules and writes tags: into their frontmatter`,
@@ -292,8 +290,8 @@ export function buildWording(t: Terms) {
     loadoutSync: {
       sameMachine: `both ${nodes} are on the same machine: pick another one`,
       older: "deck-server on one of these machines is older than this Deck: update it to sync here",
-      applied: (changes: number, extra: string) => `✓ ${messages.loadout.synced} · ${changes} applied${extra}`,
-      failed: (e: unknown) => `✕ ${messages.loadout.syncFailed}: ${String(e)}`,
+      applied: (changes: number, extra: string) => `${messages.loadout.synced} · ${changes} applied${extra}`,
+      failed: (e: unknown) => `${messages.loadout.syncFailed}: ${String(e)}`,
       needTwo: `${verbs.establish.toLowerCase()} a ${link} to a ${node} on another machine to sync with it`,
       clientsHint: `make the Codex, Copilot and Gemini files again from the Claude ${loadout}, on both machines`,
       apply: (changes: number) => `${actions.loadout.sync} · ${changes}`,
@@ -302,7 +300,7 @@ export function buildWording(t: Terms) {
       none: `no ${loadout} in this repository on either machine`,
       cloneHint: `Clone a repository to the other machine (same name) and its ${loadout} shows up here.`,
       neverIdentities: `${identities} & credentials`,
-      title: (changes: number) => `▞ ${actions.loadout.sync} · ${changes}`,
+      title: (changes: number) => `${actions.loadout.sync} · ${changes}`,
       neverTravel: `settings.local.json, CLAUDE.local.md, env, credentials, ${identities} and transcripts never travel · Codex, Copilot and Gemini files are made again afterwards`,
     },
 
@@ -316,7 +314,7 @@ export function buildWording(t: Terms) {
       deleteRunsHint: (n: number) => `all ${count(n, "run")}; the checkout stays`,
       deleteRepoHint: (name: string) => `every worktree and ${run} under ${name}; the repository's own checkout stays`,
       columnRuns: entities.run.many,
-      none: `▞ ${empty.archivedRuns}`,
+      none: empty.archivedRuns,
     },
 
     /** The usage report (#153). The names of its groups by the keys a node gives them. */
@@ -454,7 +452,7 @@ export function buildWording(t: Terms) {
       notIncluded: (names: string) => `not included: ${names}`,
       waiting: (names: string) => `… ${names}`,
       reasons: { old: "too old", offline: states.offline.toLowerCase(), failed: "no answer" },
-      noNodes: `▞ ${empty.activeLinks}`,
+      noNodes: empty.activeLinks,
       cut: (n: number) => `the first ${n} rows`,
     },
 
@@ -642,7 +640,7 @@ export function buildWording(t: Terms) {
       loadingView: "reading…",
       empty: "nothing was measured in this period",
       emptyHint: "The first figures come within a few seconds.",
-      noNodes: `▞ ${empty.activeLinks}`,
+      noNodes: empty.activeLinks,
       demo: "DEMO DATA",
     },
 
@@ -679,7 +677,7 @@ export function buildWording(t: Terms) {
 
     uplink: {
       summary: (n: number) => `what each PULL brought into a checkout · ${plural(n, "pull")} logged`,
-      none: `▞ NO PULLS YET — right-click a worktree in ${sections.runs} → PULL · UPDATE`,
+      none: `NO PULLS YET — right-click a worktree in ${sections.runs} → PULL · UPDATE`,
     },
 
     rig: {
@@ -824,7 +822,6 @@ export function buildWording(t: Terms) {
       uploadFailed: `a file could not be uploaded: remove it (×) and attach it again`,
       deckOnly: `${entities.attachment.words} need a ${run} on a deck-server ${node}`,
       tooOld: `this ${node}'s deck-server is too old to take files; it gets them after its next update`,
-      tools: (n: number) => `${n} TOOL${n > 1 ? "S" : ""} ${states.executing}`,
       toolsMicro: (n: number) => `${plural(n, "tool")} ${executing}`,
       executing: `${states.executing}…`,
       modeHint: `permission mode of this ${run}`,
@@ -857,10 +854,10 @@ export function buildWording(t: Terms) {
       editCancel: "cancel (Esc)",
       editStuck: `the ${run} did not stop; try again`,
       editHint: "change this message and send it again in its place; the replies after it are dropped",
-      abort: `■ ${actions.run.abort}`,
+      abort: actions.run.abort,
       abortHint: `${verbs.abort.toLowerCase()} the turn (Esc)`,
       abortKey: verbs.abort.toLowerCase(),
-      daemons: (executing: number, total: number) => `◇ ${sections.daemons} ${executing ? `${executing}/${total}` : total}`,
+      daemons: (executing: number, total: number) => `${sections.daemons} ${executing ? `${executing}/${total}` : total}`,
       daemonsHint: `${daemons} of this ${run}: show or hide the panel`,
       noModels: `the ${run} has not listed its models yet`,
       none: `· ${empty.messages} · new ${run} ·`,
@@ -869,7 +866,7 @@ export function buildWording(t: Terms) {
       exited: (detail: string) => `· Claude exited (${detail}) · resuming the ${run} ·`,
       linkLost: (e: string) => `· ${linkStates.lost}: ${e} · restoring the ${link} ·`,
       connecting: `· ${linkStates.establishing} ·`,
-      terminalInput: `▲ ${states.inputRequired} — a prompt or a question is on the terminal · click to open TERM`,
+      terminalInput: `${states.inputRequired} — a prompt or a question is on the terminal · click to open TERM`,
       asks: states.inputRequired,
       askFrom: (name: string) => `${states.inputRequired} · ${name}`,
       askFromHint: `asked by a ${run} this one started; your answer goes to that ${run}`,
@@ -901,8 +898,8 @@ export function buildWording(t: Terms) {
       report: {
         completed: "finished, with nothing to say", failed: "the turn ended on an error", blocked: "waits for your answer", closed: `the ${run} was closed`, handed: "the task was handed on",
       } as Record<"completed" | "failed" | "blocked" | "closed" | "handed", string>,
-      reportMore: "▸ DETAILS",
-      reportLess: "▾ HIDE DETAILS",
+      reportMore: "DETAILS",
+      reportLess: "HIDE DETAILS",
       attach: `${verbs.add.toLowerCase()} ${attachment} (or drop files here, or paste a copied file)`,
       failed: states.failed,
       back: `back to ${sections.comms}`,
@@ -1314,7 +1311,7 @@ export function buildWording(t: Terms) {
         prompt: messages.quickhack.executing.toLowerCase(),
       },
       failed: (name: string, e: unknown) => `${messages.quickhack.failed}: ${name}: ${String(e)}`,
-      none: `▞ ${empty.quickhacks}`,
+      none: empty.quickhacks,
       noneHint: `+ ${verbs.slot} picks a skill or command from the ${loadout}`,
       missingHint: `— not in this ${node}'s ${loadout}`,
       missing: `NOT IN THIS ${entities.loadout.one}`,
@@ -1365,7 +1362,7 @@ export function buildWording(t: Terms) {
       claude: `claude — a new ${run}`,
     },
     openRepo: {
-      asking: `▞ ASKING THE ${entities.node.one} FOR ITS FOLDERS…`,
+      asking: `ASKING THE ${entities.node.one} FOR ITS FOLDERS…`,
       abortClone: `${verbs.abort} CLONE`,
     },
 
@@ -1449,10 +1446,15 @@ export function buildWording(t: Terms) {
         title: asking ? states.inputRequired : messages.run.complete,
         body: [asking && `${asking} waiting for an answer`, done && `${done} finished a turn`].filter(Boolean).join(" · ") || "nothing new",
       }),
-      input: (where: string) => ({ title: states.inputRequired, body: `${where} — waiting for an answer` }),
-      complete: (where: string) => ({ title: messages.run.complete, body: `${where} — finished its turn` }),
+      input: (where: string) => ({ title: states.inputRequired, body: `${where} — ${WAITS}` }),
+      complete: (where: string) => ({ title: messages.run.complete, body: `${where} — ${FINISHED}` }),
       /** It answered more than once since the user was told of it. */
-      answers: (where: string, n: number) => ({ title: messages.run.complete, body: `${where} — ${n} ${n === 1 ? "answer" : "answers"}` }),
+      answers: (where: string, n: number) => ({ title: messages.run.complete, body: `${where} — ${plural(n, "answer")}` }),
+      /** The same in Deck's own notice, whose heading says where. */
+      waits: WAITS, finished: FINISHED, answered: (n: number) => plural(n, "answer"),
+      lost: (why: string) => `no contact: ${why}`,
+      upToDate: "already up to date",
+      details: "DETAILS",
       quotaSwitched: (where: string, from: string, to: string, continued = 0) =>
         `${where}: ${from} reached its ${quota} → ${to}${continued ? ` · ${count(continued, "run")} will resume` : ""}`,
       /** AUTO-SWITCH went back up the order: no quota was reached. */
@@ -1477,7 +1479,7 @@ export function buildWording(t: Terms) {
       timeout: `The ${node} did not answer in time. It may be busy or hung.`,
     },
 
-    fault: (e: string) => `◇ DECK ${states.flatlined} — ${e}`,
+    fault: (e: string) => `DECK ${states.flatlined} — ${e}`,
   } as const;
 }
 

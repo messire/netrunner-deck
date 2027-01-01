@@ -14,7 +14,7 @@ export interface Dock { open: DockTab | null; pinned: Record<DockTab, boolean> }
 
 export const DOCK_KEY = "deck.dock";
 /** The strip that is always there (px). */
-export const STRIP = 34;
+export const STRIP = 30;
 /** The least a chat may keep beside the panels; with less the panel lies over it. */
 export const CHAT_MIN = 420;
 

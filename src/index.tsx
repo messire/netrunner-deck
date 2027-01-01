@@ -1,5 +1,5 @@
 /* @refresh reload */
-import { ErrorBoundary } from "solid-js";
+import { ErrorBoundary, Suspense, lazy } from "solid-js";
 import { render } from "solid-js/web";
 // First: the theme's tokens are on the document before anything renders.
 import { onThemeApplied } from "./theme/engine";
@@ -21,10 +21,13 @@ const fault = (err: unknown) => (
   </div>
 );
 
+// The page of the shared controls (docs/ui.md › The kit's page): in the development build only, the condition drops it from the other.
+const Kit = import.meta.env.DEV && new URLSearchParams(location.search).has("kit") ? lazy(() => import("./kit/Kit")) : null;
+
 render(
   () => (
     <ErrorBoundary fallback={fault}>
-      <App />
+      {Kit ? <Suspense><Kit /></Suspense> : <App />}
     </ErrorBoundary>
   ),
   document.getElementById("root")!,

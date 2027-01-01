@@ -12,12 +12,14 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow as tauriWindow } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { chatScene } from "./standin-chat";
 import { reportsScene } from "./standin-reports";
 import { constructsScene } from "./standin-constructs";
 import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
 import { telemetryNodes, telemetryScene } from "./standin-telemetry";
 import { healthScene } from "./standin-health";
 import { isOrch, orchScene } from "./standin-orch";
+import { loadoutGroups, loadoutScene } from "./standin-loadout";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -97,7 +99,9 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     };
   // ?hotquota: the second identity near its limits (yellow and red bars, which glitch), for
   // scripts/visual/behaviour.mjs; the captures never set it.
-  if (new URLSearchParams(location.search).has("hotquota") && accounts.accounts[1]) accounts.accounts[1].usage = { fiveHour: { pct: 93 }, sevenDay: { pct: 76 } };
+  // ?hotquota=none: it has no figure for one window.
+  const hot = new URLSearchParams(location.search).get("hotquota");
+  if (hot !== null && accounts.accounts[1]) accounts.accounts[1].usage = hot === "none" ? { sevenDay: { pct: 24 } } : { fiveHour: { pct: 93 }, sevenDay: { pct: 76 } };
 
   // A Claude Code-like transcript that grows a line every few seconds.
   const DIM = "\x1b[2m", RST = "\x1b[0m", BAND = "\x1b[48;2;40;40;40m";
@@ -144,6 +148,9 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     { id: "herdr-dev/decktest", name: "herdr-dev · decktest", kind: "herdr", address: "\\\\.\\pipe\\C:\\Users\\me\\AppData\\Roaming\\herdr-dev\\sessions\\decktest\\herdr.sock", connected: false, manual: false, found: true, new: true, status: { ...online } },
     { id: "dev@build-box.example.com/deck-server", name: "deck-server @ dev@build-box.example.com", kind: "deck-server", address: "dev@build-box.example.com:/home/dev/.config/deck-server/herdr.sock", connected: q.get("xfer") === "1", manual: true, found: true, new: false, remote: true, machine: "dev@build-box.example.com", status: { state: "online", version: "0.4.0", protocol: 22 } },
   ];
+  // `?names=long|equal`: SYNC's two machines are called almost, or wholly, the same (#250); with `xfer=1`.
+  const alike = q.get("names");
+  if (alike) { servers[1].name = alike === "equal" ? "build-node" : "production-cluster-europe-north-build-01"; servers[3].name = alike === "equal" ? "build-node" : "production-cluster-europe-north-release-02"; servers[0].connected = false; }
   // `?telemetry=nodes…`: the four nodes of the demo week (src/standin-telemetry.ts) in place of these.
   const usageKinds = q.get("telemetry") ?? "";
   const usage = telemetryScene(usageKinds);
@@ -270,16 +277,21 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     (trial as { roles?: unknown[] }).roles = roles;
   }
   // ?orchestra=reports (#58, #59, #63): a MAIN chat with its runs' reports (src/standin-reports.ts).
-  const scene = q.get("orchestra") !== "reports" ? null : reportsScene(trial, (n, label, status) => {
+  const addChat = (n: number, label: string, status: string) => {
     trial.tabs.push({ tab_id: `w1:t${n}`, workspace_id: "w1", number: n, label, focused: false, pane_count: 1, agent_status: status });
     trial.panes.push({ pane_id: `w1:p${n}`, terminal_id: `t${n}`, workspace_id: "w1", tab_id: `w1:t${n}`, focused: false, cwd: "C:\\Temp\\scratch", agent: "deck-claude", agent_status: status });
     trial.agents.push({ terminal_id: `t${n}`, agent: "deck-claude", agent_status: status, workspace_id: "w1", tab_id: `w1:t${n}`, pane_id: `w1:p${n}`, focused: false });
-  }, emit);
+  };
+  // ?chat=talk|feed,hold…: a conversation with every kind of message and step (src/standin-chat.ts).
+  const talkScene = q.has("chat") ? chatScene(q.get("chat")!.split(","), trial, addChat) : null;
+  const scene = q.get("orchestra") === "reports" ? reportsScene(trial, addChat, emit) : talkScene;
+  const loadScene = q.has("loadout") ? loadoutScene(q.get("loadout")!.split(",")) : null;
+  if (loadScene) standGroups = loadoutGroups;
   const botScene = q.has("constructs") ? constructsScene(q.get("constructs")!) : null;
   if (botScene) {
     // The two nodes of #76's reference.
     const local = servers.find((s) => s.id === "deck-server/try")!;
-    local.name = "Local";
+    if (!alike) local.name = "Local";
     servers.push({ ...local, id: "vps", name: "Remote", address: "ssh://vps", remote: true, status: { ...local.status } });
   }
   if (q.get("orchestra")) (trial as { orchestra?: boolean }).orchestra = true;
@@ -325,9 +337,10 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       commands: [{ name: "compact", description: "Clear history but keep a summary", argumentHint: "" }, { name: "review", description: "Review a pull request", argumentHint: "<pr>" }, { name: "init", description: "Create a CLAUDE.md", argumentHint: "" }],
       models: [{ value: "default", displayName: "Default (recommended)", description: "Opus for complex tasks" }, { value: "sonnet", displayName: "Sonnet", description: "Fast for everyday work" }, { value: "haiku", displayName: "Haiku", description: "Fastest" }] } } });
     agentEmit({ type: "system", subtype: "init", session_id: "fake-session", model: "claude-opus-5-5", permissionMode: "default" });
-    agentEmit({ type: "user", message: { role: "user", content: "pick a file and write hi into it" } });
+    if (!talkScene) agentEmit({ type: "user", message: { role: "user", content: "pick a file and write hi into it" } });
     // `?replay=20000`: as many lines at once, what a long session replays to a new window.
     for (let i = Number(q.get("replay") ?? 0); i > 0; i--) agentEmit({ type: "system", subtype: "status", session_id: "fake-session" });
+    if (talkScene) { talkScene.start(agentEmit, agentAsk, agentSay); return; }
     void agentSay("I'll ask which file you want first. ").then(() => agentAsk("q1", "AskUserQuestion", { questions: [{ question: "Which file should I write into?", header: "File", multiSelect: false, options: [{ label: "a.txt", description: "next to the README" }, { label: "b.txt", description: "in the scratch folder" }] }] }));
   };
   const agentCall = async (method: string, params: Record<string, unknown>) => {
@@ -552,6 +565,16 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
           if (!orchestrated || args.server !== "deck-server/try") throw new Error(`the server refused ${m}: unknown_method: unknown method ${m}`);
           return orchestrated(m, p);
         }
+        // `?ice`: a deck-server that checks the commands of its runs, one rule off, one run locked.
+        if (q.has("ice") && m.startsWith("deck.guard.")) {
+          const rule = (id: string, action: "deny" | "ask", reason: string) => ({ id, action, tools: "Bash", patterns: [id], reason, builtin: true, on: true });
+          const ice = ((window as any).__deckIce ??= { enabled: true, problems: [], file: "/home/me/.config/deck-server/guard.toml", locked: [{ pane_id: "w1:p2", since_ms: 1, reason: "rm-root: the command would delete a whole home folder" }],
+            rules: [rule("rm-root", "deny", "deletes a whole disk or a home folder"), rule("force-push", "ask", "rewrites the history of a shared branch; the others lose what they have built on it"), { ...rule("drop-table", "ask", "deletes a table of a database"), on: false }] });
+          if (p.enabled !== undefined) ice.enabled = p.enabled;
+          if (Array.isArray(p.off)) for (const r of ice.rules) r.on = !p.off.includes(r.id);
+          if (m === "deck.guard.unlock") ice.locked = [];
+          return structuredClone(ice);
+        }
         // `?persona=1`: a node with the Slack plugins; `persona=late`: the model does not answer in time.
         if (q.has("persona") && (m === "plugin.list" || m === "plugin.log.list" || m.startsWith("deck.persona."))) {
           const x = ((window as any).__deckPersona ??= { group: "deck.slack-bot", title: "Slack bot", plugins: ["deck.slack-send", "deck.slack-tasks"], enabled: true, preview: true,
@@ -608,7 +631,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
             u.release = u.channel === "preview" ? "9.10.0-preview.1" : "9.9.9"; u.until = Date.now() + 3000; u.started = u.until;
             return { started_ms: before };
           }
-          case "deck.harness.sync.put": { const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }); if (args.server === "deck-server/try") rig.changed = Date.now(); return { written: Object.keys(p.objects as object), objects: [] }; }
+          case "deck.harness.sync.put": { (window as any).__deckPut = p.objects; ((window as any).__deckPuts ??= []).push([args.server, Object.keys(p.objects as object)]); const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }); if (args.server === "deck-server/try") rig.changed = Date.now(); return { written: Object.keys(p.objects as object), objects: [] }; }
           case "deck.harness.sync.record": return { last_sync_ms: Date.now() };
           case "deck.harness.sync.render": return { written: [], removed: [], skipped: [] };
           case "deck.secrets.read": {
@@ -654,7 +677,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
             for (const id of p.ids as string[]) p.skip ? kept.add(id) : kept.delete(id);
             return { skipped: [...kept] };
           }
-          case "deck.harness.sync.get": return { objects: Object.fromEntries((p.ids as string[]).map((id) => [id, { json: { from: args.server } }])) };
+          case "deck.harness.sync.get": return { objects: Object.fromEntries((p.ids as string[]).map((id) => [id, loadScene?.parts(String(args.server)) ?? { json: { from: args.server } }])) };
           case "deck.transfer.remove.start": return { job: job("remove") };
           case "deck.transfer.conflicts": return { existing: ((p.items as string[]) ?? []).filter((i) => i === "CLAUDE.md") };
           case "deck.transfer.finish": case "deck.transfer.cancel": return {};
@@ -673,7 +696,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       case "transfer_relay_status": { const t = Date.now() - (window as any).__deckRelay; const size = 3_400_000; return { sent: Math.min(size, Math.round(size * t / 2000)), size, done: t >= 2000, error: null }; }
       case "transfer_open": console.info("[stand-in] transfer_open", JSON.stringify(args)); return { resumed: (args.sessions as unknown[]).length };
       case "open_external": console.info("[stand-in] open", args.url); return null;
-      case "harness_scan": return [{ key: "personal", name: "Personal", root: "C:/Users/me/.claude", personal: true, exists: true, items: [
+      case "harness_scan": return loadScene ? loadScene.scan(String(args.server ?? "")) : [{ key: "personal", name: "Personal", root: "C:/Users/me/.claude", personal: true, exists: true, items: [
         { kind: "claude_md", name: "CLAUDE.md", path: "C:/Users/me/.claude/CLAUDE.md", size: 1200, mtime_ms: Date.now(), local: false, tags: [] },
         { kind: "settings", name: "settings.json", path: "C:/Users/me/.claude/settings.json", size: 300, mtime_ms: Date.now(), local: false, tags: [] },
         { kind: "skill", name: "deploy", path: "C:/Users/me/.claude/skills/deploy/SKILL.md", size: 900, mtime_ms: Date.now(), local: false, description: "ship it", tags: ["ops"] },
@@ -685,7 +708,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
         { kind: "rule", name: "tests", path: "C:/Workspace/atlas/.claude/rules/tests.md", size: 410, mtime_ms: Date.now(), local: false, tags: [] },
       ] }];
       // A skill shows its YAML frontmatter; other files plain text.
-      case "harness_read": return /SKILL\.md$/.test(String(args.path)) ? "---\nname: deploy\ndescription: ship it\ntags:\n  - ops\n---\n# Deploy\n\nRun the release pipeline." : "# stand-in\n\nfile text";
+      case "harness_read": return loadScene?.read(String(args.path)) ?? (/SKILL\.md$/.test(String(args.path)) ? "---\nname: deploy\ndescription: ship it\ntags:\n  - ops\n---\n# Deploy\n\nRun the release pipeline." : "# stand-in\n\nfile text");
       // Per-server views: the remote box answers like a deck-server older than this Deck.
       case "archive_list": {
         if (String(args.server).includes("build-box")) throw new Error("the server refused deck.archive.scan: not a deck machine method");
@@ -703,7 +726,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       }
       // "Personal" holds only repos of another machine: no server section here draws it.
       case "archive_groups_get": return standGroups;
-      case "archive_groups_set": standGroups = args.groups as typeof standGroups; return standGroups;
+      case "archive_groups_set": if ((window as any).__deckGroupsFail) throw new Error("the disk is full"); ((window as any).__deckGroupSaves ??= []).push(args.groups); standGroups = args.groups as typeof standGroups; return standGroups;
       // A fresh pull with PR links and a long title, and an older "already up to date" one.
       case "uplink_list": case "uplink_seen": case "uplink_remove": return { updates: [
         { id: "u2", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "af81b7e", to: "c41d09a", at_ms: Date.now() - 300_000, seen: cmd !== "uplink_list" ? true : false, server: "deck-server/try", commits: [

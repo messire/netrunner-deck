@@ -1,0 +1,49 @@
+/* the window's top bar. */
+/* Its room goes in one order (#216): the window buttons and a bare place to drag by (--title-grip), the
+   gear, the sections (titleFit.ts; what has no room stands in a menu), then .title-info, whose parts
+   leave one by one: they wrap onto a second line, which the bar does not show. */
+.titlebar{--title-grip:48px;grid-column:1/-1;display:flex;align-items:stretch;min-width:0;background:var(--surface-chrome);border-bottom:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 0 0 100% 0/0 0 var(--rule-bar-width) 0/0 0 calc(var(--rule-bar-width) / 2) 0 stretch}
+.title-fixed{flex:none;display:flex}
+.title-info{flex:1 1 0;min-width:var(--title-grip);height:100%;padding-left:var(--title-grip);display:flex;flex-flow:row-reverse wrap;overflow:hidden;white-space:nowrap}
+/* so that the first of them wraps too, not only those after it */
+.title-info::before{content:"";width:1px;height:100%}
+.title-info>*{height:100%;align-content:center;padding:0 var(--space-2);font:var(--size-figure) var(--font-mono)}
+.pulse-strip .ui-state{margin:0 1px 0 3px}
+.title-info>.clock{color:var(--text-accent)}
+.title-info>.link{max-width:340px;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta)}
+.title-info>.link.bad{color:var(--text-danger)}
+.title-info>.title-sign{padding-right:var(--space-4)}
+/* Sections: every tab slants on both sides and the slants meet; the first stands straight in the
+   window's corner. One without room, and a note without room, keeps its size out of the flow. */
+.vtabs{position:relative;flex:none;display:flex;align-items:stretch}
+.vtab{position:relative;display:flex;align-items:center;gap:6px;flex:none;padding:0 calc(9px + var(--slant-tab) * .4);margin-right:var(--tab-overlap);border:0;background:none;color:var(--text-label);cursor:pointer;white-space:nowrap;font:var(--weight-display) var(--size-control)/1 var(--font-display);letter-spacing:var(--tracking-heading);clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
+.vtab:first-child{padding-left:12px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
+.vtab.out,.vtabs.brief .vnote{position:absolute;visibility:hidden;pointer-events:none}
+.vtab:hover{color:var(--text-default);background:var(--interactive-hover-chrome)}
+/* a stroke shorter than the tab starts under its sign */
+.vtab.on{background:var(--stroke-active) 16% bottom/var(--stroke-active-width) var(--stroke-active-height) no-repeat,var(--view-current-fill);color:var(--view-current-ink)}
+.vtab.on:not(.deck){cursor:default}
+/* the ring leans with the sides, inside them */
+.vtab:focus-visible{outline:none}
+.vtab:focus-visible::after{content:"";position:absolute;inset:3px calc(var(--slant-tab) / 2 + 3px);transform:skewX(calc(-1 * atan2(var(--slant-tab),var(--bar-title) - 1px)));outline:1px solid var(--focus-ring);pointer-events:none}
+.vtab:first-child:focus-visible::after{left:4px}
+.vtab.on:focus-visible::after{outline-color:var(--view-current-ink)}
+.vtab .scope{max-width:200px;overflow:hidden;text-overflow:ellipsis;font:var(--weight-strong) var(--size-meta-compact)/var(--leading-field) var(--font-mono);letter-spacing:var(--tracking-label);padding:1px 6px;border:var(--border-hairline) solid currentColor}
+/* on the filled current tab the scope is a panel-coloured chip */
+.vtab.on .scope{background:var(--surface-panel);color:var(--text-accent);border-color:var(--surface-panel)}
+.vtab .scope.bad,.vtab.on .scope.bad{color:var(--text-danger)}
+.section-menu{width:240px}
+.section-menu .ui-row{width:100%;min-height:var(--row-menu)}
+/* the gear and the window's buttons: whole targets, always there */
+.gear,.win button{height:100%;padding:0;border:0;background:none;cursor:pointer}
+.gear{display:flex;align-items:center;justify-content:center;gap:var(--space-1);min-width:40px;padding:0 var(--space-2);color:var(--text-label)}
+.gear:is(:hover,:focus-visible){color:var(--text-accent);background:var(--interactive-hover-bg-soft)}
+.gear-i{position:relative;display:flex}
+.gear .pip{position:absolute;top:-4px;right:-4px;width:7px;height:7px;transform:rotate(45deg)}
+.gear .pip.bad{background:var(--status-link-degraded)}
+.gear .pip.new{background:var(--status-link-new)}
+.win{display:flex;border-left:var(--border-hairline) solid var(--line-divider)}
+.win button{width:40px;color:var(--text-muted)}
+.win button:hover{background:var(--interactive-hover-chrome);color:var(--text-default)}
+.win button:last-child:hover{background:var(--danger);color:var(--text-on-danger)}
+.gear:focus-visible,.win button:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-4px}

@@ -156,7 +156,8 @@ export interface Placed { id: string; bot: Construct; node: ConstructNode }
 export const placeId = (node: string, bot: string) => `${node}|${bot}`;
 
 export type Group = "active" | "paused" | "failed" | "unknown" | "stopped";
-export const GROUPS: readonly Group[] = ["active", "paused", "failed", "unknown", "stopped"];
+/** As the panel shows them: what failed stands first, so it is seen without scrolling. */
+export const GROUPS: readonly Group[] = ["failed", "active", "paused", "unknown", "stopped"];
 
 /** Pure. A node that does not answer says nothing about now: neither ACTIVE nor FAILED. */
 export const groupOf = (x: Placed): Group => (x.node.error !== null ? "unknown" : x.bot.state);

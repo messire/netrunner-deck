@@ -138,7 +138,7 @@ export const standard: Vocabulary = {
     /** "this server's deck-server" says it twice. */
     "comms.tooOld": "this deck-server is too old to take files; it gets them after its next update",
     /** The button stops the current turn, not the session (INTERRUPT SESSION would say the opposite). */
-    "comms.abort": "■ INTERRUPT TURN",
+    "comms.abort": "INTERRUPT TURN",
     /** Every account has its own limits: plural. */
     "menu.refreshIdentitiesHint": "accounts and usage limits",
     /** CONNECTION is wider than the switch column it heads (56 px); the column holds on/off switches. */

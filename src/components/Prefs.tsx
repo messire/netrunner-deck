@@ -1,6 +1,7 @@
-import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { kept } from "../kept";
 import Reveal from "./Reveal";
+import SetRow from "./SetRow";
 import { api } from "../api";
 import { dotOf, hintOf, labelOf, machineErrorOf, machineOfServer, machinesOf, type Probed, type ServerView, type ServersView } from "../servers";
 import AddHostDialog from "./AddHostDialog";
@@ -22,7 +23,7 @@ import { ordered, type AccountsMode, type AutoSwitch } from "../accountPrefs";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import type { NodeNote } from "./Orchestrators";
-import { Badge, Button, IconButton, InlineEdit, NodeSection, Notice, Switch, createArmed, focusSoon, holdFocus } from "../ui";
+import { Badge, Button, IconButton, InlineEdit, NodeSection, Notice, Switch, createArmed, focusSoon, holdFocus, Icon, LINK_STATE, StateIcon } from "../ui";
 
 /** Preferences → ACCOUNTS: one connected server's accounts and AUTO-SWITCH settings. */
 export interface AccountPage {
@@ -35,6 +36,26 @@ export interface AccountPage {
   settings: AutoSwitch;
   /** Why the server's settings could not be read: then there are none to show or to change. */
   unread?: string;
+}
+
+type Section = "servers" | "connections" | "secrets" | "chat" | "accounts" | "appearance" | "notifications" | "ice" | "cyberware" | "rig" | "updates";
+
+/** One section: its name, its actions and ✕; what it is about; its rows; a note under them. */
+function Page(p: { title: string; about?: string; warn?: string; actions?: JSX.Element; note?: string; hidden?: boolean; onClose: () => void; children: JSX.Element }) {
+  return (
+    <div class="pbody" hidden={p.hidden}>
+      <div class="phead">
+        <h3>{p.title}</h3>
+        <Show when={p.warn}>{(w) => <Warn title={w()} />}</Show>
+        <span class="sp" />
+        {p.actions}
+        <IconButton variant="quiet" label="close" onClick={() => p.onClose()}><Icon name="action.close" /></IconButton>
+      </div>
+      <Show when={p.about}><p class="set-h">{p.about}</p></Show>
+      {p.children}
+      <Show when={p.note}><p class="set-h set-note">{p.note}</p></Show>
+    </div>
+  );
 }
 
 /**
@@ -85,7 +106,7 @@ export default function Prefs(p: {
   let addBtn!: HTMLButtonElement;
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [adding, setAdding] = createSignal(false);
-  const [section, setSection] = createSignal<"servers" | "connections" | "secrets" | "chat" | "notifications" | "accounts" | "ice" | "cyberware" | "rig" | "updates" | "appearance">("servers");
+  const [section, setSection] = createSignal<Section>("servers");
   /** The row whose REMOVE MACHINE waits for a second click. */
   const arming = createArmed<string>();
   const armed = arming.armed;
@@ -123,7 +144,7 @@ export default function Prefs(p: {
   /** ✕ of a machine (in row `at`): the first click arms it, the second removes the machine and all its servers. */
   const Remove = (q: { machine: string; at: string }) => (
     <Show when={armed() === q.at} fallback={
-      <IconButton variant="danger" size="compact" title={wording.config.removeMachineHint(q.machine)} label={`remove machine ${q.machine}`} onClick={() => arming.arm(q.at)}>✕</IconButton>}>
+      <IconButton variant="danger" size="compact" title={wording.config.removeMachineHint(q.machine)} label={`remove machine ${q.machine}`} onClick={() => arming.arm(q.at)}><Icon name="action.remove" /></IconButton>}>
       <Button variant="danger" size="compact" title={wording.config.removeMachineConfirm(q.machine)} {...arming.confirm({ takeFocus: true })}
               onClick={() => { arming.disarm(); p.onRemoveHost(q.machine); }}>REMOVE MACHINE?</Button>
     </Show>
@@ -138,33 +159,21 @@ export default function Prefs(p: {
         // A deck-server too old to answer does not update itself either.
         .catch((e) => (/unknown variant|invalid request/.test(String(e)) ? { version: "", commit: null, updates: false } : null)));
     return (
-      <tr class={s().status.state === "offline" ? "bad" : ""}>
-        <td>
-          <Switch checked={s().connected} label={wording.config.toggleLink(s().name)} onChange={(on) => (on ? p.onConnect(s().id) : p.onDisconnect(s().id))} />
-        </td>
-        <td class="who">
-          <Show when={renaming() === s().id} fallback={
-            <span class="nm" title="double-click to rename" onDblClick={() => setRenaming(s().id)}><span class={`dot ${dotOf(s())}`} /> {labelOf(s())}</span>}>
+      <div role="row" class="ui-tr node" classList={{ bad: s().status.state === "offline" }}>
+        <span role="cell"><Switch checked={s().connected} label={wording.config.toggleLink(s().name)} onChange={(on) => (on ? p.onConnect(s().id) : p.onDisconnect(s().id))} /></span>
+        <span role="cell" class="node-n">
+          <StateIcon state={LINK_STATE[dotOf(s())]} />
+          <Show when={renaming() === s().id} fallback={<span class="nm" title={`${labelOf(s())}\ndouble-click to rename`} onDblClick={() => setRenaming(s().id)}>{labelOf(s())}</span>}>
             <InlineEdit class="ren" value={s().name} aria-label={wording.config.nodeName} blur="cancel"
                         onSave={(v) => { p.onRename(s().id, v); setRenaming(null); }} onCancel={() => setRenaming(null)} />
           </Show>
-          <span class="addr" title={s().address}>{s().address}</span>
-          <Show when={s().status.state === "offline" && s().status.error}>
-            {(err) => <span class="err" title={err()}>{hint() ?? err()}</span>}
-          </Show>
-          <Show when={s().connected && p.nodeMark?.(s().id)}>{(m) => <span class="hint">{m().title}</span>}</Show>
-          <Show when={s().connected && !s().found && !s().status.version && s().status.state !== "online"}>
-            <span class="hint">not found by the last scan</span>
-          </Show>
-        </td>
-        <td><Badge>{s().kind}</Badge>{s().new ? <Badge tone="info">new</Badge> : null}{s().manual && !s().remote ? <Badge>manual</Badge> : null}</td>
-        <td class="mono" title={info()?.commit ? `commit ${info()!.commit}` : s().status.version ?? undefined}>
+          <Show when={s().status.state === "offline"}><Badge size="compact" tone="warning">{lexicon.states.offline}</Badge></Show>
+        </span>
+        <span role="cell" title={s().status.version ?? undefined}>
           {s().status.version ? `${s().status.version}${s().status.protocol != null ? ` · p${s().status.protocol}` : ""}` : "—"}
-          <Show when={info()?.commit}>{(c) => <span class="micro"> · {c().slice(0, 7)}</span>}</Show>
-          <Show when={info() && !info()!.updates}><Badge size="compact" tone="warning" title="LOCAL BUILD · NO UPDATES — built by hand, without a release commit: it never updates itself — start a release build of deck-server instead">LOCAL BUILD · NO UPDATES</Badge></Show>
-        </td>
-        <td class="mono">{s().connected && s().status.state === "online" ? p.panes(s().id) : "—"}</td>
-        <td class="act">
+        </span>
+        <span role="cell" class="is-num">{s().connected && s().status.state === "online" ? p.panes(s().id) : "—"}</span>
+        <span role="cell" class="act">
           <Show when={!s().remote && s().status.state === "online" && armed() !== s().id}>
             <Show when={armed() === `stop:${s().id}`} fallback={
               <Button size="compact" title={wording.config.terminateHint} onClick={() => arming.arm(`stop:${s().id}`)}>{lexicon.verbs.terminate}</Button>}>
@@ -181,130 +190,90 @@ export default function Prefs(p: {
             </Show>
           </Show>
           <Show when={s().machine} fallback={
-            <Show when={s().manual}><IconButton variant="danger" size="compact" title="remove this address from the list" label={`remove ${s().name}`} onClick={() => p.onForget(s().id)}>✕</IconButton></Show>}>
+            <Show when={s().manual}><IconButton variant="danger" size="compact" title="remove this address from the list" label={`remove ${s().name}`} onClick={() => p.onForget(s().id)}><Icon name="action.remove" /></IconButton></Show>}>
             {(m) => <Remove machine={m()} at={s().id} />}
           </Show>
-        </td>
-      </tr>
+        </span>
+        {/* Its second line: what it is and where; then why it does not answer. */}
+        <div role="cell" class="node-sub">
+          <Badge size="compact">{s().kind}</Badge>{s().new ? <Badge size="compact" tone="info">new</Badge> : null}{s().manual && !s().remote ? <Badge size="compact">manual</Badge> : null}
+          <Show when={info() && !info()!.updates}><Badge size="compact" tone="warning" title="built by hand, without a release commit: it never updates itself — start a release build of deck-server instead">LOCAL BUILD · NO UPDATES</Badge></Show>
+          <span class="addr" title={s().address}>{s().address}</span>
+          <Show when={info()?.commit}>{(c) => <span class="commit" title={`commit ${c()}`}>{c().slice(0, 7)}</span>}</Show>
+        </div>
+        <Show when={s().connected && p.nodeMark?.(s().id)}>{(m) => <p role="cell" class="node-why set-h">{m().title}</p>}</Show>
+        <Show when={s().connected && !s().found && !s().status.version && s().status.state !== "online"}><p role="cell" class="node-why set-h">not found by the last scan</p></Show>
+        <Show when={s().status.state === "offline" && s().status.error}>{(err) => <div role="cell" class="node-why" title={err()}><Notice tone="warning">{hint() ?? err()}</Notice></div>}</Show>
+      </div>
     );
   };
 
+  const Nav = (q: { to: Section; label: string; warn?: string }) => (
+    <a class="ui-row" classList={{ sel: section() === q.to }} role="button" tabindex="0" aria-current={section() === q.to ? "page" : undefined} onClick={() => setSection(q.to)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSection(q.to); return; }
+        const to = e.key === "ArrowDown" ? e.currentTarget.nextElementSibling : e.key === "ArrowUp" ? e.currentTarget.previousElementSibling : null;
+        if (to instanceof HTMLElement && to.matches("a")) { e.preventDefault(); to.focus(); }
+      }}><span class="ui-row-n">{q.label}</span><Show when={q.warn}>{(w) => <Warn title={w()} />}</Show></a>
+  );
+
   return (
     <div class="palette-backdrop prefs-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div ref={panel} class="prefs" role="dialog" aria-modal="true" aria-label={lexicon.sections.deckConfig} onKeyDown={onKey}>
+      <div ref={panel} class="prefs ui-pop" role="dialog" aria-modal="true" aria-label={lexicon.sections.deckConfig} onKeyDown={onKey}>
         <nav class="pnav">
           <div class="h">{lexicon.sections.deckConfig}</div>
-          <a class={section() === "servers" ? "on" : ""} aria-current={section() === "servers" ? "page" : undefined} onClick={() => setSection("servers")}>{lexicon.sections.nodes}</a>
-          <a class={section() === "connections" ? "on" : ""} aria-current={section() === "connections" ? "page" : undefined} onClick={() => setSection("connections")}>{lexicon.sections.connections}</a>
-          <a class={section() === "secrets" ? "on" : ""} aria-current={section() === "secrets" ? "page" : undefined} onClick={() => setSection("secrets")}>{lexicon.sections.keyVault}</a>
-          <a class={section() === "chat" ? "on" : ""} aria-current={section() === "chat" ? "page" : undefined} onClick={() => setSection("chat")}>{lexicon.sections.comms}</a>
-          <a class={section() === "accounts" ? "on" : ""} aria-current={section() === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>{lexicon.sections.identities}</a>
-          <a class={section() === "appearance" ? "on" : ""} aria-current={section() === "appearance" ? "page" : undefined} onClick={() => setSection("appearance")}>{lexicon.sections.appearance}</a>
-          <a class={section() === "notifications" ? "on" : ""} aria-current={section() === "notifications" ? "page" : undefined} onClick={() => setSection("notifications")}>{lexicon.sections.alerts}</a>
-          <a class={section() === "ice" ? "on" : ""} aria-current={section() === "ice" ? "page" : undefined} onClick={() => setSection("ice")}>{lexicon.sections.ice}</a>
-          <a class={section() === "cyberware" ? "on" : ""} aria-current={section() === "cyberware" ? "page" : undefined} onClick={() => setSection("cyberware")}>{lexicon.sections.cyberware}</a>
-          <a class={section() === "rig" ? "on" : ""} aria-current={section() === "rig" ? "page" : undefined} onClick={() => setSection("rig")}>{lexicon.sections.rigControl}<Show when={rebootPending()}><Warn title={wording.rig.waits} /></Show></a>
-          <a class={section() === "updates" ? "on" : ""} aria-current={section() === "updates" ? "page" : undefined} onClick={() => setSection("updates")}>{lexicon.sections.updates}<Show when={p.updates.pending()}><Warn title={lexicon.messages.update.available} /></Show></a>
+          <Nav to="servers" label={lexicon.sections.nodes} />
+          <Nav to="connections" label={lexicon.sections.connections} />
+          <Nav to="secrets" label={lexicon.sections.keyVault} />
+          <Nav to="chat" label={lexicon.sections.comms} />
+          <Nav to="accounts" label={lexicon.sections.identities} />
+          <Nav to="appearance" label={lexicon.sections.appearance} />
+          <Nav to="notifications" label={lexicon.sections.alerts} />
+          <Nav to="ice" label={lexicon.sections.ice} />
+          <Nav to="cyberware" label={lexicon.sections.cyberware} />
+          <Nav to="rig" label={lexicon.sections.rigControl} warn={rebootPending() ? wording.rig.waits : undefined} />
+          <Nav to="updates" label={lexicon.sections.updates} warn={p.updates.pending() ? lexicon.messages.update.available : undefined} />
         </nav>
         <Show when={section() === "appearance"}>
-          <div class="pbody">
-            <div class="phead">
-              <h3>{lexicon.sections.appearance}</h3>
-              <span class="micro">{wording.appearance.about}</span>
-              <span class="sp" />
-              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-            </div>
-            <AppearancePage />
-            <p class="micro">{wording.appearance.explain}</p>
-          </div>
+          <Page title={lexicon.sections.appearance} about={wording.appearance.about} note={wording.appearance.explain} onClose={close}><AppearancePage /></Page>
         </Show>
         <Show when={section() === "updates"}>
-          <div class="pbody">
-            <div class="phead">
-              <h3>{lexicon.sections.updates}</h3>
-              <Show when={p.updates.pending()}><Warn title={lexicon.messages.update.available} /></Show>
-              <span class="micro">{wording.updates.about}</span>
-              <span class="sp" />
-              <Button disabled={p.updates.checking()} onClick={p.updates.check} icon="↻">{wording.updates.check}</Button>
-              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-            </div>
+          <Page title={lexicon.sections.updates} about={wording.updates.about} note={wording.updates.explain} warn={p.updates.pending() ? lexicon.messages.update.available : undefined} onClose={close}
+            actions={<Button disabled={p.updates.checking()} onClick={p.updates.check} icon={<Icon name="action.refresh" />}>{wording.updates.check}</Button>}>
             <UpdatesPage servers={connected().filter((s) => s.kind === "deck-server")} rigs={p.rigs} updates={p.updates} />
-            <p class="micro">{wording.updates.explain}</p>
-          </div>
+          </Page>
         </Show>
         <Show when={section() === "ice"}>
-          <div class="pbody">
-            <div class="phead">
-              <h3>{lexicon.sections.ice}</h3>
-              <span class="micro">{wording.ice.about}</span>
-              <span class="sp" />
-              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-            </div>
-            <Ice servers={onlineOf("deck-server")} />
-            <p class="micro">{wording.ice.explain}</p>
-          </div>
+          <Page title={lexicon.sections.ice} about={wording.ice.about} note={wording.ice.explain} onClose={close}><Ice servers={onlineOf("deck-server")} /></Page>
         </Show>
         <Show when={section() === "cyberware"}>
-          <div class="pbody">
-            <div class="phead">
-              <h3>{lexicon.sections.cyberware}</h3>
-              <span class="micro">{wording.cyberware.about}</span>
-              <span class="sp" />
-              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-            </div>
-            <Reveal when={held()}><div class="err" role="alert">{wording.persona.unsaved}</div></Reveal>
+          <Page title={lexicon.sections.cyberware} about={wording.cyberware.about} note={wording.cyberware.explain} onClose={close}>
+            <Reveal when={held()}><div role="alert"><Notice tone="warning">{wording.persona.unsaved}</Notice></div></Reveal>
             <Cyberware servers={onlineOf()} />
-            <p class="micro">{wording.cyberware.explain}</p>
-          </div>
+          </Page>
         </Show>
         <Show when={section() === "rig"}>
-          <div class="pbody">
-            <div class="phead">
-              <h3>{lexicon.sections.rigControl}</h3>
-              <Show when={rebootPending()}><Warn title={wording.rig.waits} /></Show>
-              <span class="micro">{wording.rig.about}</span>
-              <span class="sp" />
-              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-            </div>
-            <RigControl servers={connected()} rigs={p.rigs} />
-            <p class="micro">{wording.rig.explain}</p>
-          </div>
+          <Page title={lexicon.sections.rigControl} about={wording.rig.about} note={wording.rig.explain} warn={rebootPending() ? wording.rig.waits : undefined} onClose={close}><RigControl servers={connected()} rigs={p.rigs} /></Page>
         </Show>
         <Show when={section() === "connections"}>
-          <div class="pbody">
-            <div class="phead">
-              <h3>{lexicon.sections.connections}</h3>
-              <span class="micro">per machine: what its deck-server is signed in to</span>
-              <span class="sp" />
-              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-            </div>
-            <Connections servers={machines()} />
-          </div>
+          <Page title={lexicon.sections.connections} about="per machine: what its deck-server is signed in to" onClose={close}><Connections servers={machines()} /></Page>
         </Show>
         <Show when={section() === "accounts"}>
-          <div class="pbody">
-            <div class="phead">
-              <h3>{lexicon.sections.identities}</h3>
-              <span class="micro">{wording.config.identitiesAbout}</span>
-              <span class="sp" />
-              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-            </div>
-            <Show when={p.accountPages.length} fallback={<p class="micro">{wording.config.none}</p>}>
+          <Page title={lexicon.sections.identities} about={wording.config.identitiesAbout} note={wording.config.names} onClose={close}>
+            <Show when={p.accountPages.length} fallback={<p class="set-h">{wording.config.none}</p>}>
             {/* By id: a changed page keeps its section, and what is open in it. */}
             <For each={pageIds()}>{(id) => <Show when={p.accountPages.find((x) => x.id === id)}>{(pg) => {
               const cur = () => pg().settings;
               const set = (patch: Partial<AutoSwitch>) => p.onAutoSwitch(pg().id, { ...cur(), ...patch });
               return (
                 <NodeSection kind="settings" name={pg().name}>
-                  <Show when={pg().mode !== "unmanaged"} fallback={<p class="micro">{pg().reachable ? wording.config.unmanaged : "not reachable now"}</p>}>
+                  <Show when={pg().mode !== "unmanaged"} fallback={<p class="set-h">{pg().reachable ? wording.config.unmanaged : "not reachable now"}</p>}>
                     <Show when={pg().unread === undefined} fallback={<Notice tone="danger">{wording.errors.autoSwitch(pg().unread)}</Notice>}>
-                    <div class="chat-defaults notify-set">
-                      <span class="lbl">AUTO-SWITCH</span>
-                      <span class="row-sw"><Switch checked={cur().enabled} label={wording.config.autoSwitchLabel(pg().name)} onChange={(enabled) => set({ enabled })} />
-                        <span class="micro">{pg().mode === "server" ? wording.config.autoSwitchNode : wording.config.autoSwitchDeck}</span></span>
-                    </div>
-                    <Show when={pg().accounts.length} fallback={<p class="micro">{wording.config.noIdentities(pg().name)}</p>}>
-                      <p class="micro">{wording.config.order}</p>
+                    <SetRow label="AUTO-SWITCH" hint={pg().mode === "server" ? wording.config.autoSwitchNode : wording.config.autoSwitchDeck}>
+                      <Switch checked={cur().enabled} label={wording.config.autoSwitchLabel(pg().name)} onChange={(enabled) => set({ enabled })} />
+                    </SetRow>
+                    <Show when={pg().accounts.length} fallback={<p class="set-h">{wording.config.noIdentities(pg().name)}</p>}>
+                      <p class="set-h">{wording.config.order}</p>
                       <div class="acc-order">
                         <For each={ordered(pg().accounts, cur().order)}>
                           {(a, i) => {
@@ -319,12 +288,12 @@ export default function Prefs(p: {
                             };
                             const included = () => !cur().excluded.includes(key);
                             return (
-                              <div class={`acc-row ${included() ? "" : "off"}`}>
+                              <div class={`ui-tr acc-row ${included() ? "" : "off"}`}>
                                 <span class="n">{String(i() + 1).padStart(2, "0")}</span>
                                 <span class="nm" title={a.email}>{accountLabel(a)}</span>
-                                <span class="micro em">{a.email}{a.active ? ` · ${lexicon.states.active}` : ""}</span>
-                                <IconButton disabled={i() === 0} label="move up" onClick={() => move(-1)}>▲</IconButton>
-                                <IconButton disabled={i() === pg().accounts.length - 1} label="move down" onClick={() => move(1)}>▼</IconButton>
+                                <span class="em" title={a.email}>{a.email}{a.active ? ` · ${lexicon.states.active}` : ""}</span>
+                                <IconButton size="compact" disabled={i() === 0} label="move up" onClick={() => move(-1)}><Icon name="action.up" /></IconButton>
+                                <IconButton size="compact" disabled={i() === pg().accounts.length - 1} label="move down" onClick={() => move(1)}><Icon name="action.down" /></IconButton>
                                 <Switch checked={included()} label={wording.config.autoSwitchTo}
                                   onChange={(on) => { const off = cur().excluded.filter((e) => e !== key); set({ excluded: on ? off : [...off, key] }); }} />
                               </div>
@@ -340,104 +309,69 @@ export default function Prefs(p: {
               );
             }}</Show>}</For>
             </Show>
-            <p class="micro">{wording.config.names}</p>
-          </div>
+          </Page>
         </Show>
         <Show when={section() === "notifications"}>
-          <div class="pbody">
-            <div class="phead">
-              <h3>{lexicon.sections.alerts}</h3>
-              <span class="micro">{wording.config.alertsAbout}</span>
-              <span class="sp" />
-              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-            </div>
-            <div class="chat-defaults notify-set">
-              <span class="lbl">{wording.config.alertInput}</span>
-              <span class="row-sw"><Switch checked={p.notify.request} label={wording.config.alertInputLabel} onChange={(request) => p.onNotify({ ...p.notify, request })} /><span class="micro">{wording.config.alertInputHint}</span></span>
-              <span class="lbl">{wording.config.alertDone}</span>
-              <span class="row-sw"><Switch checked={p.notify.done} label={wording.config.alertDoneLabel} onChange={(done) => p.onNotify({ ...p.notify, done })} /><span class="micro">{wording.config.alertDoneHint}</span></span>
-              <span class="lbl">SOUND</span>
-              <span class="row-sw"><Switch checked={p.notify.sound} label={wording.config.alertSound} onChange={(sound) => p.onNotify({ ...p.notify, sound })} />
-                <Button icon="▶" onClick={() => p.onTestSound("request")}>{wording.config.alertInput}</Button><Button icon="▶" onClick={() => p.onTestSound("done")}>{wording.config.alertDone}</Button></span>
-            </div>
-            <p class="micro">{wording.config.alertsNote}</p>
-          </div>
+          <Page title={lexicon.sections.alerts} about={wording.config.alertsAbout} note={wording.config.alertsNote} onClose={close}>
+            <SetRow label={wording.config.alertInput} hint={wording.config.alertInputHint}><Switch checked={p.notify.request} label={wording.config.alertInputLabel} onChange={(request) => p.onNotify({ ...p.notify, request })} /></SetRow>
+            <SetRow label={wording.config.alertDone} hint={wording.config.alertDoneHint}><Switch checked={p.notify.done} label={wording.config.alertDoneLabel} onChange={(done) => p.onNotify({ ...p.notify, done })} /></SetRow>
+            <SetRow label="SOUND">
+              <Switch checked={p.notify.sound} label={wording.config.alertSound} onChange={(sound) => p.onNotify({ ...p.notify, sound })} />
+              <Button icon={<Icon name="action.play" />} onClick={() => p.onTestSound("request")}>{wording.config.alertInput}</Button><Button icon={<Icon name="action.play" />} onClick={() => p.onTestSound("done")}>{wording.config.alertDone}</Button>
+            </SetRow>
+          </Page>
         </Show>
         <Show when={section() === "chat"}>
-          <div class="pbody">
-            <div class="phead">
-              <h3>{lexicon.sections.comms}</h3>
-              <span class="micro">{wording.config.commsAbout}</span>
-              <span class="sp" />
-              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-            </div>
-            <div class="chat-defaults">
-              <label for="def-mode">PERMISSION MODE</label>
-              <select id="def-mode" class="asel" value={p.chatDefaults.mode ?? ""} onChange={(e) => p.onChatDefaults({ ...p.chatDefaults, mode: e.currentTarget.value || null })}>
+          <Page title={lexicon.sections.comms} about={wording.config.commsAbout} note={wording.config.commsNote} onClose={close}>
+            <SetRow label="PERMISSION MODE" for="def-mode">
+              <select id="def-mode" class="ui-field asel" value={p.chatDefaults.mode ?? ""} onChange={(e) => p.onChatDefaults({ ...p.chatDefaults, mode: e.currentTarget.value || null })}>
                 <option value="">CLI DEFAULT</option>
                 <For each={[...PERMISSION_MODES]}>{(m) => <option value={m}>{MODE_TITLE[m]} — {MODE_HINT[m]}</option>}</For>
               </select>
-              <label for="def-model">MODEL</label>
-              <select id="def-model" class="asel" value={p.chatDefaults.model ?? ""} onChange={(e) => p.onChatDefaults({ ...p.chatDefaults, model: e.currentTarget.value || null })}>
+            </SetRow>
+            <SetRow label="MODEL" for="def-model">
+              <select id="def-model" class="ui-field asel" value={p.chatDefaults.model ?? ""} onChange={(e) => p.onChatDefaults({ ...p.chatDefaults, model: e.currentTarget.value || null })}>
                 <option value="">CLI DEFAULT</option>
                 <For each={modelChoices(p.models, p.chatDefaults.model)}>{(m) => <option value={m}>{m.toUpperCase()}</option>}</For>
               </select>
-            </div>
-            <p class="micro">{wording.config.commsNote}</p>
-          </div>
+            </SetRow>
+          </Page>
         </Show>
-        <div class="pbody" hidden={section() !== "secrets"}>
-          <div class="phead">
-            <h3>{lexicon.sections.keyVault}</h3>
-            <span class="micro">per machine: ~/.claude/.env, the environment Claude Code reads there</span>
-            <span class="sp" />
-            <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-          </div>
-          <Reveal when={held()}><div class="err" role="alert">{wording.vault.unsaved}</div></Reveal>
+        <Page title={lexicon.sections.keyVault} about="per machine: ~/.claude/.env, the environment Claude Code reads there" hidden={section() !== "secrets"} onClose={close}>
+          <Reveal when={held()}><div role="alert"><Notice tone="warning">{wording.vault.unsaved}</Notice></div></Reveal>
           <Secrets machines={machines()} active={machineOfServer(rows(), machines(), p.active)?.key} onDirty={setSecretsDirty} />
-        </div>
-        <div class="pbody" hidden={section() !== "servers"}>
-          <div class="phead">
-            <h3>{lexicon.sections.nodes}</h3>
-            <span class="micro">{wording.config.nodesSummary(connected().length, online(), offered().length, !!p.scanning)}</span>
-            <span class="sp" />
-            <Button disabled={p.scanning} onClick={p.onScan} icon="↻">{wording.config.rescan}</Button>
-            <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
-          </div>
-          <Reveal when={p.error}>{(e) => <div class="err" role="alert">{e()}</div>}</Reveal>
-          <Show when={rows().length || down().length} fallback={<div class="micro empty-srv">{p.view?.scanned ? wording.config.noNodes : wording.config.scanning}</div>}>
-            <table>
-              <thead><tr><th>{wording.config.linkColumn}</th><th>{lexicon.entities.node.one}</th><th>KIND</th><th>VERSION</th><th>PANES</th><th /></tr></thead>
-              <tbody>
-                <For each={connected()}>{(s) => <Row s={s} />}</For>
-                <Show when={offered().length}>
-                  <tr class="grp"><td colspan="6">{wording.config.detected}</td></tr>
-                  <For each={offered()}>{(s) => <Row s={s} />}</For>
-                </Show>
-                <Show when={down().length}>
-                  <tr class="grp"><td colspan="6">MACHINES NOT REACHABLE</td></tr>
-                  <For each={down()}>{(m) => (
-                    <tr class="gone">
-                      <td><span class="sw off" aria-hidden="true" /></td>
-                      <td class="who">
-                        <span class="nm"><span class="dot off" /> {m.machine}</span>
-                        <span class="err" title={m.error}>unreachable: {machineErrorOf(m.error)}</span>
-                      </td>
-                      <td><Badge>machine</Badge></td>
-                      <td class="mono">—</td>
-                      <td class="mono">—</td>
-                      <td class="act"><Show when={armed() !== `machine:${m.machine}`}><Button size="compact" onClick={p.onScan} disabled={p.scanning}>{lexicon.verbs.rescan}</Button></Show><Remove machine={m.machine} at={`machine:${m.machine}`} /></td>
-                    </tr>
-                  )}</For>
-                </Show>
-              </tbody>
-            </table>
+        </Page>
+        <Page title={lexicon.sections.nodes} about={wording.config.nodesSummary(connected().length, online(), offered().length, !!p.scanning)} hidden={section() !== "servers"} onClose={close}
+          actions={<Button disabled={p.scanning} onClick={p.onScan} icon={<Icon name="action.refresh" />}>{wording.config.rescan}</Button>}>
+          <Reveal when={p.error}>{(e) => <div role="alert"><Notice tone="danger">{e()}</Notice></div>}</Reveal>
+          <Show when={rows().length || down().length} fallback={<p class="set-h">{p.view?.scanned ? wording.config.noNodes : wording.config.scanning}</p>}>
+            <div class="nodes" role="table" aria-label={lexicon.sections.nodes}>
+              <div role="row" class="ui-tr is-head"><span role="columnheader">{wording.config.linkColumn}</span><span role="columnheader">{lexicon.entities.node.one}</span><span role="columnheader">VERSION</span><span role="columnheader" class="is-num">PANES</span><span /></div>
+              <For each={connected()}>{(s) => <Row s={s} />}</For>
+              <Show when={offered().length}>
+                <div class="node-grp">{wording.config.detected}</div>
+                <For each={offered()}>{(s) => <Row s={s} />}</For>
+              </Show>
+              <Show when={down().length}>
+                <div class="node-grp">MACHINES NOT REACHABLE</div>
+                <For each={down()}>{(m) => (
+                  <div role="row" class="ui-tr node gone">
+                    <span role="cell"><span class="sw off" aria-hidden="true" /></span>
+                    <span role="cell" class="node-n"><StateIcon state={LINK_STATE.bad} /><span class="nm" title={m.machine}>{m.machine}</span></span>
+                    <span role="cell">—</span>
+                    <span role="cell" class="is-num">—</span>
+                    <span role="cell" class="act"><Show when={armed() !== `machine:${m.machine}`}><Button size="compact" onClick={p.onScan} disabled={p.scanning}>{lexicon.verbs.rescan}</Button></Show><Remove machine={m.machine} at={`machine:${m.machine}`} /></span>
+                    <div role="cell" class="node-why" title={m.error}><Notice tone="warning">{machineErrorOf(m.error)}</Notice></div>
+                  </div>
+                )}</For>
+              </Show>
+            </div>
           </Show>
-          <div class="add">
-            <Button ref={addBtn} variant="primary" onClick={() => setAdding(true)} icon="+">{wording.config.addNode}</Button>
-            <span class="micro">a machine by user, address and port</span>
+          <div class="set-acts">
+            <Button ref={addBtn} variant="primary" onClick={() => setAdding(true)} icon={<Icon name="action.add" />}>{wording.config.addNode}</Button>
+            <span class="set-h">a machine by user, address and port</span>
           </div>
-        </div>
+        </Page>
       </div>
       <Reveal as="window" when={adding()}>
         <AddHostDialog onProbe={p.onProbe} onAdd={p.onAddHost} onClose={closeAdd} />

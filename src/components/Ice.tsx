@@ -3,7 +3,8 @@ import { api } from "../api";
 import { toggledOff, unknownMethod, type IceState } from "../ice";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, NodeSection, Switch } from "../ui";
+import { Badge, Button, NodeSection, Notice, Switch } from "../ui";
+import SetRow from "./SetRow";
 
 /**
  * PREFERENCES › ICE: each connected deck-server's checks of its agents'
@@ -13,7 +14,7 @@ import { Badge, Button, NodeSection, Switch } from "../ui";
 export default function Ice(p: { servers: { id: string; name: string }[] }) {
   return (
     <div class="ice">
-      <For each={p.servers} fallback={<p class="micro">{wording.config.none}</p>}>
+      <For each={p.servers} fallback={<p class="set-h">{wording.config.none}</p>}>
         {(s) => <Node id={s.id} name={s.name} />}
       </For>
     </div>
@@ -39,39 +40,36 @@ function Node(p: { id: string; name: string }) {
   return (
     <NodeSection kind="service" name={p.name} error={error()}>
       <Show when={ice()} fallback={
-        <p class="micro">{state.loading ? "…" : failure() && unknownMethod(failure()!) ? wording.ice.unsupported : wording.ice.unreachable(failure() ?? "")}</p>}>
+        <p class="set-h">{state.loading ? "…" : failure() && unknownMethod(failure()!) ? wording.ice.unsupported : wording.ice.unreachable(failure() ?? "")}</p>}>
         {(v) => (
           <>
-            <div class="chat-defaults notify-set">
-              <span class="lbl">{lexicon.sections.ice}</span>
-              <span class="row-sw">
-                <Switch checked={v().enabled} label={wording.ice.toggle(p.name)} disabled={busy()} onChange={(enabled) => call("deck.guard.set", { enabled })} />
-              </span>
-            </div>
-            <div class={`ice-rules ${v().enabled ? "" : "off"}`}>
+            <SetRow label={lexicon.sections.ice} hint={wording.ice.file(v().file)}>
+              <Switch checked={v().enabled} label={wording.ice.toggle(p.name)} disabled={busy()} onChange={(enabled) => call("deck.guard.set", { enabled })} />
+            </SetRow>
+            <div class="ice-rules">
               <For each={v().rules}>{(r) => (
-                <div class={`ice-rule ${r.on ? "" : "off"}`}>
+                <div class={`ui-tr ice-rule ${r.on && v().enabled ? "" : "off"}`}>
                   <Badge size="compact" tone={r.action === "deny" ? "danger" : "warning"}>{r.action === "deny" ? wording.ice.deny : wording.ice.ask}</Badge>
                   <span class="nm" title={`${r.tools}\n${r.patterns.join("\n")}`}>{r.id}</span>
-                  <span class="micro">{r.reason}</span>
+                  <span class="set-h">{r.reason}</span>
                   <Switch checked={r.on} label={wording.ice.rule(r.id, r.on)} disabled={busy() || !v().enabled} onChange={() => call("deck.guard.set", { off: toggledOff(v().rules, r.id) })} />
                 </div>
               )}</For>
             </div>
-            <For each={v().problems}>{(x) => <div class="err">{x}</div>}</For>
+            <For each={v().problems}>{(x) => <Notice tone="warning">{x}</Notice>}</For>
             <Show when={v().locked.length}>
-              <div class="ice-locked">
-                <span class="lbl">{wording.ice.locked}</span>
+              <p class="set-sec">{wording.ice.locked}</p>
+              <div class="ice-rules">
                 <For each={v().locked}>{(l) => (
-                  <div class="ice-rule">
+                  <div class="ui-tr ice-rule">
+                    <span />
                     <span class="nm">{l.pane_id}</span>
-                    <span class="micro" title={l.reason}>{l.reason}</span>
+                    <span class="set-h" title={l.reason}>{l.reason}</span>
                     <Button size="compact" disabled={busy()} onClick={() => call("deck.guard.unlock", { pane_id: l.pane_id })}>{wording.ice.unlock}</Button>
                   </div>
                 )}</For>
               </div>
             </Show>
-            <p class="micro mono">{wording.ice.file(v().file)}</p>
           </>
         )}
       </Show>

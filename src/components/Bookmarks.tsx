@@ -6,10 +6,12 @@ import { CLOSED_KEEP_MS, paneName, type Bookmark } from "../nav";
 import type { Pane, Tree } from "../api";
 import { chatState, lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, RunMark } from "../ui";
+import { Badge, Icon, RUN_STATE, StateIcon } from "../ui";
+import { spoken, type About, type RunTip } from "./Cells";
 
 /** The bookmarked sessions, above everything else in the sidebar: one click from any other. */
 export default function Bookmarks(p: {
+  tip: RunTip;
   tree?: Tree;
   list: Bookmark[];
   selectedPane: string | null;
@@ -26,11 +28,11 @@ export default function Bookmarks(p: {
   const open = createMemo(() => p.list.map((b) => b.pane).filter((id) => index().panes.has(id)));
   /** Closed ones, until they are restored, removed or too old. */
   const closed = createMemo(() => p.list.filter((b) => b.closed !== undefined && !index().panes.has(b.pane)));
-  const Remove = (q: { id: string; name: string }) => <button class="bm-x" title={wording.nav.unmark} aria-label={`${wording.nav.unmark}: ${q.name}`} onClick={() => p.onRemove(q.id)}>×</button>;
+  const Remove = (q: { id: string; name: string }) => <button class="bm-x" title={wording.nav.unmark} aria-label={`${wording.nav.unmark}: ${q.name}`} onClick={() => p.onRemove(q.id)}><Icon name="action.close" /></button>;
   return (
     <Show when={open().length || closed().length}>
       <nav class="bm" aria-label={wording.nav.bookmarks}>
-        <div class="bm-hd">★ {wording.nav.bookmarks}</div>
+        <div class="bm-hd"><Icon name="nav.bookmark" /> {wording.nav.bookmarks}<span class="cnt">{String(open().length + closed().length).padStart(2, "0")}</span></div>
         <For each={open()}>{(id) => {
           const pane = () => index().panes.get(id);
           const offline = () => p.isOffline?.(serverOf(id)) ?? false;
@@ -42,13 +44,13 @@ export default function Bookmarks(p: {
             const c = chats().get(id);
             return c ? chats().get(c.owner ?? "")?.label ?? whereOf(c).repo : "";
           };
-          const about = () => [name(), from(), p.serverName(serverOf(id)), offline() ? lexicon.states.offline : chatState(state())].filter(Boolean).join(" · ");
+          const about = (): About => ({ name: name(), state: RUN_STATE[state()], word: offline() ? lexicon.states.offline : chatState(state()), lines: [from(), p.serverName(serverOf(id)), pane()?.cwd] });
           return (
-            <div class="bm-line">
-              <button class={`bm-it ${id === p.selectedPane ? "sel" : ""}`} aria-current={id === p.selectedPane ? "true" : undefined}
-                      title={about()} aria-label={about()}
+            <div class="bm-line ui-row" classList={{ sel: id === p.selectedPane }}>
+              <button class="bm-it" aria-current={id === p.selectedPane ? "true" : undefined}
+                      aria-label={spoken(about())} {...p.tip.handlers(about)}
                       onClick={() => p.onSelect(id)} onContextMenu={(e) => { e.preventDefault(); const x = pane(); if (x) p.onMenu(e, x); }}>
-                <RunMark state={state()} />
+                <StateIcon state={RUN_STATE[state()]} />
                 <span class="nm">{name()}</span>
                 <span class="from">{from()}</span>
                 <Show when={offline()}><Badge size="compact">{lexicon.states.offline}</Badge></Show>
@@ -61,9 +63,9 @@ export default function Bookmarks(p: {
           const name = () => b.name ?? lexicon.phrases.unnamed;
           const until = () => new Date(b.closed! + CLOSED_KEEP_MS).toLocaleDateString([], { day: "2-digit", month: "2-digit", year: "numeric" });
           return (
-            <div class="bm-line">
+            <div class="bm-line ui-row">
               <span class="bm-it" style={{ cursor: "default" }} title={[name(), p.serverName(serverOf(b.pane)), lexicon.phrases.closed, wording.nav.closedHint(until())].filter(Boolean).join(" · ")}>
-                <RunMark state="unknown" />
+                <StateIcon state="unknown" />
                 <span class="nm">{name()}</span>
                 <span class="from" />
                 <Badge size="compact">{lexicon.phrases.closed}</Badge>

@@ -28,6 +28,8 @@ export const scenarios = [
   S("time", "nodes", [metric(3)]),
   S("detail", "nodes", [open(0), open(1), open(2), open(3), open(4)]),
   S("period", "nodes", [{ click: ".tm-range" }]),
+  // Weeks instead of days; the last column by the keyboard, its callout turned inwards.
+  S("long", "nodes", [{ click: ".tm-range" }, { fill: ".tm-ask input >> nth=0", value: "2026-02-02" }, { press: "Enter", settle: 800 }, { focus: ".uc-col[tabindex='0']" }, { press: "End" }]),
   S("many", "nodes,many", [group(3)]),
   S("partial", "nodes,partial"),
   S("offline", "nodes,offline,old"),

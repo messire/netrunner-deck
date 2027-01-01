@@ -1,0 +1,20 @@
+/* the page, scrollbars, the frame's grid. */
+/* Type: Oxanium (display: headings, tabs, indicators), Golos Text (reading: messages, body), JetBrains Mono (technical: paths, logs, metadata). */
+/* Every colour, font and themed fill comes from the theme engine (src/theme, docs/theming.md): var(--token), never a literal. */
+/* A family with one weight (Kurale, the Cyrillic beside Shippori Mincho) keeps its own strokes: no smeared bold. */
+:root{font-synthesis-weight:none}
+*{box-sizing:border-box;margin:0;padding:0}
+/* One scrollbar for every scrolling surface: thin, line-coloured thumb, no track, no arrows (WebView2 draws the Windows one otherwise). */
+*{scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+*::-webkit-scrollbar{width:8px;height:8px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border:var(--border-bar) solid transparent;background-clip:padding-box}
+*::-webkit-scrollbar-thumb:hover{background:var(--scrollbar-thumb-hover);background-clip:padding-box}
+*::-webkit-scrollbar-button,*::-webkit-scrollbar-corner{display:none;width:0;height:0;background:transparent}
+html,body,#root{height:100%;background:var(--surface-app);color:var(--text-default);font:var(--size-text)/var(--leading-body) var(--font-text);overflow:hidden;user-select:none}
+body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pattern);background-size:26px 26px;opacity:.55;pointer-events:none}
+.frame{position:relative;height:100%;display:grid;grid-template-rows:var(--bar-title) 1fr var(--bar-keys);grid-template-columns:320px 1fr}
+.micro{font:var(--size-meta) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-meta)}
+.sp{flex:1}
+.r{color:var(--text-success)}.d{color:var(--entity-session)}.m{color:var(--text-muted)}.o{color:var(--text-warning)}.t{color:var(--status-run-recent)}
+.tag{font:var(--size-caption) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-label)}

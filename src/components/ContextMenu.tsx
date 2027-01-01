@@ -1,5 +1,5 @@
 import { For, createSignal, onCleanup, onMount } from "solid-js";
-import { MenuRow, createArmed, cursorAfter, listenOutsidePress, listenWindowKeys } from "../ui";
+import { MenuRow, createArmed, cursorAfter, listenOutsidePress, listenWindowKeys, FoldIcon } from "../ui";
 import Reveal from "./Reveal";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -86,19 +86,19 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
     <MenuRow list="menu" danger={q.item.danger} disabled={q.item.disabled}
       state={!q.inSub && armed() === q.i ? "armed" : (q.inSub ? subAt() : sub()?.at ?? at()) === q.i ? "cursor" : undefined}
       label={!q.inSub && armed() === q.i ? `${lexicon.verbs.confirm}?` : q.item.label}
-      hint={q.item.hint || q.item.items ? <>{q.item.hint ?? ""}{q.item.items ? " ▸" : ""}</> : undefined}
+      hint={q.item.hint || q.item.items ? <>{q.item.hint ? <span>{q.item.hint}</span> : null}{q.item.items ? <FoldIcon open={false} /> : null}</> : undefined}
       onPoint={(row) => { if (q.inSub) setSubAt(-1); else setAt(-1); if (!q.inSub) openSub(q.item, q.i, row); }}
       onPick={(row) => { if (q.inSub) { if (!q.item.disabled) { p.onClose(); q.item.run?.(); } } else if (q.item.items) openSub(q.item, q.i, row); else click(q.item, q.i); }} />
   );
 
   return (
     <>
-      <div class="menu" ref={el} onContextMenu={(e) => e.preventDefault()}>
-        <div class="menu-title">{p.menu.title}</div>
+      <div class="menu ui-pop" ref={el} onContextMenu={(e) => e.preventDefault()}>
+        <div class="ui-pop-t">{p.menu.title}</div>
         <For each={p.menu.items}>{(item, i) => <Row item={item} i={i()} inSub={false} />}</For>
       </div>
       <Reveal as="menu" when={sub()}>{(s) => (
-        <div class="menu sub" ref={(n) => { subEl = n; queueMicrotask(() => place(n, s().x, s().y)); }} onContextMenu={(e) => e.preventDefault()}>
+        <div class="menu sub ui-pop" ref={(n) => { subEl = n; queueMicrotask(() => place(n, s().x, s().y)); }} onContextMenu={(e) => e.preventDefault()}>
           <For each={s().items} fallback={<div class="menu-item off"><span>{wording.menu.noTarget}</span></div>}>{(item, i) => <Row item={item} i={i()} inSub />}</For>
         </div>
       )}</Reveal>

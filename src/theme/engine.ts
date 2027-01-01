@@ -107,6 +107,8 @@ export const theme = engine.resolved;
 export const effectOn = (e: Effect) => engine.motion()[e];
 /** The shown family's QUICKHACKS icons (reactive). */
 export const quickhacksArt = () => registry.quickhacksOf(theme().family);
+/** The shown family's interface icons (reactive). */
+export const iconArt = () => registry.iconsOf(theme().family);
 export const reducedMotion = engine.reducedMotion;
 export const systemDark = engine.systemDark;
 export const onThemeApplied = engine.onThemeApplied;

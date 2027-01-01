@@ -16,7 +16,28 @@ const advice = (id) => [bot(id), { click: ".ba>summary" }, { wait: 600 }];
 /** COMPARE is the first small button of the section, and START the green one of the plan. */
 const plan = { click: ".ba>.ct-row:not(:last-child) .ui-btn" };
 const S = (name, kinds, steps = [], o = {}) => ({ name: `life-${name}`, query: `?constructs=${kinds}`, storage: dock(), steps, ...o });
+/** What a chat started (#239): DAEMONS at work, done and failed. `n`: which of its tabs. */
+const task = (id, description, subagent_type, o = {}) => [{ subtype: "task_started", description, subagent_type, prompt: `${description}.`, ...o.start }, ...(o.tool ? [{ subtype: "task_progress", last_tool_name: o.tool, usage: { total_tokens: 48_200, tool_uses: 12, duration_ms: 61_000 } }] : []), ...(o.end ? [{ subtype: "task_notification", ...o.end }] : [])].map((m) => ({ type: "system", task_id: id, ...m }));
+const DAEMONS = [
+  ...task("t1", "Read how the release notes are made", "Explore", { tool: "Grep" }),
+  ...task("t2", "Сравнить две версии разметки панели ботов и записать, что разошлось по высоте строк", "code-reviewer", { tool: "mcp__browser__take_a_screenshot" }),
+  ...task("t3", "node /home/me/a-folder-with-a-long-name/another-folder-with-a-long-name/scripts/build-every-system.mjs --all", "general-purpose"),
+  ...task("t4", "Count the open questions", "Explore", { end: { status: "completed", summary: "Eleven are open, three of them wait for an answer since Monday.\nThe oldest is from Ann." } }),
+  ...task("t5", "Build for the old system", "general-purpose", { end: { status: "failed", summary: "/home/me/app/build/old/compiler: the compiler for it is gone from the image" } }),
+  ...task("t6", "Watch the log", "Explore", { end: { status: "stopped", summary: "" } }),
+];
+const daemons = (name, n, steps = [], o = {}) => ({ name: `daemons-${name}`, query: "", storage: { "deck.selectedPane": "deck-server/try|w1:p2", "deck.dock": '{"open":null}', "deck.chat.daemons": '{"shown":{"deck-server/try|w1:p2":true},"pinned":true}', ...o },
+  steps: [{ wait: 1500 }, { eval: `${JSON.stringify(DAEMONS)}.forEach((m) => window.__deckSay(m))` }, { wait: 9000 }, ...(n > 1 ? [{ click: `.ag-tab:nth-child(${n})` }] : []), ...steps] });
 export const scenarios = [
+  daemons("working", 1, [{ click: ".ag-main >> nth=1" }]),
+  daemons("done", 2),
+  daemons("failed", 3),
+  daemons("dock", 1, [], dock()),
+  S("unfolded", "life,migration", [{ click: '[data-bot="vps|bot-atlas"] .ct-fold' }]),
+  S("reason", "life", [{ eval: 'window.__deckBots.vps.find((b) => b.id === "bot-4").reason = "The source answered 503 five times in a row: its certificate is out of date, see /srv/log/watcher/errors.log"' }, { wait: 3500 }, { click: '[data-bot="vps|bot-4"] .ct-fold' }]),
+  S("many", "many"),
+  S("none", "0"),
+  S("broken", "broken"),
   S("list", "life,migration"),
   S("decisions", "life", [view(2), fold(1), fold(2)]),
   S("night", "life,night", [view(2)]),

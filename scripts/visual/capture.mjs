@@ -3,7 +3,7 @@
  * Visual-regression capture for the browser stand-in (src/tauri.ts fakes Tauri).
  *
  *   node scripts/visual/capture.mjs --url http://localhost:5301 --out DIR [--dpr 1,1.25] [--only a,b] [--jobs 4] [--scenarios FILE] [--list]
- *     [--appearance '{"lexicon":"standard"}']
+ *     [--appearance '{"lexicon":"standard"}'] [--size 1100x700] [--png]
  *
  * For every scenario (scenarios.mjs) and device pixel ratio it writes
  *   DIR/<scenario>@<dpr>.png          the 1440x900 CSS-px viewport
@@ -17,6 +17,8 @@
  * every infinite one cancelled after each step, a fresh browser context (empty
  * localStorage) per scenario, fonts/network settled before each capture, caret hidden.
  * It only talks to the URL: nothing here reads the served tree's src/.
+ *
+ * --size WxH takes the place of every scenario's window; --png leaves the style dumps out (pictures to look at).
  *
  * --appearance JSON is merged into localStorage `deck.appearance` before the first load of every
  * scenario (after the scenario's own storage), e.g. to capture another lexicon or mode.
@@ -41,6 +43,8 @@ if (!url || !out) {
 const dprs = String(opt("dpr", "1,1.25")).split(",").map(Number).filter((n) => n > 0);
 const only = opt("only") ? new Set(opt("only").split(",").map((s) => s.trim()).filter(Boolean)) : null;
 const jobs = Number(opt("jobs", "4"));
+const [width, height] = String(opt("size", "")).split("x").map(Number);
+const size = width && height ? { width, height } : null;
 // --appearance '{"theme":"plain-fixture","mode":"light","lexicon":"standard"}': merged into the stored
 // look (localStorage deck.appearance) every scenario starts with, e.g. to capture the test fixture.
 // Without it nothing is stored and Deck shows its default (Netrunner Dark), as the baselines do.
@@ -135,7 +139,7 @@ async function captureOne(sc, dpr) {
 async function attemptOne(sc, dpr, last) {
     const started = Date.now();
     const name = `${sc.name}@${dpr}`;
-    const { context, page, ctx, errors } = await newScenarioPage(browser, dpr, sc.size);
+    const { context, page, ctx, errors } = await newScenarioPage(browser, dpr, size ?? sc.size);
     try {
       await loadScenario(page, ctx, sc, { url, appearance, fixedTime: FIXED_TIME });
       for (const [i, step] of (sc.steps ?? []).entries()) {
@@ -147,9 +151,9 @@ async function attemptOne(sc, dpr, last) {
       }
       // A page error (or Vite re-optimising under the page) makes the attempt fail: retried.
       assertNoPageErrors(errors, "after the steps");
-      const styles = await page.evaluate(dumpStyles);
+      const styles = flag("png") ? { elements: [] } : await page.evaluate(dumpStyles);
       styles.scenario = sc.name;
-      writeFileSync(resolve(out, `${name}.styles.json`), JSON.stringify(styles));
+      if (!flag("png")) writeFileSync(resolve(out, `${name}.styles.json`), JSON.stringify(styles));
       // A screenshot can stall under load (it waits for a frame); retry once.
       const shot = () => page.screenshot({ path: resolve(out, `${name}.png`), caret: "hide", animations: "allow", scale: "device", timeout: 15_000 });
       await shot().catch(() => shot());

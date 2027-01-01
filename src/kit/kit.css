@@ -1,0 +1,23 @@
+/* The page of the shared controls (src/kit/Kit.tsx): places them, styles none. Development only. */
+.kit{height:100vh;box-sizing:border-box;overflow:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--panel-gap);align-items:start;padding:var(--panel-inset)}
+.kit-col{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
+.kit-line{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:var(--space-2);margin-bottom:6px}
+.kit-name{color:var(--text-dim);font:var(--size-meta) var(--font-mono)}
+.kit-as{display:contents}
+.kit-narrow{width:150px}
+.kit-wide{width:100%}
+.kit-line .ui-field:not(.kit-wide){width:112px}
+.kit-stack{display:flex;flex-direction:column;gap:var(--space-1);min-width:0;width:100%}
+.kit-rows{display:flex;flex-direction:column;gap:var(--row-tree-gap);margin-bottom:var(--space-2)}
+.kit-cols{grid-template-columns:minmax(0,1fr) 64px 64px 150px}
+.kit-cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kit-quota{display:grid;gap:var(--space-1);margin:var(--space-2) 0}
+.kit-pops{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--space-3);margin-top:var(--space-2)}
+.kit-pop{position:relative;width:220px}
+.kit .ui-notice{margin-bottom:var(--space-1)}
+.kit-two{grid-column:span 2}
+.kit-icons{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:var(--space-2);padding:var(--space-1) 0 var(--space-3)}
+.kit-icons>span{display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--text-accent)}
+.kit-icons small{flex-basis:100%;color:var(--text-dim);font:var(--size-meta) var(--font-mono)}
+.kit-scales{display:flex;gap:var(--space-4);margin-bottom:var(--space-3)}
+.kit-scale{display:flex;align-items:center;gap:6px;margin-bottom:var(--space-1);font:var(--size-meta) var(--font-mono)}

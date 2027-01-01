@@ -6,6 +6,7 @@ import { botsNote, checkError, nodeBuild, nodeNote, nodeOffer, offerNote, postpo
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Button, createArmed } from "../ui";
+import SetRow from "./SetRow";
 
 export interface Updates {
   channel: () => Channel;
@@ -37,12 +38,12 @@ function Row(p: { name: string; build: string; note: string; hint?: string | nul
     <div class={`rig ${p.offer && !busy() ? "pending" : ""}`}>
       <div class="rig-who">
         <span class="nm">{p.name}</span>
-        <span class="micro">{[p.build, p.block, armed() && !busy() && p.effect].filter(Boolean).join(" · ")}</span>
-        <Show when={p.warn}><span class="micro">{p.warn}</span></Show>
-        <For each={p.lines}>{(line) => <span class="micro">{line}</span>}</For>
+        <span class="set-h">{[p.build, p.block, armed() && !busy() && p.effect].filter(Boolean).join(" · ")}</span>
+        <Show when={p.warn}><span class="set-h">{p.warn}</span></Show>
+        <For each={p.lines}>{(line) => <span class="set-h">{line}</span>}</For>
       </div>
       <Show when={busy() || failed() || p.phase?.state === "postponed" || (p.phase?.state === "restored" && !p.offer)} fallback={
-        <Show when={p.offer} fallback={<span class="micro" title={p.hint ?? undefined}>{p.note}</span>}>
+        <Show when={p.offer} fallback={<span class="set-h" title={p.hint ?? undefined}>{p.note}</span>}>
           {(o) => <span class="rig-st warn"><Warn title={lexicon.messages.update.available} />{wording.updates.offer(o().version, o().older)}</span>}
         </Show>}>
         <span class={`rig-st ${p.phase?.state === "postponed" ? "warn" : p.phase?.state ?? ""}`} title={failed() ?? undefined}>
@@ -66,21 +67,20 @@ export default function UpdatesPage(p: { servers: ServerView[]; rigs: Rigs; upda
   const postponed = (id: string) => { const ph = u.phase(id); return ph?.state === "postponed" ? postponedLines(ph.by, (pane) => u.chatName(id, pane)) : []; };
   return (
     <>
-      <div class="chat-defaults">
-        <label for="upd-channel">{wording.updates.channel}</label>
-        <select id="upd-channel" class="asel" value={u.channel()} onChange={(e) => u.setChannel(e.currentTarget.value as Channel)}>
+      <SetRow label={wording.updates.channel} for="upd-channel">
+        <select id="upd-channel" class="ui-field asel" value={u.channel()} onChange={(e) => u.setChannel(e.currentTarget.value as Channel)}>
           <option value="stable">{wording.updates.stable}</option>
           <option value="preview">{wording.updates.preview}</option>
         </select>
-      </div>
-      <p class="micro">{wording.updates.local}</p>
+      </SetRow>
+      <p class="set-sec">{wording.updates.local}</p>
       <div class="rigs">
         <Row name={lexicon.sections.app} build={u.deckBuild} block={u.deckBlock} offer={u.deck().offer} phase={deckPhase()} effect={wording.updates.deckEffect}
           note={u.deck().error ? checkError(u.deck().error!) : u.deck().checked ? wording.updates.current : wording.updates.checking} hint={u.deck().error} onInstall={u.installDeck} />
       </div>
-      <p class="micro">{lexicon.entities.node.many}</p>
+      <p class="set-sec">{lexicon.entities.node.many}</p>
       <div class="rigs">
-        <For each={p.servers} fallback={<p class="micro">{wording.updates.noNodes}</p>}>{(s) => {
+        <For each={p.servers} fallback={<p class="set-h">{wording.updates.noNodes}</p>}>{(s) => {
           const info = () => p.rigs.info(s.id);
           const online = () => s.status.state === "online";
           return (

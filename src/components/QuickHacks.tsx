@@ -8,7 +8,7 @@ import type { Source } from "../sources";
 import ServerSections from "./ServerSections";
 import { DockHead } from "./SideDock";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, ChoiceGroup, Dialog, IconButton, Option, createTip, cursorAfter, digitPick } from "../ui";
+import { Badge, Button, ChoiceGroup, createTip, cursorAfter, Dialog, digitPick, Icon, IconButton, Option, StateIcon } from "../ui";
 
 /**
  * QUICKHACKS — harness entries (skills, commands) pinned as buttons on the
@@ -151,15 +151,15 @@ export default function QuickHacks(p: Props) {
     const facts = () => hackFacts(h, q.src.data?.harness);
     const about = { hack: h, facts };
     return (
-      <div class={`hk ${h.source}`} classList={{ missing: facts().missing }} onContextMenu={(e) => { if (p.onHackMenu) { e.preventDefault(); tip.hide(); p.onHackMenu(e, h, q.shown()); } }}>
+      <div class={`hk ${h.source}${p.view === "icons" ? "" : " ui-row"}`} classList={{ missing: facts().missing }} onContextMenu={(e) => { if (p.onHackMenu) { e.preventDefault(); tip.hide(); p.onHackMenu(e, h, q.shown()); } }}>
         <button class="hk-btn" data-hack={h.id} aria-label={wording.quickhacks.slotName(h.name, sharesName(h, q.shown()) ? facts().source : null, facts().missing)} aria-describedby={tip.describes(about)}
           {...tip.handlers(about)} onClick={() => { tip.hide(); runStart(h, q.src); }}>
           <Show when={p.view !== "text"}><HackIcon icon={h.icon} size={p.view === "icons" ? "tile" : "line"} /></Show>
           <Show when={p.view !== "icons"}><span class="hk-n">/{h.name}</span></Show>
-          <Show when={facts().missing}><b class="hk-miss" aria-hidden="true">!</b></Show>
+          <Show when={facts().missing}><span class="hk-miss"><StateIcon state="warning" /></span></Show>
         </button>
         <Show when={p.view !== "icons"}>
-          <div class="hk-ops"><IconButton size="compact" label="up" title="up" onClick={() => move(h, -1, q.shown())}>▴</IconButton><IconButton size="compact" label="down" title="down" onClick={() => move(h, 1, q.shown())}>▾</IconButton><IconButton variant="danger" size="compact" label={wording.quickhacks.unslotHint} title={wording.quickhacks.unslotHint} onClick={() => remove(h)}>✕</IconButton></div>
+          <div class="hk-ops"><IconButton size="compact" label="up" title="up" onClick={() => move(h, -1, q.shown())}><Icon name="action.up" /></IconButton><IconButton size="compact" label="down" title="down" onClick={() => move(h, 1, q.shown())}><Icon name="action.down" /></IconButton><IconButton variant="danger" size="compact" label={wording.quickhacks.unslotHint} title={wording.quickhacks.unslotHint} onClick={() => remove(h)}><Icon name="action.remove" /></IconButton></div>
         </Show>
       </div>
     );
@@ -181,7 +181,7 @@ export default function QuickHacks(p: Props) {
         <Reveal when={running().size}>
           <div class="hk-runs"><For each={[...running().values()]}>{(t) => <div class="hk-run"><Think size={18} /> {t.text()}</div>}</For></div>
         </Reveal>
-        <div class="dock-foot"><Button size="compact" onClick={addStart} title={wording.quickhacks.addHint} icon="+">{wording.quickhacks.addButton}</Button></div>
+        <div class="dock-foot"><Button size="compact" onClick={addStart} title={wording.quickhacks.addHint} icon={<Icon name="action.add" />}>{wording.quickhacks.addButton}</Button></div>
 
       {tip.view("left", ({ hack, facts }) => <HackTip hack={hack} facts={facts()} />, ".hk-set")}
       <Reveal as="window" when={step()}>{(s) => <StepBox step={s()} onClose={close} />}</Reveal>
@@ -204,7 +204,7 @@ function HackTip(p: { hack: Hack; facts: HackFacts }) {
   return (
     <div class="hk-tip">
       <div class="ht-head"><HackIcon icon={p.hack.icon} size="line" /><b>{p.facts.name}</b><Show when={p.facts.source}><span>{p.facts.source}</span></Show></div>
-      <Show when={p.facts.missing}><p class="ht-miss">! {wording.quickhacks.missing}</p></Show>
+      <Show when={p.facts.missing}><p class="ht-miss"><StateIcon state="warning" /> {wording.quickhacks.missing}</p></Show>
       <Show when={p.facts.description}><p>{p.facts.description}</p></Show>
       <Show when={p.facts.params}><div class="ht-params"><span>{wording.quickhacks.params}</span><code>{p.facts.params}</code></div></Show>
     </div>
@@ -232,13 +232,13 @@ function StepBox(p: { step: Step<unknown>; onClose: () => void }) {
     return true;
   };
   return (
-    <Dialog onClose={() => p.onClose()} size="wide" keyStop="all" onKey={onKey} initialFocus={() => input}
+    <Dialog onClose={() => p.onClose()} size="wide" icon="nav.quickhacks" keyStop="all" onKey={onKey} initialFocus={() => input}
       onEnter={() => { const r = rows()[at()]; if (r) p.step.pick(r.it); }}
-      title={<>▞ {p.step.title}</>} crumb={<For each={p.step.crumb}>{(c) => <span>› {c}</span>}</For>}
-      footer="split" actions={<Button onClick={() => p.onClose()}>CANCEL</Button>}>
-      <input ref={input} class="arc-q wide" placeholder={p.step.search ? "search…" : "digits · ↑↓ · Enter"} value={q()} onInput={(e) => setQ(e.currentTarget.value)} readOnly={!p.step.search} />
+      title={p.step.title} crumb={<For each={p.step.crumb}>{(c) => <span>› {c}</span>}</For>}
+      footer="split" actions={<Button keyName="Esc" onClick={() => p.onClose()}>CANCEL</Button>}>
+      <input ref={input} class="ui-field arc-q wide" placeholder={p.step.search ? "search…" : "digits · ↑↓ · Enter"} value={q()} onInput={(e) => setQ(e.currentTarget.value)} readOnly={!p.step.search} />
       <div class="wiz-list">
-        <Show when={rows().length} fallback={<div class="hk-empty">{p.step.items.length ? "▞ NOTHING MATCHES" : "▞ …"}</div>}>
+        <Show when={rows().length} fallback={<div class="hk-empty">{p.step.items.length ? "NOTHING MATCHES" : "…"}</div>}>
           <For each={rows()}>{(r, i) => (
             <Option mark={i() < 9 ? i() + 1 : ""} label={<>{r.r.label}<Show when={r.r.tag}>{(t) => <Badge size="compact">{t()}</Badge>}</Show></>} hint={r.r.hint}
               state={i() === at() ? "cursor" : undefined} onPoint={() => setAt(i())} onPick={() => p.step.pick(r.it)} />
@@ -253,13 +253,13 @@ function StepBox(p: { step: Step<unknown>; onClose: () => void }) {
 function ArgsBox(p: { hack: Hack; where: string; onRun: (args: string) => void; onClose: () => void }) {
   let input!: HTMLTextAreaElement;
   return (
-    <Dialog onClose={() => p.onClose()} size="wide" keyStop="all" initialFocus={() => input}
+    <Dialog onClose={() => p.onClose()} size="wide" icon="action.play" keyStop="all" initialFocus={() => input}
       onEnter={(e) => { if (e.shiftKey) return false; p.onRun(input.value); }}
-      title={<>▞ {wording.quickhacks.execute(p.hack.name)}</>} crumb={<><span>› {p.where}</span><span>› arguments</span></>} hint={wording.quickhacks.argsNote(p.where)}
-      actions={<><Button onClick={() => p.onClose()}>CANCEL</Button><Button variant="primary" onClick={() => p.onRun(input.value)} icon="▶">{wording.quickhacks.executeButton}</Button></>}>
+      title={wording.quickhacks.execute(p.hack.name)} crumb={<><span>› {p.where}</span><span>› arguments</span></>} hint={wording.quickhacks.argsNote(p.where)}
+      actions={<><Button keyName="Esc" onClick={() => p.onClose()}>CANCEL</Button><Button keyName="Enter" variant="primary" onClick={() => p.onRun(input.value)}>{wording.quickhacks.executeButton}</Button></>}>
       <Show when={p.hack.description}>{(d) => <div class="wiz-desc">{d()}</div>}</Show>
       <div class="wiz-cmd"><span class="sn">/{p.hack.name}</span><Show when={p.hack.argument_hint}>{(a) => <span class="sa">{a()}</span>}</Show></div>
-      <textarea ref={input} class="arc-q wide" rows={3} placeholder={p.hack.argument_hint ?? wording.quickhacks.argsHint} />
+      <textarea ref={input} class="ui-field arc-q wide" rows={3} placeholder={p.hack.argument_hint ?? wording.quickhacks.argsHint} />
     </Dialog>
   );
 }

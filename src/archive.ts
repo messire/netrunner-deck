@@ -28,11 +28,11 @@ export function nameOf(e: ArchiveEntry): { title: string; sub: string } {
  * one, the first prompt of the session while there is not (or when writing
  * failed), and a note while the description is being written.
  */
-export function describe(e: ArchiveEntry): { text: string; state: ArchiveEntry["summary_state"] | "prompt" } {
+export function describe(e: ArchiveEntry): { text: string; /** The sign before it. */ mark?: "queued" | "failed"; state: ArchiveEntry["summary_state"] | "prompt" } {
   if (e.summary_state === "ready" && e.summary) return { text: e.summary, state: "ready" };
   const prompt = e.prompt?.trim();
-  if (e.summary_state === "pending") return { text: prompt ? `${prompt}  ▞ writing…` : "▞ writing the description… (shadow claude -p)", state: "pending" };
-  if (e.summary_state === "failed") return { text: `${prompt ? prompt + "  " : ""}✕ description failed: ${e.summary_error ?? "unknown"}`, state: "failed" };
+  if (e.summary_state === "pending") return { text: prompt ? `${prompt} · writing…` : "writing the description… (shadow claude -p)", mark: "queued", state: "pending" };
+  if (e.summary_state === "failed") return { text: `${prompt ? prompt + " · " : ""}description failed: ${e.summary_error ?? "unknown"}`, mark: "failed", state: "failed" };
   if (prompt) return { text: prompt, state: "prompt" };
   return { text: "no prompt recorded", state: "none" };
 }

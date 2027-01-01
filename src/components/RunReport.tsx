@@ -1,5 +1,5 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, untrack, type JSX } from "solid-js";
-import { Button, IconButton } from "../ui";
+import { Button, FoldIcon, Icon, IconButton, StateIcon } from "../ui";
 import { MOST, MdText } from "./LeftOut";
 import type { createTip } from "../ui";
 import { actionsOf, isLocal, quoteLine, type Report, type ReplyDraft, type ShownReply } from "../reports";
@@ -12,8 +12,8 @@ import { wording } from "../lexicon/copy";
 /** The one tooltip of a chat's headers: a title that does not fit, whole. */
 export type TitleTip = ReturnType<typeof createTip<string>>;
 
-/** `CLAUDE · title`, then the time at the right. A title that is cut shows whole on hover and while its message holds the focus. */
-export function Who(p: { title?: string; when: string; tip: TitleTip; children?: JSX.Element }) {
+/** `CLAUDE  title`, then the time at the right. A title that is cut shows whole on hover and while its message holds the focus. */
+export function Who(p: { title?: string; /** The message hands the task on. */ task?: boolean; when: string; tip: TitleTip; children?: JSX.Element }) {
   let name: HTMLSpanElement | undefined;
   let head: HTMLDivElement | undefined;
   const cut = () => !!name && name.scrollWidth > name.clientWidth;
@@ -27,7 +27,7 @@ export function Who(p: { title?: string; when: string; tip: TitleTip; children?:
   });
   return (
     <div class="who feed" ref={head} {...p.tip.handlers(p.title ?? "", cut)}>
-      <span class="who-n" ref={name}>CLAUDE<Show when={p.title}>{(t) => <> · {t()}</>}</Show></span>
+      <span class="who-n" ref={name}>CLAUDE<Show when={p.title}>{(t) => <span class="who-t"><Show when={p.task} fallback=" · "> <Icon name="nav.tasks" /> </Show>{t()}</span>}</Show></span>
       {p.children}
       <span class="when">{p.when}</span>
     </div>
@@ -49,13 +49,16 @@ export interface RunHandlers {
  */
 export function RunActs(p: { report: Report; name?: string; busy?: "closing" | "restoring"; error?: string; on: RunHandlers }) {
   const can = () => actionsOf(p.report);
-  const stays = () => p.report.state !== "open" || !!p.name || !!p.busy || !!p.error;
+  /** Nobody answered what it asks: its actions are the point of the message. */
+  const asks = () => p.report.type === "blocked" && !p.report.replies?.length;
+  const stays = () => asks() || p.report.state !== "open" || !!p.name || !!p.busy || !!p.error;
   return (
     <div class={`run-acts${stays() ? " stays" : ""}`}>
       <Show when={p.name}>{(n) => <span class="run-name" title={n()}>{n()}</span>}</Show>
+      <span class="run-do">
       <Show when={p.report.state === "closed"} fallback={
-        <Button size="compact" variant="quiet" icon="↩" disabled={!can().reply} aria-label={`${wording.comms.reply}: ${p.report.title}`} title={wording.comms.replyHint(p.report.title)} onClick={() => p.on.onReply()}>{wording.comms.reply}</Button>
-      }><span class="run-closed">✓ {wording.comms.runClosed}</span></Show>
+        <Button size="compact" variant="quiet" icon={<Icon name="action.reply" />} disabled={!can().reply} aria-label={`${wording.comms.reply}: ${p.report.title}`} title={wording.comms.replyHint(p.report.title)} onClick={() => p.on.onReply()}>{wording.comms.reply}</Button>
+      }><span class="run-closed"><StateIcon state="done" /> {wording.comms.runClosed}</span></Show>
       <Show when={p.error}>{(e) => <span class="run-err" title={e()}>{e()}</span>}</Show>
       <span class="sp" />
       <Show when={p.busy}>{(b) => <span class="run-wait">{wording.comms.runBusy[b()]}</span>}</Show>
@@ -66,6 +69,7 @@ export function RunActs(p: { report: Report; name?: string; busy?: "closing" | "
       </>}>
         <Button size="compact" variant="quiet" disabled={!can().restore || !!p.busy} title={can().restore ? wording.comms.restoreRunHint : wording.comms.restoreGone} onClick={() => p.on.onRestore()}>{wording.comms.restoreRun}</Button>
       </Show>
+      </span>
     </div>
   );
 }
@@ -76,7 +80,7 @@ export function Brief(p: { short: Short; full: string; md: (text: string) => str
   return (<>
     <MdText text={open() ? p.full : p.short.text} md={p.md} />
     <Show when={p.short.more}>
-      <div class="report-more"><Button size="compact" variant="quiet" aria-expanded={open()} onClick={() => setOpen(!open())}>{open() ? wording.comms.reportLess : wording.comms.reportMore}</Button></div>
+      <div class="report-more"><Button size="compact" variant="quiet" aria-expanded={open()} icon={<FoldIcon open={open()} />} onClick={() => setOpen(!open())}>{open() ? wording.comms.reportLess : wording.comms.reportMore}</Button></div>
     </Show>
   </>);
 }
@@ -94,9 +98,10 @@ export function ReportCard(p: {
   const enter = untrack(() => p.enter);
   const words = createMemo(() => reportWords(p.report?.text ?? "", p.aside));
   return (
-    <div class={`msg agent report${p.report?.state === "closed" ? " closed" : ""}${enter ? " msg-enter" : ""}`}><div class="bub">
+    <div class={`msg agent report is-${what()}${p.report?.state === "closed" ? " closed" : ""}${enter ? " msg-enter" : ""}`}><div class="bub">
       <Who title={p.report?.title} when={p.when} tip={p.tip}>
-        <Show when={what() === "failed" || what() === "blocked"}><span class={`tag ${what()}`}>{what() === "failed" ? lexicon.states.failed : lexicon.states.inputRequired}</span></Show>
+        <Show when={what() === "failed" || what() === "blocked"}><span class={`tag ${what()}`}><StateIcon state={what() === "failed" ? "failed" : "input"} /> {what() === "failed" ? lexicon.states.failed : lexicon.states.inputRequired}</span></Show>
+        <Show when={what() === "completed"}><span class="tag done" title={lexicon.states.complete}><StateIcon state="done" /></span></Show>
       </Who>
       <Show when={words().full} fallback={<div class="mdtext report-plain">{p.report ? "" : `${p.note.label || p.note.worker}: `}{wording.comms.report[what()]}</div>}>
         <Brief short={words()} full={words().full} md={p.md} />
@@ -114,7 +119,7 @@ export function GivenReplyCard(p: { reply: ShownReply; title: string | undefined
   const said = createMemo(() => splitAttachments(p.reply.text));
   return (
     <div class="msg user given-reply"><div class="bub">
-      <div class="who feed"><span class="who-n" title={p.title}>YOU ↩ {p.title ?? "…"}</span><span class="when">{p.when}</span></div>
+      <div class="who feed"><span class="who-n" title={p.title}>YOU <Icon name="action.reply" /> {p.title ?? "…"}</span><span class="when">{p.when}</span></div>
       <Show when={p.reply.quote}><div class="uquote">{quoteLine(told(p.reply.quote).text)}</div></Show>
       <div class="utext">{p.words(said().text || (said().files.length ? "" : "…"))}</div>
       <SentFiles paths={said().files} />
@@ -137,12 +142,12 @@ export function ReplyBar(p: { draft: ReplyDraft; report: Report | undefined; her
   const size = createMemo(() => (own() && !own()!.raw ? new Blob([p.draft.quote]).size : 0));
   return (
     <div id="chat-reply" class={`chat-editing chat-reply${p.draft.error ? " bad" : ""}`} role="status">
-      <span class="rt">↩ {wording.comms.replyTo} · <b title={to()}>{to() ?? "…"}</b></span>
+      <span class="rt"><Icon name="action.reply" /> {wording.comms.replyTo} · <b title={to()}>{to() ?? "…"}</b></span>
       <Show when={own()}>{(d) => <span class="ra">{authorOf(d().by)} {p.when(d().at)}<Show when={size() >= LONG_QUOTE}> · {sizeLabel(size())}</Show></span>}</Show>
       <span class="rq" title={p.draft.quote.slice(0, 1500)}>{quoteLine(p.draft.quote)}</span>
       <Show when={p.sending}><span class="run-wait">{wording.comms.pending.sending}</span></Show>
       <Show when={own()?.raw && !p.draft.error}><span class="run-wait">{wording.comms.leftOut.loading}</span></Show>
-      <IconButton size="compact" variant="quiet" label={wording.comms.dropReply} title={wording.comms.dropReply} disabled={p.sending} onClick={() => p.onDrop()}>×</IconButton>
+      <IconButton size="compact" variant="quiet" label={wording.comms.dropReply} title={wording.comms.dropReply} disabled={p.sending} onClick={() => p.onDrop()}><Icon name="action.close" /></IconButton>
       <Show when={p.draft.error}>{(e) => <div class="re">{e()}</div>}</Show>
     </div>
   );

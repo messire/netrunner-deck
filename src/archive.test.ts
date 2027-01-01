@@ -22,7 +22,7 @@ suite("archive helpers", () => {
   });
   it("describe: summary when ready, otherwise the first prompt, with the writing/failed note", () => {
     expect(describe(base({ summary_state: "ready", summary: "Чинили X" })).text).toBe("Чинили X");
-    expect(describe(base())).toEqual({ text: "почини мониторинг  ▞ writing…", state: "pending" });
+    expect(describe(base())).toEqual({ text: "почини мониторинг · writing…", mark: "queued", state: "pending" });
     expect(describe(base({ summary_state: "failed", summary_error: "no claude" })).text).toContain("no claude");
     expect(describe(base({ summary_state: "none" }))).toEqual({ text: "почини мониторинг", state: "prompt" });
     expect(describe(base({ summary_state: "none", prompt: null })).state).toBe("none");

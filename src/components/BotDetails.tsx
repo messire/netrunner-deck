@@ -8,7 +8,7 @@ import BotDiff from "./BotDiff";
 import { kept } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, ChoiceGroup, Dialog, IconButton, Notice, Tag, createArmed, type BadgeTone } from "../ui";
+import { Badge, type BadgeTone, Button, ChoiceGroup, createArmed, Dialog, FoldIcon, Icon, IconButton, Notice, StateIcon, Tag } from "../ui";
 
 const Fact = (q: { k: string; v: string | null | undefined }) => <Show when={q.v}><dt>{q.k}</dt><dd>{q.v}</dd></Show>;
 /** Lines of any JSON a source or an agent gave: text only, an address stays text to copy. */
@@ -48,8 +48,8 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
   const mortemIs = () => { const m = mortemSays(); return !m ? w().postmortemHint : m.state === "queued" || m.state === "running" ? w().postmortemAsked : m.state === "nothing_new" ? w().postmortemNothing : m.error ?? w().postmortemHint; };
   const group = () => (lost() ? "unknown" as const : b().state);
   return (
-    <Dialog size="wide" class="ct-box" label={b().name} title={`▞ ${b().name}`} crumb={p.x.node.name} onClose={() => p.onClose()} hint={w().asleep}
-      actions={<><Show when={b().life?.ended && !lost() && can("life")}><Button variant="success" disabled={p.busy} title={w().restoreHint} onClick={() => p.onRestore()}>{w().restore}</Button></Show><Button onClick={() => p.onClose()}>{lexicon.verbs.close}</Button></>}>
+    <Dialog size="wide" class="ct-box" icon="nav.constructs" label={b().name} title={`${b().name}`} crumb={p.x.node.name} onClose={() => p.onClose()} hint={w().asleep}
+      actions={<><Show when={b().life?.ended && !lost() && can("life")}><Button variant="success" disabled={p.busy} title={w().restoreHint} onClick={() => p.onRestore()}>{w().restore}</Button></Show><Button keyName="Esc" onClick={() => p.onClose()}>{lexicon.verbs.close}</Button></>}>
       <Show when={paged()}><ChoiceGroup size="compact" label={w().parts.label} value={part()} onChange={setPart}
         items={parts().map((id) => ({ id, get label() { return id === "tasks" ? w().parts.tasks((b().queue?.active ?? 0) + (b().queue?.queued ?? 0) + (b().queue?.held ?? 0) + (b().queue?.waiting ?? 0)) : w().parts[id]; } }))} /></Show>
       <div class="ct-body">
@@ -195,9 +195,9 @@ export function Runs(p: { runs: ConstructRun[]; skew: number }) {
     <Show when={p.runs.length} fallback={<p class="micro">{w().noHistory}</p>}>
       <ol class="ct-runs"><For each={p.runs}>{(r) => (
         <li classList={{ bad: !r.ok }}>
-          <span class="micro">{new Date(r.at_ms - p.skew).toLocaleString()}</span> <b>{r.ok ? "✓" : "✕"} {w().kinds[r.kind] ?? r.kind}</b>{" "}
+          <span class="micro">{new Date(r.at_ms - p.skew).toLocaleString()}</span> <b><StateIcon state={r.ok ? "done" : "failed"} /> {w().kinds[r.kind] ?? r.kind}</b>{" "}
           <span>{[r.times > 1 ? w().times(r.times) : r.events ? w().events(r.events) : null, r.ai ? `AI ${r.ai}` : null, r.reason, `${Math.max(1, Math.round(r.ms / 100)) / 10} s`].filter(Boolean).join(" · ")}</span>
-          <Show when={r.notes?.length || r.log}><details><summary>{w().log}</summary><pre>{[...(r.notes ?? []), r.log].filter(Boolean).join("\n")}</pre></details></Show>
+          <Show when={r.notes?.length || r.log}><details><summary><FoldIcon open={false} /> {w().log}</summary><pre>{[...(r.notes ?? []), r.log].filter(Boolean).join("\n")}</pre></details></Show>
         </li>
       )}</For></ol>
     </Show>
@@ -228,13 +228,13 @@ function Tasks(p: { node: ConstructNode; bot: string; stamp: string | null; now:
           t.wait ? w().waits(t.wait.what ?? w().something, t.wait.until_ms === null ? null : at(t.wait.until_ms)) : null, t.deadline_ms === null ? null : w().due(at(t.deadline_ms)), t.after.length && !over() ? w().after(t.after.join(", ")) : null, t.resource].filter(Boolean).join(" · ")}</p>
         <Show when={!over() && t.step}>{(s) => <p class="ct-task-r">{s().text}<span class="micro"> · {span(p.now + p.node.skew - s().at_ms)}</span></p>}</Show>
         <Show when={t.error ?? t.result}>{(r) => <p class="ct-task-r" classList={{ bad: !!t.error }}>{r()}</p>}</Show>
-        <Show when={t.attempts.length}><details class="ct-over"><summary>{w().tries(t.attempts.length)}</summary><ul class="ct-lines"><For each={t.attempts}>{(a) => <li>{a.way}<span class="micro"> · {[a.conditions, a.seen].filter(Boolean).join(" · ")}</span></li>}</For></ul></details></Show>
+        <Show when={t.attempts.length}><details class="ct-over"><summary><FoldIcon open={false} /> {w().tries(t.attempts.length)}</summary><ul class="ct-lines"><For each={t.attempts}>{(a) => <li>{a.way}<span class="micro"> · {[a.conditions, a.seen].filter(Boolean).join(" · ")}</span></li>}</For></ul></details></Show>
         <Show when={!over()}>
           <div class="ct-row">
             <Show when={held()}>{(d) => <Button size="compact" variant="caution" onClick={() => p.onDecision(d())}>{wording.constructs.acts.details}</Button>}</Show>
             <Show when={t.state === "paused" || t.state === "failed"} fallback={<Button size="compact" disabled={p.off} onClick={() => set(t, "pause")}>{w().pause}</Button>}><Button size="compact" disabled={p.off} onClick={() => set(t, "resume")}>{t.state === "failed" ? wording.constructs.acts.retry : w().resume}</Button></Show>
             <Button size="compact" variant="danger" disabled={p.off} confirm={`${lexicon.verbs.confirm}?`} armed={arming.is(t.key)} onBlur={arming.confirm().onBlur} onClick={() => arming.press(t.key, () => set(t, "cancel"))}>{w().cancel}</Button>
-            <span class="ct-prio"><IconButton size="compact" variant="quiet" label={w().laterThan} title={w().laterThan} disabled={p.off || t.priority <= 0} onClick={() => set(t, "priority", t.priority - 1)}>−</IconButton><span class="micro">{w().priority(t.priority)}</span><IconButton size="compact" variant="quiet" label={w().sooner} title={w().sooner} disabled={p.off || t.priority >= 9} onClick={() => set(t, "priority", t.priority + 1)}>+</IconButton></span>
+            <span class="ct-prio"><IconButton size="compact" variant="quiet" label={w().laterThan} title={w().laterThan} disabled={p.off || t.priority <= 0} onClick={() => set(t, "priority", t.priority - 1)}><Icon name="action.less" /></IconButton><span class="micro">{w().priority(t.priority)}</span><IconButton size="compact" variant="quiet" label={w().sooner} title={w().sooner} disabled={p.off || t.priority >= 9} onClick={() => set(t, "priority", t.priority + 1)}><Icon name="action.add" /></IconButton></span>
           </div>
         </Show>
       </li>
@@ -245,7 +245,7 @@ function Tasks(p: { node: ConstructNode; bot: string; stamp: string | null; now:
       <Show when={got.state === "errored"}><Notice tone="danger">{plain(got.error)}</Notice></Show>
       <Show when={got.state !== "errored" && got.latest && !got.latest.length}><p class="micro">{w().none}</p></Show>
       <ul class="ct-tasks"><For each={by().open}>{(t) => <Row t={t} />}</For></ul>
-      <Show when={by().over.length}><details class="ct-over"><summary>{w().over(by().over.length)}</summary><ul class="ct-tasks"><For each={by().over}>{(t) => <Row t={t} />}</For></ul></details></Show>
+      <Show when={by().over.length}><details class="ct-over"><summary><FoldIcon open={false} /> {w().over(by().over.length)}</summary><ul class="ct-tasks"><For each={by().over}>{(t) => <Row t={t} />}</For></ul></details></Show>
     </>
   );
 }
@@ -276,7 +276,7 @@ export function Pages(p: { of: ReturnType<typeof createPages<any>>; hint: string
   const s = () => p.of.state();
   return (
     <>
-      <input class="arc-q wide ct-find" type="search" aria-label={p.hint} placeholder={p.hint} value={p.of.query()} onInput={(e) => p.of.type(e.currentTarget.value)} />
+      <input class="ui-field arc-q wide ct-find" type="search" aria-label={p.hint} placeholder={p.hint} value={p.of.query()} onInput={(e) => p.of.type(e.currentTarget.value)} />
       <Show when={s().error}>{(e) => <Notice tone="danger">{e()}</Notice>}</Show>
       {p.children}
       <Show when={s().asked && !s().error && !p.of.rows().length}><p class="micro ct-note">{p.of.query().trim() ? p.nothing : p.none}</p></Show>

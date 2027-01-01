@@ -24,9 +24,9 @@ const SHELL = { "deck.selectedPane": "herdr|w1:p4" };
 
 const openPrefs = { press: "Control+," };
 const prefsSection = (label) => [openPrefs, { click: `.prefs .pnav a:has-text("${label}")` }];
-const runsHead = '.side .plate.sec:has-text("RUNS")';
-const identitiesHead = '.side .plate.sec:has-text("IDENTITIES")';
-const matrixHead = '.side .plate.sec:has-text("ACTIVITY MATRIX")';
+const runsHead = '.side .ui-region-hd:has-text("RUNS")';
+const identitiesHead = '.side .ui-region-hd:has-text("IDENTITIES")';
+const matrixHead = '.side .ui-region-hd:has-text("ACTIVITY MATRIX")';
 const vtab = (label) => `.titlebar .vtab:has-text("${label}")`;
 /** A tree row's context menu (right-click on the row). */
 const treeRow = (label) => `.side .ss:has(.nm:text-is("${label}"))`;
@@ -70,7 +70,11 @@ export const scenarios = [
   { name: "sidebar-servers-xfer", query: "?xfer=1", storage: TERM, steps: [{ scrollIntoView: '.side .row.srv:has-text("BUILD-BOX")' }] },
   { name: "sidebar-hover-row", storage: TERM, steps: [{ hover: treeRow("tests") }] },
   { name: "sidebar-tab-expanded", storage: TERM, steps: [{ click: '.side .ss.split:has-text("REVIEW") button.tg' }] },
-  { name: "sidebar-bookmarks", expect: [".bm-it.sel", ".oc-grid"], query: "?orchestra=states", storage: STATES },
+  { name: "sidebar-identities-no-data", query: "?hotquota=none", storage: CHAT, steps: [{ scrollIntoView: identitiesHead }] },
+  { name: "sidebar-row-tip", expect: ".run-tip", storage: TERM, steps: [{ focus: ".side .ss .rn >> nth=1" }, { press: "Shift+Tab" }, { press: "Tab" }] },
+  { name: "sidebar-cell-tip", expect: ".run-tip", query: "?orchestra=states", storage: STATES, steps: [{ focus: ".oc-frame .cell >> nth=0" }, { press: "ArrowRight" }] },
+  { name: "sidebar-matrix-many", expect: ".cells.is-dense", query: "?orchestra=big", storage: { ...TERM, "deck.runs.view": "orchestrators" }, steps: [{ click: ".oc-chev >> nth=0" }] },
+  { name: "sidebar-bookmarks", expect: [".bm-line.sel", ".oc-frame .cells"], query: "?orchestra=states", storage: STATES },
   { name: "sidebar-bookmarks-focus", expect: ".bm-it:focus-visible", query: "?orchestra=states", storage: STATES, steps: [{ focus: ".bm-it >> nth=1" }, { tab: 2 }] },
   { name: "menu-pane", expect: ".menu", storage: TERM, steps: [{ rightClick: treeRow("tests") }] },
   { name: "menu-workspace", expect: ".menu", storage: TERM, steps: [{ rightClick: ".side .wt-hd:has-text('ATLAS')" }] },
@@ -79,6 +83,7 @@ export const scenarios = [
   { name: "menu-workspace-transfer-sub", expect: ".menu.sub", query: "?xfer=1", storage: TERM, steps: [{ rightClick: `${trialSec} .wt-hd >> nth=0` }, { hover: '.menu >> text="COPY TO"' }] },
   { name: "menu-identity", expect: ".menu", storage: CHAT, steps: [{ scrollIntoView: identitiesHead }, { rightClick: ".side .bio:has-text('SPARE')" }] },
   { name: "menu-server-scope", expect: "#srv-menu, .srv-anchor", storage: TERM, steps: [{ click: vtab("NETRUNNER DECK") }] },
+  { name: "titlebar-sections-menu", expect: ".section-menu", storage: TERM, size: { width: 700, height: 600 }, steps: [{ click: ".vmore" }] },
   { name: "tabbar-hover", storage: TERM, steps: [{ hover: '.tabs .tab:has-text("TESTS")' }] },
 
   // ---- overlays ----------------------------------------------------------
@@ -88,11 +93,11 @@ export const scenarios = [
   { name: "palette-no-match", expect: ".palette", storage: TERM, steps: [{ press: "Control+k" }, { type: "zzzzqqq" }] },
   { name: "accounts-overlay", expect: ".palette", storage: CHAT, steps: [{ press: "F1" }] },
   { name: "dialog-new-tab", expect: ".dlgbox.newtab", storage: TERM, steps: [{ click: '.tabs .tab.add' }] },
-  { name: "dialog-open-repository", expect: ".dlgbox.wiz", storage: TERM, steps: [{ click: '.side .tr-btn.repo:has-text("Open repository")' }] },
-  { name: "dialog-open-repository-typed", expect: ".dlgbox.wiz", storage: TERM, steps: [{ click: '.side .tr-btn.repo:has-text("Open repository")' }, { type: "https://github.com/o/repo.git" }] },
+  { name: "dialog-open-repository", expect: ".dlgbox.wiz", storage: TERM, steps: [{ click: ".side .row.srv .add >> nth=0" }] },
+  { name: "dialog-open-repository-typed", expect: ".dlgbox.wiz", storage: TERM, steps: [{ click: ".side .row.srv .add >> nth=0" }, { type: "https://github.com/o/repo.git" }] },
   { name: "dialog-open-repository-remote", expect: ".dlgbox.wiz", query: "?xfer=1", storage: CHAT, steps: [{ click: '.side .row.srv:has-text("DECK-SERVER") button.add' }] },
   { name: "dialog-open-repository-cloning", expect: ".dlgbox.wiz", query: "?xfer=1", storage: CHAT, steps: [{ click: '.side .row.srv:has-text("DECK-SERVER") button.add' }, { type: "https://github.com/o/repo.git" }, { click: '.dlgbox button:has-text("CLONE")', settle: 1500 }] },
-  { name: "dialog-new-worktree", expect: ".dlgbox.wiz", query: "?xfer=1", storage: TERM, steps: [{ click: `${trialSec} .tr-btn.wt` }] },
+  { name: "dialog-new-worktree", expect: ".dlgbox.wiz", query: "?xfer=1", storage: TERM, steps: [{ click: `${trialSec} .rp-hd .add` }] },
   { name: "dialog-transfer-repo", expect: ".dlgbox.xfer", query: "?xfer=1", storage: TERM, steps: [{ rightClick: `${trialSec} .rp-hd >> nth=0` }, { hover: '.menu >> text="COPY TO"' }, { click: '.menu.sub .menu-item >> nth=0' }] },
   { name: "dialog-rename", expect: ".veil .dlgbox", storage: TERM, steps: [{ rightClick: treeRow("tests") }, { click: '.menu >> text="RENAME"' }] },
   { name: "dialog-transfer-copy", expect: ".dlgbox.xfer", query: "?xfer=1", storage: TERM, steps: [{ rightClick: `${trialSec} .wt-hd >> nth=0` }, { hover: '.menu >> text="COPY TO"' }, { click: '.menu.sub .menu-item >> nth=0' }] },
@@ -114,7 +119,7 @@ export const scenarios = [
 
   // ---- LOADOUT / UPLINK / ARCHIVES ---------------------------------------
   { name: "loadout-catalogue", steps: [{ click: vtab("LOADOUT") }] },
-  { name: "loadout-catalogue-item", steps: [{ click: vtab("LOADOUT") }, { click: '.ss.hf:has-text("deploy")' }] },
+  { name: "loadout-catalogue-item", steps: [{ click: vtab("LOADOUT") }, { click: '.hf:has-text("deploy")' }] },
   { name: "loadout-catalogue-search", steps: [{ click: vtab("LOADOUT") }, { fill: ".arc-q", value: "release" }] },
   { name: "loadout-tag-selected", steps: [{ click: vtab("LOADOUT") }, { click: '.ui-tag:has-text("#ops") >> nth=0' }] },
   { name: "loadout-new-group", expect: ".veil .dlgbox", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("GROUP")' }] },
@@ -122,8 +127,8 @@ export const scenarios = [
   { name: "loadout-sync-xfer", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("SYNC")' }] },
   { name: "loadout-sync-pick-all", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("SYNC")' }, { click: 'button:has-text("SYNC ALL") >> nth=0' }] },
   { name: "loadout-sync-confirm", expect: ".veil .dlgbox", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { click: 'button:has-text("SYNC")' }, { click: 'button:has-text("SYNC ALL") >> nth=0' }, { click: '.arc-head button.v-primary' }] },
-  { name: "loadout-personal-menu", expect: ".menu", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { rightClick: '.ss.hf:has-text("deploy")' }] },
-  { name: "dialog-harness-transfer", expect: ".dlgbox.xfer", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { rightClick: '.ss.hf:has-text("deploy")' }, { hover: '.menu >> text="COPY TO"' }, { click: '.menu.sub .menu-item >> nth=0' }] },
+  { name: "loadout-personal-menu", expect: ".menu", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { rightClick: '.hf:has-text("deploy")' }] },
+  { name: "dialog-harness-transfer", expect: ".dlgbox.xfer", query: "?xfer=1", steps: [{ click: vtab("LOADOUT") }, { rightClick: '.hf:has-text("deploy")' }, { hover: '.menu >> text="COPY TO"' }, { click: '.menu.sub .menu-item >> nth=0' }] },
   { name: "uplink", steps: [{ click: vtab("UPLINK") }] },
   { name: "uplink-hover-row", steps: [{ click: vtab("UPLINK") }, { hover: '.uplink .upd-hd >> nth=0' }] },
   { name: "uplink-filtered-empty", steps: [{ click: vtab("UPLINK") }, { fill: ".arc-q", value: "nothing-matches-this" }] },
@@ -139,7 +144,7 @@ export const scenarios = [
   // ---- DECK CONFIG -------------------------------------------------------
   { name: "prefs-nodes", expect: ".prefs", steps: [openPrefs] },
   { name: "prefs-nodes-xfer", expect: ".prefs", query: "?xfer=1", steps: [openPrefs] },
-  { name: "prefs-nodes-remove-armed", expect: '.prefs button:has-text("REMOVE MACHINE?")', steps: [openPrefs, { click: '.prefs tr.gone button[aria-label^="remove machine"]' }] },
+  { name: "prefs-nodes-remove-armed", expect: '.prefs button:has-text("REMOVE MACHINE?")', steps: [openPrefs, { click: '.prefs .gone button[aria-label^="remove machine"]' }] },
   { name: "prefs-nodes-scanning", expect: ".prefs", steps: [openPrefs, { click: '.prefs button:has-text("RESCAN")', settle: 100 }] },
   { name: "prefs-nodes-hover-establish", expect: ".prefs", steps: [openPrefs, { hover: '.prefs button:has-text("ESTABLISH") >> nth=0' }] },
   { name: "prefs-nodes-offline", expect: ".prefs", query: "?servers=down", steps: [openPrefs] },
@@ -178,5 +183,5 @@ export const scenarios = [
   { name: "focus-visible-gear", storage: TERM, steps: [{ focus: ".titlebar .gear" }, { press: "Shift+Tab" }, { press: "Tab" }] },
   { name: "focus-visible-prefs", expect: ".prefs", steps: [openPrefs, { tab: 3 }] },
   { name: "focus-visible-dialog", storage: TERM, steps: [{ click: '.tabs .tab.add' }, { tab: 2 }] },
-  { name: "focus-visible-sidebar", storage: TERM, steps: [{ focus: '.side .tr-btn.ss-new >> nth=0' }, { press: "Shift+Tab" }, { press: "Tab" }] },
+  { name: "focus-visible-sidebar", storage: TERM, steps: [{ focus: '.side .add.new >> nth=0' }, { press: "Shift+Tab" }, { press: "Tab" }] },
 ];

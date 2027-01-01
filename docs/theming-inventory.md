@@ -321,8 +321,8 @@ box-shadows that the later `.cells b` block overrides. The `.hs-act`
 Kept as they are (fixing them would change the look; listed in
 [theming.md](theming.md#known-look-bugs)): the missing `.ss-st.d` rule, the
 unstyled `.err`, the overridden `.wt{color}`, the dormant `.thinkv`, the
-unreferenced classes (`.zone*`, `.logo`, `.qrow`, …), which now read tokens
-like everything else.
+unreferenced classes (`.zone*`, `.logo`, `.qrow`, …), which read tokens like
+everything else until they were removed (#24, #233).
 
 ## 11. Cross-cutting observations
 
@@ -338,30 +338,49 @@ like everything else.
 
 ## 12. After the review of #18
 
-Renamed, merged or removed (Netrunner Dark computes the same; 0 pixel
-differences):
+Renamed, merged or removed. Up to #25 Netrunner Dark computed the same; the rows
+marked #233 belong to the redesign, which changes every theme on purpose:
 
 | Was | Now | Why |
 | --- | --- | --- |
 | `card-rule`, `card-separator` | removed | read by no rule |
-| `text-on-accent` | `text-on-selected` (on `interactive-selected`), `surface-panel` (as a fill) | ink paired with its own fill; ink never used as a fill |
+| `text-on-accent` | `text-on-selected`, `row-fill-selected`, `surface-panel` | ink paired with its own fill; ink never used as a fill; merged on by #233 |
 | `tab-active-fill`, `view-tab-active-fill` | `accent-highlight`, `accent-brand` | same value, same role (a highlight / brand fill with its ink) |
 | `grip-hover` | `line-frame` | same value; the grip lights the frame line |
-| `tree-row-tab` | `tree-row-line` | same value, same row |
+| `tree-row-tab` | `row-line` | same value, same row; merged on by #233 |
 | `tree-worktree-marker` | `accent-brand` | same value; a brand marker |
-| `create-repo-glow` | `glow-attention` | same value, same glow |
-| `create-session-scan`, `section-scan` | `fx-scan-accent-soft`, `fx-scan-accent` | effect lights, not component colours |
+| `create-repo-glow` | removed | same value, same glow; merged on by #233 |
+| `create-session-scan`, `section-scan` | removed | effect lights, not component colours; merged on by #233 |
 | `daemon-enter-from` (+ `server-row-fill` as its end) | `fx-reveal-sweep` (paint) | one effect fill |
 | `daemon-enter-line` | `glow-accent-soft` | same value; the entering row's glow line |
-| `xterm-bubble-agent-line`, `xterm-bubble-user-line` | `entity-agent`, `entity-user` | the speaker's hue, as in the chat's bars |
+| `xterm-bubble-agent-line`, `xterm-bubble-user-line` | `term-dialogue-agent`, `term-dialogue-user` | the tint of the same lines (since #237) |
 | `diff-same-text`, `diff-file-text`, `code-inline-text` | `text-muted`, `text-label`, `text-accent` | same value, same meaning |
 | `status-run-working-map` | `status-run-working` | same state, same paint |
-| `status-run-working-chat`, `status-run-blocked-map`, `status-run-idle-map`, `status-run-idle-chat`, `status-run-recent-map` | `status-run-working-soft`, `status-run-blocked-emphasis`, `status-run-idle-faint`, `status-run-idle-soft`, `status-run-recent` | named by paint, not screen |
+| `status-run-working-chat`, `status-run-blocked-map`, `status-run-idle-chat`, `status-run-recent-map` | `status-run-working-soft`, `status-run-blocked-emphasis`, `status-run-idle-soft`, `status-run-recent` | named by paint, not screen |
 | `interactive-lighten`, `interactive-darken` | `interactive-hover-mix`, `interactive-press-mix` | a light theme mixes toward dark |
+| `status-run-idle`, `status-run-idle-faint`, `status-run-idle-map` | `status-run-idle-soft` | #234: one sign of a state, one colour |
+| `status-step-ok`, `progress-track` | `success`, `quota-segment-off` | #234: a step's sign is StateIcon, job progress is Scale |
+| `status-step-default`, `status-step-error` | `row-edge`, `danger` | #237: a step is a row, its tone the row's |
+| `chat-compact-fill` | `chat-tool-fill` | #237: a compacted context is a line among the steps |
 | `fx-channel-red`, `fx-channel-cyan`; `fx-slice-hot`, `fx-slice-green`, `fx-slice-cool` | `fx-channel-a`, `fx-channel-b`; `fx-slice-a`, `fx-slice-b`, `fx-slice-c` | hue-neutral |
-| `overlay-scrim-light`, `overlay-scrim-media`; `overlay-selected-chip`; `pane-header-wash` | `overlay-scrim-soft`, `overlay-scrim-strong`; `surface-on-selected`; `overlay-wash-header` | levels and roles by purpose |
-| `quickhack-line`, `quickhack-line-personal`, `quickhack-fill-hover`; `group-drop-fill`; `server-row-fill`, `server-row-line`; `sync-client-fill`; `shadow-server-menu`; `tree-session-fill-hover-archive` | `command-card-line`, `command-card-line-personal`, `command-card-fill-hover`; `drop-target-fill`; `tree-server-fill`, `tree-server-line`; `surface-tint`; `shadow-menu-wide`; `tree-session-fill-hover-flat` | component, not screen |
+| `overlay-scrim-light`, `overlay-scrim-media`; `overlay-selected-chip`; `pane-header-wash` | `overlay-scrim-soft`, `overlay-scrim-strong` | levels and roles by purpose; merged on by #233 |
+| `quickhack-line`, `quickhack-line-personal`, `quickhack-fill-hover`; `group-drop-fill`; `server-row-fill`, `server-row-line`; `sync-client-fill`; `shadow-server-menu`; `tree-session-fill-hover-archive` | `command-card-line`, `command-card-line-personal`, `row-fill-hover`, `drop-target-fill`, `row-fill`, `row-line`, `surface-tint`, `shadow-menu` | component, not screen; merged on by #233 |
 | `text-inactive-identity` | `text-inactive-card` | component, not screen (the name on an inactive account card, `.bio.off .acc`) |
+| `brand-mark`, `brand-mark-gap`, `brand-mark-size`, `card-active-fill`, `card-active-frame`, `card-number-line-inactive`, `connector-height`, `create-account-fill`, `create-account-fill-hover`, `create-account-glow`, `create-account-glow-soft`, `create-account-ink`, `create-account-line`, `create-edge`, `create-repo-fill`, `create-repo-fill-hover`, `create-repo-glow-soft`, `create-repo-ink`, `create-repo-line`, `create-session-fill`, `create-session-fill-hover`, `create-session-glow`, `create-session-ink`, `create-session-line`, `create-side-weight`, `create-worktree-fill`, `create-worktree-fill-hover`, `create-worktree-glow`, `create-worktree-ink`, `create-worktree-line`, `create-worktree-line-hover`, `fx-scan-accent`, `fx-scan-accent-soft`, `glow-accent`, `glow-attention`, `interactive-hover-solid`, `line-connector`, `line-frame-muted`, `logo-fill`, `logo-ink`, `mask-connector`, `mask-control`, `mask-outline`, `mask-plate`, `mask-plate-selected`, `outline-weight`, `overlay-wash-header`, `plate-fill`, `plate-line`, `plate-weight`, `rule-connector`, `rule-connector-width`, `shadow-palette`, `shadow-window`, `size-field-prompt`, `slant-branch`, `slant-name`, `slant-plate`, `slant-row-tab`, `status-active-fill`, `status-active-line`, `surface-on-selected`, `text-on-brand-accent`, `text-on-hover-solid`, `text-on-status-active` | removed | #233: read by no rule since the three levels (docs/ui.md) |
+| `command-card-fill-hover`, `section-fill-hover`, `tree-row-fill-hover`, `tree-session-fill-hover`, `tree-session-fill-hover-flat`, `tree-worktree-fill-hover` | `row-fill-hover` | #233: one row under the pointer |
+| `cut-card`, `cut-menu-wide`, `cut-plate`, `cut-window`, `panel-cut` | `cut-panel` | #233: one cut per level: region, row, control |
+| `cut-chip`, `cut-step` | `cut-row` | #233: one cut per level: region, row, control |
+| `cut-mark` | `cut-control-small` | #233: one cut per level: region, row, control |
+| `frame-bracket`, `frame-corner`, `frame-dash`, `panel-corner`, `panel-rule` | `panel-frame`, `panel-line` | #233: the region is the contour; it carries the one ornament |
+| `interactive-checked` | `choice-fill`, `choice-ink`, `choice-line` | #233: the chosen segment of a joined choice |
+| `interactive-selected`, `tree-fill-selected` | `row-fill-selected` | #233: one selected row for every list; only the chosen run is a plate |
+| `panel-head-pad` | `panel-head-height` | #233: the head has a height, not a padding |
+| `shadow-dropdown`, `shadow-menu-wide` | `shadow-menu` | #233: one shadow for every menu |
+| `surface-card`, `surface-inset`, `surface-name-tab`, `surface-plate`, `surface-plate-firm` | `surface-plate-quiet` | #233: one quiet plate |
+| `surface-field-translucent` | `surface-field` | #233: one field |
+| `tree-repo-bracket`, `tree-repo-line`, `tree-row-line`, `tree-server-line` | `row-line` | #233: a row at rest has no frame of its own |
+| `tree-server-fill`, `tree-worktree-fill` | `row-fill` | #233: a row at rest has no plate of its own |
+| `tree-session-fill-selected` | `run-fill-selected` | #233: the plate of the chosen run |
 
 New roles, each with Netrunner's existing value: `line-field` (fields and
 selects: `line-default`'s value), `text-on-attention` (the NEW badge and the
