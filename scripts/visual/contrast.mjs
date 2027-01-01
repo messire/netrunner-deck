@@ -212,7 +212,7 @@ async function measure(page, ctx, look, width, scene) {
   await page.evaluate(() => document.activeElement?.blur());
   const png = await shoot(page, NO_TEXT);
   put("text", await form.evaluate((e) => window.__contrast.texts(e)), png);
-  put("focus", [{ ...(await form.locator("input").first().evaluate((e) => { e.focus(); return window.__contrast.ring(e.closest("label")); })), key: ".tm-ask input" }], png);
+  put("focus", [{ ...(await form.locator("input").first().evaluate((e) => { e.focus(); return window.__contrast.ring(e); })), key: ".tm-ask input" }], png);
   await runStep(page, ctx, { press: "Escape", wait: 100 });
 }
 

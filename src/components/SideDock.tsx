@@ -22,7 +22,7 @@ function closePanel() {
  * The window's right side (#74): the strip with its tabs, always there, and the open
  * panel at its left. `over`: the panel lies over the chat (no room beside it).
  */
-export default function SideDock(p: { width: number; over: boolean; notes: Record<DockTab, TabNote>; children: (tab: DockTab) => JSX.Element }) {
+export default function SideDock(p: { width: number; over: boolean; /** resizes the open panel */ grip: JSX.Element; notes: Record<DockTab, TabNote>; children: (tab: DockTab) => JSX.Element }) {
   const name = (t: DockTab) => lexicon.sections[t];
   createEffect(() => {
     if (!dock().open) return;
@@ -40,6 +40,7 @@ export default function SideDock(p: { width: number; over: boolean; notes: Recor
       <Show when={dock().open} keyed>{(t) => (
         <section id="dock-panel" class="dock-panel hacks" aria-label={name(t)} style={{ width: `${p.width}px` }} onKeyDown={onKey}><div class="ui-region is-bare dock-region">{p.children(t)}<i class="dock-rest" aria-hidden="true" /></div></section>
       )}</Show>
+      <Show when={dock().open}>{p.grip}</Show>
       <nav class="dock-strip" aria-label={wording.dock.strip}>
         <For each={dockTabs()}>{(t) => (
           <button ref={(el) => (tabs[t] = el)} type="button" class="dock-tab" classList={{ on: dock().open === t }} data-tab={t}

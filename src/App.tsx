@@ -1439,7 +1439,6 @@ export default function App() {
 
   return (
     <div class="frame" style={{ "grid-template-columns": view() === "deck" ? `${sideWidth()}px 1fr ${dockColumn()}px` : `${sideWidth()}px 1fr` }} onContextMenu={noBrowserMenu}>
-      <Show when={view() === "deck" && dock().open}><div class="side-grip right" style={{ right: `${STRIP + hacksWidthRaw() - 3}px` }} onPointerDown={startHacksDrag} onDblClick={() => { setHacksWidthRaw(SIDE_MIN); remember("deck.hacksWidth", null); }} title="drag to resize · double-click resets" /></Show>
       <Show when={view() === "deck"}><div class="side-grip" style={{ left: `${sideWidth() - 3}px` }} onPointerDown={startSideDrag} onDblClick={() => { setSideWidth(SIDE_MIN); remember("deck.sideWidth", null); }} title="drag to resize · double-click resets" /></Show>
       <TitleBar view={view()} onView={setView} counts={{ uplink: unseenUpdates(), archive: archiveClosed() }}
         scope={!connected().length && servers() ? { text: lexicon.empty.activeLinks, bad: true } : connected().length > 1 || shown() !== "all" ? { text: scopeLabel(), bad: scopeBad() } : null}
@@ -1542,7 +1541,7 @@ export default function App() {
         </Show>
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline"><StateIcon state="lost" /> {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
-      <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()), tasks: taskNote(work.nodes()) }}>{(tab) => (
+      <SideDock width={hacksWidthRaw()} grip={<div class="side-grip right" style={{ right: `${STRIP + hacksWidthRaw() - 3}px` }} onPointerDown={startHacksDrag} onDblClick={() => { setHacksWidthRaw(SIDE_MIN); remember("deck.hacksWidth", null); }} title="drag to resize · double-click resets" />} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()), tasks: taskNote(work.nodes()) }}>{(tab) => (
       <Show when={tab !== "tasks"} fallback={<Tasks store={work} asked={askedTask()} onAsked={() => setAskedTask(null)} onItem={showItem} pane={currentPane() ?? undefined} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} />}>
       <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} asked={askedBot()} onAsked={() => setAskedBot(null)} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
         onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks, { action: toConfig() }); }}

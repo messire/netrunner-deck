@@ -2,7 +2,8 @@
 /* sidebar */
 /* Sidebar resize handle on its right edge (rows 2–3 of the frame; the titlebar spans both columns). */
 .side-grip{position:absolute;top:var(--bar-title);bottom:var(--bar-keys);width:6px;cursor:col-resize;z-index:5;touch-action:none}
-.side-grip.right{left:auto}
+/* the dock's own, so that its panel does not lie over half of it and its dialogs lie over all of it */
+.side-grip.right{top:0;bottom:0}
 .side-grip:hover,.side-grip:active,.hgrip:hover,.hgrip:active{background:linear-gradient(90deg,transparent,var(--line-frame),transparent)}
 /* Panel backdrops: anchored to the WINDOW (background-attachment: fixed), so a
    panel resize only reveals more or less of the picture — nothing slides.

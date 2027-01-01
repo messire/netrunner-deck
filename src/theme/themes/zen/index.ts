@@ -426,13 +426,13 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "stroke-heading": strokeOf(strokeHeading, hex["rule-stroke"]),
     "stroke-heading-height": "5px",
     "stroke-active": strokeOf(strokeActive, hex["vermilion-soft"]),
-    "stroke-active-height": "4px",
+    "stroke-active-height": "6px",
     // a short flourish under the current tab and filter, thinning to the right (#55)
-    "stroke-active-width": "58%",
+    "stroke-active-width": "84%",
     "tab-current-fill": "transparent",
     "tab-current-ink": p("vermilion-ink"),
     "view-current-fill": "transparent",
-    "view-current-ink": p("vermilion-ink"),
+    "view-current-ink": p("ink-strong"),
     // the open tool of the right strip: a strip of ink towards its panel
     "dock-current-fill": `${strokeOf(inkEdge, hex["ink-strong"])} left center/4px 100% no-repeat,${a("ink", ".07")}`,
     "dock-current-ink": p("ink-strong"),

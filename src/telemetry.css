@@ -10,8 +10,6 @@
 .tm-range{min-width:158px}
 .tm-ask{position:absolute;top:calc(100% + 6px);right:0;z-index:5;display:flex;align-items:flex-end;gap:12px;padding:10px var(--space-3)}
 .tm-ask label{display:flex;flex-direction:column;gap:5px;font:var(--size-meta) var(--font-mono);color:var(--text-dim);letter-spacing:var(--tracking-meta)}
-/* The field's own contour changes too little in some themes: the ring goes round it and its name */
-.tm-ask label:focus-within{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:4px}
 .tm-fail{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-2)}
 /* The figures of the period before, until the new one has its first answer: the bars fade, the figures step back and stay readable */
 .tm-body{margin-top:var(--space-2);container-type:inline-size}
