@@ -124,7 +124,7 @@ class App:
         s.page.on("pageerror", lambda e: s.log.append(f"pageerror: {e}"[:900]))
         s.page.on("requestfailed", lambda q: s.log.append(f"failed: {q.url} {q.failure}"[:300]))
         for t in range(4):
-            try: s.page.goto(URL, timeout=30000); s.page.wait_for_selector(".titlebar .win", timeout=15000); break
+            try: s.page.goto(URL, timeout=30000); wait_bar(s.page); break
             except Exception as e:
                 print("the page did not come:", str(e)[:200]); print("\n".join(s.log[-20:])); print(s.page.evaluate("[document.readyState, document.documentElement.outerHTML.slice(0, 200), document.body?.innerHTML.slice(0, 900), performance.getEntriesByType('resource').length]")); save()
         for h in others(s.proc.pid): u.ShowWindow(h, 6)
@@ -156,7 +156,7 @@ class App:
     def scene(s, query, storage, theme):
         st = {**storage, "deck.appearance": json.dumps({"v": 1, **theme})}
         s.page.evaluate("(st) => { localStorage.clear(); for (const [k, v] of Object.entries(st)) localStorage.setItem(k, v); }", st)
-        s.page.goto(URL + query); s.page.wait_for_selector(".titlebar .win"); s.page.wait_for_timeout(2500)
+        s.page.goto(URL + query); wait_bar(s.page); time.sleep(2.5)
         s.page.evaluate("() => { addEventListener('mousemove', (e) => { window.__m = [e.clientX, e.clientY]; }, true); window.__d = []; addEventListener('mousedown', (e) => window.__d.push([e.detail, e.target.className?.baseVal ?? e.target.className]), true); }")
     def box(s, sel, n=0):
         return s.page.evaluate("""([sel, n]) => { const e = [...document.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(), v = getComputedStyle(e); return r.width > 4 && v.visibility === 'visible'; })[n]; if (!e) return null;
@@ -181,6 +181,12 @@ def others(pid):
         return True
     u.EnumWindows(C.WINFUNCTYPE(C.c_bool, W.HWND, W.LPARAM)(each), 0); return got
 
+def wait_bar(page, secs=30):
+    """By evaluate: Playwright's own waiting hangs in this window now and then."""
+    end = time.time() + secs
+    while not page.evaluate("document.querySelector('.titlebar .win')?.getBoundingClientRect().width > 0"):
+        if time.time() > end: raise RuntimeError("no title bar")
+        time.sleep(.2)
 # --- checks -------------------------------------------------------------------
 NET, CL, ZEN = {"theme": "netrunner", "mode": "dark"}, {"theme": "classic", "mode": "light"}, {"theme": "zen", "mode": "light"}
 CHAT = {"deck.selectedPane": "deck-server/try|w1:p2", "deck.scope": "deck-server/try"}
@@ -323,7 +329,7 @@ def main():
         for pct in (100, 125):
             how = set_scale(pct); extra = "" if how else f"--force-device-scale-factor={pct / 100}"
             a = App(pw, extra); base = {"scale": pct, "scale_by": how or extra}
-            a.page.wait_for_selector(".titlebar .win", timeout=60000); print("window", a.rect(), a.client(), u.GetDpiForWindow(a.hwnd))
+            wait_bar(a.page); print("window", a.page.evaluate("[document.visibilityState, document.hasFocus()]"), a.rect(), a.client(), u.GetDpiForWindow(a.hwnd))
             try:
                 for css in (1100, 1280):
                     for theme, name in ((NET, "netrunner"), (CL, "classic-light"), (ZEN, "zen-light")):
