@@ -1552,8 +1552,8 @@ await run("role-split", { storage: TERM }, async (t) => {
       selected: cs(".prefs .pnav a.sel", "::after")?.backgroundColor,
       danger: cs(".prefs .ui-btn.v-danger", "::before")?.borderTopColor,
       brand: cs(".vtab.on")?.backgroundColor,
-      // The plate of the chosen run.
-      row: row?.backgroundColor,
+      // The plate of the chosen run; as a framed plate (#259) its fill is a gradient that begins with this colour.
+      row: row?.backgroundImage === "none" ? row.backgroundColor : row?.backgroundImage.split("linear-gradient").at(-1).match(/rgba?\([^)]*\)/)?.[0],
     };
   });
   const NR = { accent: "rgb(103, 224, 227)", selected: "rgb(103, 224, 227)", danger: "rgb(255, 43, 74)", brand: "rgb(255, 43, 74)", row: "rgb(255, 43, 74)" };
