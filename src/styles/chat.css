@@ -13,7 +13,7 @@
 /* Messages sit at the bottom, by the input, until the log fills the pane; new ones push the rest up. */
 /* `contain:size`: the grid gives it its place. Without, the grid also measures it, all messages at the width without a scrollbar and
    again with it, at every key and every frame of a long chat (scripts/visual/chat-send.mjs). */
-.chat-log{contain:size;min-height:0;overflow:auto;padding:var(--space-2) var(--space-3);display:flex;flex-direction:column;gap:var(--space-2);--dim:var(--text-dim)}
+.chat-log{contain:size;min-height:0;overflow:hidden auto;padding:var(--space-2) var(--space-3);display:flex;flex-direction:column;gap:var(--space-2);--dim:var(--text-dim)}
 /* A message never gives way: one that slid in clips (msg-enter), so a full log would squeeze it to its header. */
 .chat-log>*{flex-shrink:0}
 .chat-log>:first-child{margin-top:auto}
@@ -21,7 +21,8 @@
 .msg{display:flex;min-width:0}
 .msg.user{justify-content:flex-end}
 /* As wide as the pane, up to a line one can still read; the user's stay at their side. */
-.msg{--msg-wide:max(80%,min(100% - 24px,820px))}
+/* How wide what the agent's side says may be: messages, steps, questions, faults. */
+.msg,.chat-menu,.chat-fault{--msg-wide:max(80%,min(100% - 24px,820px))}
 .msg .bub{max-width:80%;min-width:0;padding:5px 14px 7px;font-size:var(--size-message);line-height:var(--leading-message-dense);color:var(--text-default);word-break:break-word}
 /* A message, a card that asks: neutral paper, its speaker's edge at one side, the lower right corner cut. The edge and the contour
    (:before) lie apart from the fill (:after), so a theme may draw the edge with a brush (mask-message-rim, a whole mask value). */
@@ -88,7 +89,7 @@
 .tool-io.out{color:var(--text-code-output)}.tool.err .tool-io.out{color:var(--text-danger)}
 .msg.sys{font-size:var(--size-text-small);color:var(--text-muted);padding:2px 4px}.msg.sys .who{display:inline;font-size:var(--size-label-small);color:var(--text-label);margin-right:6px}
 .chat-note{font-size:var(--size-label);color:var(--text-muted);text-align:center;letter-spacing:var(--tracking-label)}.chat-note.err{color:var(--text-danger)}
-.chat-fault{width:max(80%,min(100% - 24px,820px));text-align:left;letter-spacing:0;overflow-wrap:anywhere}
+.chat-fault{width:var(--msg-wide);text-align:left;letter-spacing:0;overflow-wrap:anywhere}
 .turn-foot{display:flex;align-items:center;gap:5px;color:var(--dim);font:var(--size-meta-compact) var(--font-mono);padding:0 1px;margin-bottom:var(--space-2)}
 /* The "working" glyph: the glitching triangle sprite (60 frames, 15 fps, 4 s loop), drawn via background-position steps. */
 .think{position:relative;display:inline-block;width:28px;height:28px;flex:none;vertical-align:middle;background:var(--glyph-working) 0 0/28px auto no-repeat;animation:think 4s steps(60) infinite;filter:drop-shadow(0 0 4px var(--glow-brand))}
@@ -133,18 +134,18 @@
 .think.sm{animation-name:think-sm,tear-base}
 @keyframes tear-base{0%,100%{transform:none}6%,8%{transform:translateX(-1px)}37%,38%{transform:translateX(1px)}71%,73%{transform:translateX(-1px) skewX(-4deg)}9%,39%,74%{transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
-.chat-menu{--pb:var(--chat-question);--pl:var(--chat-question-line);--pf:linear-gradient(var(--chat-question-bg),var(--chat-question-bg)),var(--chat-agent-fill);padding:7px 14px 9px;box-sizing:border-box;max-width:max(80%,min(100% - 24px,820px));display:flex;flex-direction:column;gap:6px}
+.chat-menu{--pb:var(--chat-question);--pl:var(--chat-question-line);--pf:linear-gradient(var(--chat-question-bg),var(--chat-question-bg)),var(--chat-agent-fill);padding:7px 14px 9px;box-sizing:border-box;max-width:var(--msg-wide);display:flex;flex-direction:column;gap:6px}
 .cm-opt+.cm-opt{box-shadow:0 -1px var(--line-divider)}
 .cm-title{color:var(--chat-question);font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);white-space:pre-wrap}
 .cm-title>.ui-state{margin-right:6px}
-.cm-foot{display:flex;align-items:center;gap:10px;font:var(--size-meta) var(--font-mono);color:var(--text-muted);margin-top:2px}
+.cm-foot{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font:var(--size-meta) var(--font-mono);color:var(--text-muted);margin-top:2px}
 .dlgbox.newtab{width:min(560px,92vw)}
 /* Headless Claude: questions as cards (AskCard), the reply being written, model menu. */
 .ask-q{display:flex;flex-direction:column;gap:5px}
 .ask-qt{font:var(--size-message-reading)/var(--leading-field) var(--font-text);color:var(--text-default);margin-bottom:2px}
 .ask-tag{font:var(--weight-strong) var(--size-label-tiny) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-highlight);margin-right:8px}
 .ask-head{font:var(--size-text) var(--font-text);color:var(--text-default)}
-.ask-body{max-height:260px;overflow:auto;margin:0}
+.ask-body{max-height:260px;overflow:auto;margin:0;padding-inline:0}
 .ask-plan{max-height:46vh;overflow:auto;border-left:var(--border-bar) solid var(--line-accent);padding-left:10px}
 .ask-own{background:var(--surface-well-strong);border:var(--border-hairline) solid var(--line-field);color:var(--text-default);font:var(--size-text-dense) var(--font-text);padding:5px 8px;outline:none}
 .ask-own:focus{border-color:var(--focus-field-attention)}
