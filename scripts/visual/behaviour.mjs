@@ -1144,6 +1144,63 @@ const switchCycles = async (t) => {
 await run("switch-cycles", { storage: TERM, init: countLive }, switchCycles);
 await run("switch-cycles-chat", { storage: CHAT, init: countLive }, switchCycles);
 
+// The title bar (#216, #235): the window's buttons and a place to drag by first, sections without room in a menu.
+await runReal("title-sections", { query: "", storage: { ...TERM, "deck.dock": '{"open":null}' }, init: () => {} }, async (t) => {
+  const p = t.page;
+  const look = () => p.evaluate(() => {
+    const bar = document.querySelector(".titlebar"), hit = (el) => { const r = el.getBoundingClientRect(); return r.right <= innerWidth && r.left >= 0 && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); };
+    const tabs = [...bar.querySelectorAll(".vtab:not(.vmore)")];
+    let bare = 0, run = 0;
+    for (let x = 0; x < innerWidth; x++) { run = document.elementFromPoint(x, 20)?.hasAttribute("data-tauri-drag-region") ? run + 1 : 0; bare = Math.max(bare, run); }
+    return {
+      bare, fixed: [...bar.querySelectorAll(".gear, .win button")].every(hit), on: tabs.filter((x) => x.classList.contains("on")).every(hit),
+      shown: tabs.filter((x) => !x.classList.contains("out")).every(hit), out: tabs.filter((x) => x.classList.contains("out")).map((x) => x.querySelector(".vseal").dataset.view),
+      more: !bar.querySelector(".vmore").classList.contains("out"), notes: !bar.querySelector(".vtabs.brief"), focus: document.activeElement?.className ?? "",
+    };
+  });
+  const resize = async (width) => { await p.setViewportSize({ width, height: 700 }); await t.wait(250); };
+  const good = (l) => l.fixed && l.on && l.shown && l.bare >= 50 && l.more === l.out.length > 0;
+  for (const [theme, mode] of [["netrunner", "dark"], ["classic", "light"], ["classic", "dark"], ["zen", "light"], ["zen", "dark"]]) {
+    await appearance(t, ["setThemePreference", theme]); await appearance(t, ["setModePreference", mode]);
+    for (const lexicon of ["netrunner", "standard", "zen"]) {
+      await appearance(t, ["setLexiconPreference", lexicon]);
+      const all = [];
+      for (const w of [1920, 1440, 1280, 1100]) { await resize(w); all.push(await look()); }
+      check(`title bar: ${theme} ${mode}, ${lexicon}: every section, the gear, the window's buttons and room to drag at 1920 to 1100`, all.every((l) => good(l) && !l.out.length), JSON.stringify(all));
+    }
+  }
+  await appearance(t, ["setThemePreference", "netrunner"]); await appearance(t, ["setLexiconPreference", "netrunner"]);
+  await p.click(".vtab:has([data-view=telemetry])");
+  const narrow = [];
+  for (const w of [1000, 900, 800, 700, 600, 500]) { await resize(w); narrow.push(await look()); }
+  const outs = narrow.map((l) => l.out.length);
+  check("title bar: narrower, sections leave from the end, never the active one", narrow.every((l) => good(l) && !l.out.includes("telemetry")) && outs.every((n, i) => !i || n >= outs[i - 1]) && outs.at(-1) > 1 && narrow.some((l) => !l.notes && !l.out.length), JSON.stringify(narrow));
+
+  const rows = () => p.locator(".section-menu [role=menuitem]").count();
+  await p.focus(".vmore"); await p.keyboard.press("Enter"); await p.waitForTimeout(350);
+  const n = await rows(), at = () => p.evaluate(() => [...document.querySelectorAll(".section-menu [role=menuitem]")].indexOf(document.activeElement));
+  const first = await at();
+  await p.keyboard.press("ArrowDown"); const down = await at();
+  await p.keyboard.press("ArrowUp"); await p.keyboard.press("ArrowUp"); const wrap = await at();
+  check("title bar: the menu has every hidden section, the arrows go round", n === outs.at(-1) && first === 0 && down === 1 && wrap === n - 1, JSON.stringify({ n, first, down, wrap }));
+  await p.keyboard.press("Escape"); await t.wait(400);
+  check("title bar: Esc closes the menu, the focus is back on its button", (await t.live(".section-menu")) === 0 && (await t.focusedIn(".vmore")));
+  await p.keyboard.press("ArrowDown"); await t.wait(350); await p.keyboard.press("Enter"); await t.wait(400);
+  const l = await look();
+  check("title bar: Enter opens the section, whose tab stands in the bar with the focus", (await t.live(".section-menu")) === 0 && good(l) && l.out.includes("telemetry") && (await t.focusedIn(".vtab.on")), JSON.stringify(l));
+  await p.click(".vmore"); await t.wait(350); await p.mouse.click(300, 400); await t.wait(400);
+  check("title bar: a press outside closes the menu", (await t.live(".section-menu")) === 0);
+  await p.click(".vmore"); await t.wait(350); await resize(1440);
+  check("title bar: with room again there is no menu and no button", (await t.live(".section-menu")) === 0 && !(await look()).more);
+});
+await runReal("dock-draft", { query: "?tabs=20", storage: { ...CHAT, "deck.dock": '{"open":null}' }, init: () => {} }, async (t) => {
+  const p = t.page, now = () => p.evaluate(() => [document.querySelector(".chat-row textarea")?.value, document.querySelector(".tab.on")?.title]);
+  await p.click(".chat-row textarea"); await p.keyboard.type("half a thought");
+  const was = JSON.stringify(await now()), seen = [];
+  for (const tab of ["quickhacks", "constructs", "constructs"]) { await p.click(`.dock-tab[data-tab=${tab}]`); await t.wait(400); seen.push(JSON.stringify(await now()), await t.live(".dock-tab.on")); }
+  check("dock: opening, changing and folding its panel leaves the run and the draft as they are", was.includes("half a thought") && seen.join() === [was, 1, was, 1, was, 0].join(), JSON.stringify([was, seen]));
+});
+
 // THE TAB STRIP (#105): 30 tabs with long names. In real time and with the browser's own
 // ResizeObserver (the other tests replace it), so a resize loop would show here.
 const watchResize = () => {
@@ -1235,15 +1292,16 @@ await runReal("tab-strip", { query: "?tabs=30", storage: { "deck.selectedPane": 
   check("tab strip: a new width brings the tab back", (await look()).shown);
   await resize(1440);
 
+  // (A name is cut at 236px, so one alone adds little.)
   // What is before the shown tab, and its own type, may grow while the strip keeps its width:
   // only the names and the tab's own size tell.
   const beside = async () => { await t.wait(300); const x = await look(); return { on: x.on, count: x.count, room: x.room, scroll: x.scroll, shown: x.shown }; };
   await wheel(-20000); await p.click(tab(20)); await t.wait(300);
   await wheel(-20000); await resize(1300); await resize(1440); // now at the strip's right edge
   const calm = await beside();
-  await p.evaluate(() => { window.__deckTrial.tabs[2].label += " renamed to something longer"; }); await announce();
+  await p.evaluate(() => { for (const i of [2, 4, 5, 6, 7]) window.__deckTrial.tabs[i].label += " renamed to something longer"; }); await announce();
   const renamed = await beside();
-  check("tab strip: a tab renamed on the left does not push the shown one out", calm.shown && renamed.shown && renamed.room === calm.room && renamed.scroll > calm.scroll + 50, JSON.stringify([calm, renamed]));
+  check("tab strip: tabs renamed on the left do not push the shown one out", calm.shown && renamed.shown && renamed.room === calm.room && renamed.scroll > calm.scroll + 50, JSON.stringify([calm, renamed]));
   await p.evaluate(() => {
     const T = window.__deckTrial, at = { workspace_id: "w1", tab_id: "w1:tleft", focused: false, agent_status: "idle" };
     T.tabs.splice(1, 0, { ...at, number: 2, label: "a tab added on the left", pane_count: 1 });

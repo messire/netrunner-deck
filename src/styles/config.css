@@ -1,18 +1,5 @@
 /* servers and DECK CONFIG, adding nodes and repositories, transfers. */
-/* ---- servers: deck tab scope, server menu, gear, preferences ---- */
-.vtab.deck{gap:8px;white-space:nowrap;flex:none}
-.vtabs{flex:none}
-.vtab.deck.on{pointer-events:auto;cursor:pointer}
-.vtab.deck.on:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-3px}
-.vtab .scope{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-label);padding:1px 6px;border:var(--border-hairline) solid currentColor;text-transform:none}
-/* on the brand-filled active tab the scope is a panel-coloured chip */
-.vtab.on .scope{background:var(--surface-panel);color:var(--text-accent);border-color:var(--surface-panel)}
-.vtab .scope.bad,.vtab.on .scope.bad{color:var(--text-danger)}
-.vtab .car{font-size:var(--size-label-tiny);margin-left:-2px}
-.micro.link{white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
-/* The link label gives way first, so the window buttons stay on screen. */
-.pulse-strip,.gear,.clock,.win{flex:none}
-.micro.link.bad{color:var(--text-danger)}
+/* ---- servers: server menu, preferences ---- */
 .dot{width:8px;height:8px;display:inline-block;transform:rotate(45deg);flex:none;border:var(--border-marker) solid var(--status-link-off);background:transparent;mask:var(--mask-mark) 0 0/100% 100% no-repeat}
 .dot.ok{background:var(--status-link-online);border-color:var(--status-link-online)}
 .dot.wait{border-color:var(--status-link-connecting)}
@@ -20,11 +7,6 @@
 .dot.bad{border-color:var(--status-link-offline)}
 .dot.off{border-color:var(--status-link-off)}
 .dot.off.new{border-color:var(--status-link-new)}
-.gear{position:relative;height:100%;padding:0 12px;background:none;border:0;border-left:var(--border-hairline) solid var(--line-default);color:var(--text-label);font-size:var(--size-glyph);cursor:pointer}
-.gear:hover,.gear:focus-visible{color:var(--text-accent);background:var(--interactive-hover-bg-soft);outline:none}
-.gear .pip{position:absolute;top:9px;right:8px;width:7px;height:7px;transform:rotate(45deg)}
-.gear .pip.bad{background:var(--status-link-degraded)}
-.gear .pip.new{background:var(--status-link-new)}
 .srv-anchor{position:fixed;z-index:45}
 .srv-menu{min-width:320px;max-width:min(460px,92vw)}
 .srv-menu .ui-pop-t{margin:0}
@@ -185,6 +167,3 @@
 .sec-confirm .sp{flex:1}
 .sec-unsaved{color:var(--text-warning)}
 .pnav a{cursor:pointer}
-.keys .build{color:var(--text-muted);opacity:.75}
-/* The build line gives way first; the key hints stay whole. */
-.keys>span,.keys .right>span{flex:none}.keys .right{min-width:0}.keys .right>.build{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}

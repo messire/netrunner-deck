@@ -26,7 +26,7 @@ Sizes as the browser draws them (1440 × 900, 100 %); px, height unless said:
 | What | Netrunner | Classic | Zen | Before #233 |
 | --- | --- | --- | --- | --- |
 | title bar; a section's tab, text | 38; 12 | 38; 12 | 38; 12 | 44; 13 |
-| tab strip; its text | 30; 14 | 30; 14 | 30; 14 | 36; 14 |
+| tab strip; its text | 30; 13 | 30; 13 | 30; 13 | 36; 14 |
 | key bar; its text | 26; 12 | 26; 12 | 26; 12 | 34; 12 |
 | region head; title | 28; 14 | 28; 12 | 28; 15 | 31; 14 (Zen 16) |
 | button; text; side padding | 26; 12; 10 | 26; 12; 10 | 26; 12; 10 | 29; 12.5; 13 |
@@ -78,6 +78,21 @@ buttons of its own is an element with the class `ui-row`, `sel` when selected, `
 `is-success` / `is-error` / `is-run`, `is-own` (it belongs to the chat on screen: its contour), `is-bare`
 (no fill at rest: + NEW RUN); its parts may take `ui-row-n` (the name) and `ui-row-m` (the meta). `.ui-row` is at
 least `row-tree` high and grows with a text of several lines.
+
+## The title bar, the tab strip, the key bar
+
+`TitleBar.tsx`, `TabBar.tsx`, `KeyBar.tsx` (#235, #216). Room in the title bar goes in this order, whatever the lexicon, a node's name or the window:
+
+1. the window's buttons and `--title-grip` of bare bar to drag by, then the gear;
+2. the sections. First their notes go (the scope, the counts), then the last sections, into the menu behind `+2 ▾` (`menuKeys.ts`, as the
+   node menu). The active section never leaves. `titleFit.ts` decides from sizes one `ResizeObserver` reports; what is out keeps its size outside the flow, so an answer never changes the next question;
+3. `.title-info`: the clock, the pulse, the link, the sign. They wrap onto a line that is not shown, the last first: CSS alone.
+
+What is no control in the bar has `data-tauri-drag-region` itself: Tauri looks at the element pressed, not at its parents.
+
+The tab strip scrolls by itself (wheel, arrows, the shown session's tab always in view). Where more tabs are hidden it fades and has an arrow.
+A name is cut at 236px, sooner in a narrow strip; the title has all of it. The key bar names only keys that do something now: F2 while somebody waits, the right click on the deck.
+`dock-current-fill` and `dock-current-ink` are the open tool of the right strip.
 
 ## Table, toolbar
 

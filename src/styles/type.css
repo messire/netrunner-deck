@@ -1,7 +1,7 @@
 /* type roles. */
 /* ---- type roles --------------------------------------------------------------- */
-.vtab,.th,.row .nm,.bio .acc,.bio .tag,.hsec,.dlgt,.chat-blocked,.hvh .nm,.tab{font-family:var(--font-display);font-weight:var(--weight-display)}
-.row .nm,.vtab{font-weight:var(--weight-display)}
+.th,.row .nm,.bio .acc,.bio .tag,.hsec,.dlgt,.chat-blocked,.hvh .nm{font-family:var(--font-display);font-weight:var(--weight-display)}
+.row .nm{font-weight:var(--weight-display)}
 /* reading text */
 .msg .bub,.chat-input textarea,.chat-hl,.mdtext,.hmd,.ss.as .desc,.hdesc,.msg.sys{font-family:var(--font-text)}
 .msg .bub{font-size:var(--size-message-reading);line-height:var(--leading-message)}

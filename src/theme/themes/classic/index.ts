@@ -387,6 +387,9 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "tab-current-ink": p("ink-strong"),
     "view-current-fill": p("bg-0"),
     "view-current-ink": p("ink-strong"),
+    // the open tool of the right strip: the fill of a selection and the blue line towards its panel
+    "dock-current-fill": `linear-gradient(${p("blue")},${p("blue")}) left center/2px 100% no-repeat,${p("blue-soft")}`,
+    "dock-current-ink": p("on-tint-accent"),
     "stroke-active": `linear-gradient(${p("blue")},${p("blue")})`,
     "stroke-active-height": "2px",
     "chat-question-line": a("blue", ".45"),

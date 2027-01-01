@@ -17,7 +17,8 @@ import requestSound from "./assets/sounds/request.mp3";
 import { defaultsParams, loadChatDefaults, newPanes, saveChatDefaults, type ChatDefaults } from "./chatDefaults";
 import { tagId } from "./servers";
 import { belongsTo, homeOf, shownServers, sourceError, sourcesOf } from "./sources";
-import TabBar, { Clock, Pulse } from "./components/TabBar";
+import TitleBar, { type View } from "./components/TitleBar";
+import TabBar from "./components/TabBar";
 import TerminalView from "./components/TerminalView";
 import ChatView from "./components/ChatView";
 import { isHeadlessAgent } from "./agent";
@@ -25,7 +26,7 @@ import SignInCard from "./components/SignInCard";
 import { agentOf, nodes } from "./nodeStore";
 import { NotConfirmed, laneFault, markOfNode, polled, type LaneInfo } from "./node";
 import KeyBar from "./components/KeyBar";
-import { RebootDialog, Warn, type Rigs } from "./components/RigControl";
+import { RebootDialog, type Rigs } from "./components/RigControl";
 import { installOnRig, needsReboot, rebootRig, UpdatePostponed, type RigInfo, type RigPhase } from "./rig";
 import { loadChannel, needsChannel, nodeOffer, saveChannel, type Channel, type DeckUpdate } from "./updates";
 import type { Updates } from "./components/Updates";
@@ -411,7 +412,6 @@ export default function App() {
   // ---- ARCHIVE (cold storage): closed spaces that can be restored ----------
   // HARNESS, UPLINK, ARCHIVE and QUICKHACKS follow the deck tab's scope: the
   // data of each server comes from its own machine (sources.ts).
-  type View = "deck" | "harness" | "archive" | "uplink" | "telemetry";
   const [view, setViewRaw] = createSignal<View>((["harness", "archive", "uplink", "telemetry"] as const).find((v) => v === remembered("deck.view")) ?? "deck");
   const setView = (v: View) => { setViewRaw(v); remember("deck.view", v); };
   /** The servers HARNESS / UPLINK / ARCHIVE / QUICKHACKS show. */
@@ -1382,40 +1382,15 @@ export default function App() {
     <div class="frame" style={{ "grid-template-columns": view() === "deck" ? `${sideWidth()}px 1fr ${dockColumn()}px` : `${sideWidth()}px 1fr` }} onContextMenu={noBrowserMenu}>
       <Show when={view() === "deck" && dock().open}><div class="side-grip right" style={{ right: `${STRIP + hacksWidthRaw() - 3}px` }} onPointerDown={startHacksDrag} onDblClick={() => { setHacksWidthRaw(SIDE_MIN); remember("deck.hacksWidth", null); }} title="drag to resize · double-click resets" /></Show>
       <Show when={view() === "deck"}><div class="side-grip" style={{ left: `${sideWidth() - 3}px` }} onPointerDown={startSideDrag} onDblClick={() => { setSideWidth(SIDE_MIN); remember("deck.sideWidth", null); }} title="drag to resize · double-click resets" /></Show>
-      <header class="titlebar" data-tauri-drag-region>
-        <div class="vtabs">
-          <button ref={deckTab} class={`vtab deck ${view() === "deck" ? "on" : ""}`}
-                  aria-haspopup={view() === "deck" ? "menu" : undefined} aria-expanded={view() === "deck" ? srvMenu() : undefined} aria-controls={srvMenu() ? "srv-menu" : undefined}
-                  title={view() === "deck" ? wording.title.scope : undefined}
-                  onClick={() => (view() === "deck" ? setSrvMenu(!srvMenu()) : setView("deck"))}
-                  onKeyDown={(e) => { if (view() === "deck" && (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ")) { e.preventDefault(); setSrvMenu(true); } }}>
-            <span class="vname"><i class="vseal" data-view="deck" aria-hidden="true" /> {lexicon.sections.app}</span>
-            <Show when={!connected().length && servers()}><span class="scope bad">{lexicon.empty.activeLinks}</span></Show>
-            <Show when={connected().length > 1 || shown() !== "all"}><span class={`scope ${scopeBad() ? "bad" : ""}`}>{scopeLabel()}</span></Show>
-            <Show when={view() === "deck"}><span class="car">▾</span></Show>
-          </button>
-          <button class={`vtab ${view() === "harness" ? "on" : ""}`} onClick={() => setView("harness")} title={wording.title.loadout}><span class="vname"><i class="vseal" data-view="loadout" aria-hidden="true" /> {lexicon.sections.loadout}</span></button>
-          <button class={`vtab ${view() === "uplink" ? "on" : ""}`} onClick={() => setView("uplink")} title={wording.title.uplink}><span class="vname"><i class="vseal" data-view="uplink" aria-hidden="true" /> {lexicon.sections.uplink}{unseenUpdates() ? ` · ${unseenUpdates()}` : ""}</span></button>
-          <button class={`vtab ${view() === "archive" ? "on" : ""}`} onClick={() => setView("archive")} title={wording.title.archives}><span class="vname"><i class="vseal" data-view="archive" aria-hidden="true" /> {lexicon.sections.archives}{archiveClosed() ? ` · ${archiveClosed()}` : ""}</span></button>
-          <button class={`vtab ${view() === "telemetry" ? "on" : ""}`} onClick={() => setView("telemetry")} title={wording.title.telemetry}><span class="vname"><i class="vseal" data-view="telemetry" aria-hidden="true" /> {lexicon.sections.telemetry}</span></button>
-        </div>
-        <span class={`micro link ${linkBad() ? "bad" : ""}`} title={connected().map((s) => `${s.name}: ${errorOf(s.id) ?? s.status.state}${nodeMark(s.id) ? ` · ${nodeMark(s.id)!.title}` : ""}`).join("\n")}>{linkLabel()}</span>
-        <Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>
-        <span class="sp" />
-        <Pulse tree={tree()} />
-        <button class="gear" title={wording.title.config} aria-label={wording.title.configState(anyDown(), offered().some((s) => s.new), rebootPending(), updatePending())} onClick={() => (prefsOpen() ? closePrefs() : openPrefs())}>
-          <span aria-hidden="true">⚙</span>
-          <Show when={rebootPending() || updatePending()}><Warn title={[rebootPending() && wording.title.rebootPending, updatePending() && wording.title.updates].filter(Boolean).join("\n")} /></Show>
-          <Show when={anyDown()}><i class="pip bad" /></Show>
-          <Show when={!anyDown() && offered().some((s) => s.new)}><i class="pip new" /></Show>
-        </button>
-        <Clock />
-        <div class="win">
-          <button onClick={() => win.minimize()}>—</button>
-          <button onClick={() => win.toggleMaximize()}>▢</button>
-          <button onClick={() => win.close()}>✕</button>
-        </div>
-      </header>
+      <TitleBar view={view()} onView={setView} counts={{ uplink: unseenUpdates(), archive: archiveClosed() }}
+        scope={!connected().length && servers() ? { text: lexicon.empty.activeLinks, bad: true } : connected().length > 1 || shown() !== "all" ? { text: scopeLabel(), bad: scopeBad() } : null}
+        scopeOpen={srvMenu()} onScope={setSrvMenu} deckRef={(el) => (deckTab = el)}
+        link={{ text: linkLabel(), bad: linkBad(), title: connected().map((s) => `${s.name}: ${errorOf(s.id) ?? s.status.state}${nodeMark(s.id) ? ` · ${nodeMark(s.id)!.title}` : ""}`).join("\n") }}
+        error={<Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>}
+        tree={tree()} win={win} onGear={() => (prefsOpen() ? closePrefs() : openPrefs())}
+        gear={{ label: wording.title.configState(anyDown(), offered().some((s) => s.new), rebootPending(), updatePending()),
+          warn: [rebootPending() && wording.title.rebootPending, updatePending() && wording.title.updates].filter(Boolean).join("\n"),
+          pip: anyDown() ? "bad" : offered().some((s) => s.new) ? "new" : null }} />
 
       <Show when={view() === "harness"}>
         <HarnessView nodes={catalogNodes()} asked={askedItem()} onAsked={() => setAskedItem(null)} onTask={showTask} sources={harnessSources()} groups={groups()} onGroups={saveGroups} onRefresh={() => refetchHarness()} onPersonalMenu={harnessMenu} machines={syncMachines()} onApplied={harnessApplied} reposOf={(id) => (harnessOf(id) ?? []).filter((r) => !r.personal && r.exists).map((r) => ({ key: r.key, name: r.name, root: r.root }))} />
@@ -1522,7 +1497,7 @@ export default function App() {
       )}</SideDock>
       </Show>
 
-      <KeyBar tree={tree()} selectedPane={currentPane()} account={activeAccount()} waiting={waiting()}
+      <KeyBar tree={tree()} selectedPane={currentPane()} account={activeAccount()} waiting={waiting()} deck={view() === "deck"}
         server={(() => { const id = accountsServer(); const s = connected().find((x) => x.id === id); return s ? { name: s.name, kind: s.kind, version: s.status.version ?? null } : undefined; })()} />
 
       <Reveal as="window" when={moveAsked()}>{(m) => {

@@ -43,7 +43,7 @@ export const NO_BRUSH = {
  
  
   "tab-current-fill": "var(--accent-highlight)", "tab-current-ink": "var(--text-on-highlight)",
-  "view-current-fill": "var(--accent-brand)", "view-current-ink": "var(--text-on-brand)",
+  "view-current-fill": "var(--accent-brand)", "view-current-ink": "var(--text-on-brand)", "dock-current-fill": "var(--accent-brand)", "dock-current-ink": "var(--text-on-brand)",
   "chat-question-line": "var(--chat-question)",
  
   "backdrop-side-place": "left top/33.334vw auto no-repeat fixed", "backdrop-main-place": "center top/cover no-repeat fixed",

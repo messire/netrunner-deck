@@ -3,7 +3,8 @@ import { dotOf, labelOf, type ServerView } from "../servers";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import type { NodeNote } from "./Orchestrators";
-import { cursorAfter, focusSoon, listenOutsidePress } from "../ui";
+import { menuKeys } from "./menuKeys";
+import { focusSoon, listenOutsidePress } from "../ui";
 export { dotOf } from "../servers";
 
 /** What the deck tab shows: every connected server, or one. */
@@ -30,20 +31,10 @@ export default function ServerMenu(p: {
   onClose: () => void;
 }) {
   let box!: HTMLDivElement;
-  const items = () => [...box.querySelectorAll<HTMLElement>("[role^=menuitem]:not([aria-disabled=true])")];
-  const move = (d: number) => {
-    const xs = items();
-    const to = cursorAfter(d > 0 ? "ArrowDown" : "ArrowUp", xs.indexOf(document.activeElement as HTMLElement), xs.length, "wrap");
-    if (to !== null) xs[to]?.focus();
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); p.onClose(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
-  };
+  const keys = menuKeys(() => box, () => p.onClose());
   const [ready, setReady] = createSignal(false);
   onMount(() => {
-    focusSoon(() => box.querySelector<HTMLElement>("[aria-checked=true]") ?? items()[0], { then: () => setReady(true) });
+    focusSoon(() => box.querySelector<HTMLElement>("[aria-checked=true]") ?? keys.items()[0], { then: () => setReady(true) });
     // The DECK tab opened it and toggles it: a press there is not "outside".
     onCleanup(listenOutsidePress(window, (t) => !!t.closest(".srv-menu") || !!t.closest(".vtab.deck"), () => p.onClose()));
   });
@@ -52,7 +43,7 @@ export default function ServerMenu(p: {
   const online = () => p.connected.filter((s) => s.status.state === "online").length;
 
   return (
-    <div ref={box} class="srv-menu ui-pop" id="srv-menu" role="menu" aria-label={lexicon.sections.nodes} onKeyDown={onKey} data-ready={ready()}>
+    <div ref={box} class="srv-menu ui-pop" id="srv-menu" role="menu" aria-label={lexicon.sections.nodes} onKeyDown={keys.onKey} data-ready={ready()}>
       <div class="ui-pop-t">{wording.nodeMenu.show}</div>
       <button class="ui-row" role="menuitemradio" aria-checked={p.scope === "all"} onClick={() => pick(() => p.onScope("all"))}>
         <span class="chk">{p.scope === "all" ? "✓" : ""}</span>

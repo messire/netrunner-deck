@@ -2,9 +2,13 @@
 /* main */
 .main{display:grid;grid-template-rows:var(--bar-tabs) 1fr;overflow:hidden;position:relative;min-width:0;background:linear-gradient(var(--overlay-wash-main),var(--overlay-wash-main)),var(--backdrop-main) var(--backdrop-main-place)}
 .tabs{display:flex;align-items:stretch;border-bottom:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 0 0 100% 0/0 0 var(--rule-bar-width) 0/0 0 calc(var(--rule-bar-width) / 2) 0 stretch;background:var(--surface-tabstrip);padding-left:var(--space-2);overflow:hidden}
-.tab{padding:0 14px;display:flex;align-items:center;gap:8px;color:var(--text-label);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);clip-path:polygon(0 0,calc(100% - var(--slant-tab)) 0,100% 100%,0 100%);margin-right:-4px;white-space:nowrap;cursor:pointer}
 /* slanted on both sides, first one straight at the left */
-.tabs .tab{position:relative;padding:0 12px 0 16px;clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%);margin-right:var(--tab-overlap);background:var(--tab-fill);border:0;line-height:inherit}
+.tabs{--tab-fade:28px;container-type:inline-size}
+.tabs .tab{position:relative;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px 0 16px;margin-right:var(--tab-overlap);border:0;background:var(--tab-fill);color:var(--text-label);cursor:pointer;white-space:nowrap;font:var(--weight-display) var(--size-name)/1 var(--font-display);letter-spacing:var(--tracking-meta);clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
+/* a long name ends in an ellipsis, so the strip shows several, and in a narrow one a whole tab stands between its fading ends; the whole of it is in the title */
+.tab-n{max-width:clamp(110px,45cqw - 90px,236px);overflow:hidden;text-overflow:ellipsis;line-height:var(--leading-field)}
+/* the theme's seal on the run on screen (none, and no room, elsewhere) */
+.tab.on>.tab-seal{width:var(--panel-seal-size);height:var(--panel-seal-size);background:var(--seal-ink);mask:var(--panel-seal-runs) center/100% 100% no-repeat}
 /* + stands after the scrolled list, over its last tab as the tabs lie over each other */
 .tab-list .tab:last-child{margin-right:0}.tabs .tab.add{flex:none;margin:0 0 0 var(--tab-overlap)}
 .tabs .tab:not(.on):hover{background:var(--tab-fill-hover)}
@@ -17,8 +21,7 @@
 .tabs .tab:focus-visible{outline:none}
 .tabs .tab:focus-visible:after{content:"";position:absolute;inset:3px calc(var(--slant-tab) / 2 + 3px);transform:skewX(calc(-1 * atan2(var(--slant-tab),var(--bar-tabs) - 1px)));outline:1px solid var(--focus-ring);pointer-events:none}
 .tabs .tab.on:focus-visible:after{outline-color:var(--tab-current-ink)}
-.tab.on{color:var(--tab-current-ink);background:var(--stroke-active) left bottom/var(--stroke-active-width) var(--stroke-active-height) no-repeat,var(--tab-current-fill)}
-.pulse-strip{display:flex;align-items:center;gap:12px;padding:0 16px;font:var(--size-figure) var(--font-mono);white-space:nowrap;border-right:var(--border-hairline) solid var(--line-default);height:100%}
+.tabs .tab.on{color:var(--tab-current-ink);background:var(--stroke-active) left bottom/var(--stroke-active-width) var(--stroke-active-height) no-repeat,var(--tab-current-fill)}
 /* AFTER LIFE: permanent faint RGB fringe; Glitch.tsx drives bursts of torn slices, channel split and scanline noise */
 .glitch{color:var(--text-heading);font-weight:var(--weight-heavy);letter-spacing:var(--tracking-label);position:relative;display:inline-block;isolation:isolate}
 .glitch .g-base{display:inline-block;text-shadow:var(--fx-title-fringe)}

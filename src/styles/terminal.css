@@ -17,9 +17,15 @@
 .empty{display:grid;place-items:center;color:var(--text-muted);letter-spacing:var(--tracking-display)}
 .offline{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);max-width:70%;overflow-wrap:anywhere;border:var(--border-hairline) solid var(--danger);color:var(--text-danger);background:var(--surface-banner-danger);padding:6px 14px;font:var(--size-code) var(--font-mono);letter-spacing:var(--tracking-label);line-height:1.2}
 /* key bar */
-.keys{grid-column:1/-1;display:flex;align-items:center;gap:18px;padding:0 var(--space-3);border-top:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 100% 0 0 0/var(--rule-bar-width) 0 0 0/calc(var(--rule-bar-width) / 2) 0 0 0 stretch;background:var(--surface-chrome);font-size:var(--size-label);letter-spacing:var(--tracking-label);color:var(--text-default);white-space:nowrap}
-.keys b{display:inline-block;min-width:18px;text-align:center;border:var(--border-hairline) solid var(--line-accent);color:var(--text-accent);font:var(--weight-strong) var(--size-meta)/var(--leading-body) var(--font-mono);padding:0 4px;margin-right:6px}
-.keys .right{margin-left:auto;display:flex;gap:18px;font:var(--size-code) var(--font-mono);color:var(--text-muted)}
+.keys{grid-column:1/-1;display:flex;align-items:center;gap:var(--space-4);min-width:0;padding:0 var(--space-2);border-top:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 100% 0 0 0/var(--rule-bar-width) 0 0 0/calc(var(--rule-bar-width) / 2) 0 0 0 stretch;background:var(--surface-chrome);font-size:var(--size-label);letter-spacing:var(--tracking-label);color:var(--text-default);white-space:nowrap;overflow:hidden}
+/* a key and what it does, one group */
+.keys .key{flex:none;display:flex;align-items:center;gap:6px}
+.keys kbd{min-width:18px;height:18px;padding:0 4px;text-align:center;border:var(--border-hairline) solid var(--key-line);color:var(--text-accent);font:var(--weight-strong) var(--size-meta-compact)/var(--leading-field) var(--font-mono)}
+.keys .key.o{color:var(--text-warning)}
+/* what gives way first: where the run stands, then the end of the build line; the keys stay whole */
+.keys .right{flex:1 1 0;min-width:0;display:flex;justify-content:flex-end;gap:var(--space-4);font:var(--size-meta) var(--font-mono);color:var(--text-muted)}
+.keys .right>*{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.keys .where{flex:0 1000 auto}.keys .who{flex:0 0 auto;max-width:160px}.keys .build{flex:0 1 auto}
 /* dialogue frames drawn under the text by xterm decorations */
 .xterm .xterm-decoration-container{overflow:visible}
 /* xterm's DOM renderer paints decorations (z 6) above the row text; the rows
