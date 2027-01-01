@@ -244,6 +244,13 @@ export function textsOf(c: SyncContent | undefined): Record<string, string> {
 
 export type DiffLine = { t: "same" | "add" | "del"; s: string };
 
+/** The same difference with other words: `a` and `b` line for line as they may be shown (#251). A line that differs only in what is hidden still differs. */
+export function relined(lines: DiffLine[], a: string, b: string): DiffLine[] {
+  const x = a === "" ? [] : a.split("\n"), y = b === "" ? [] : b.split("\n");
+  let i = 0, j = 0;
+  return lines.map((l) => { const s = l.t === "del" ? x[i] : y[j]; if (l.t !== "add") i++; if (l.t !== "del") j++; return { t: l.t, s: s ?? "" }; });
+}
+
 /** Pure. Line diff of `a` → `b` (LCS; long files fall back to whole-block replace). */
 export function diffLines(a: string, b: string): DiffLine[] {
   const x = a === "" ? [] : a.split("\n");

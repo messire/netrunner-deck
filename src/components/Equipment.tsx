@@ -1,6 +1,6 @@
 import { For, Show, createMemo, type JSX } from "solid-js";
 import type { HarnessItem, HarnessRepo } from "../api";
-import { equipment, kindLabel, untagged, type KindGroup } from "../harness";
+import { aboutOf, equipment, kindLabel, untagged, type KindGroup } from "../harness";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, FoldIcon, Icon, Tag } from "../ui";
 
@@ -52,12 +52,12 @@ export default function Equipment(p: {
   };
   // The name is the button, as large as the row; the tags stand over it, so each is aimed at by itself.
   const Item = (q: { it: HarnessItem }) => (
-    <div class="hf ui-row" classList={{ sel: p.isPicked(q.it), "has-about": !!q.it.description }} data-path={q.it.path}
-      title={`${q.it.name}${q.it.description ? ` — ${q.it.description}` : ""}\n${q.it.path}`} onContextMenu={(e) => menu(e, q.it)}>
+    <div class="hf ui-row" classList={{ sel: p.isPicked(q.it), "has-about": !!aboutOf(q.it) }} data-path={q.it.path}
+      title={`${q.it.name}${aboutOf(q.it) ? ` — ${aboutOf(q.it)}` : ""}\n${q.it.path}`} onContextMenu={(e) => menu(e, q.it)}>
       <button type="button" class="hf-open" aria-current={p.isPicked(q.it) ? "true" : undefined} onClick={() => p.onPick(q.it)}>{q.it.name}</button>
       <Show when={q.it.local}><Badge size="compact">LOCAL</Badge></Show>
       <Show when={q.it.tags.length}><span class="hf-tags"><For each={q.it.tags}>{(t) => <Tag selected={p.tags.has(t)} title={`#${t}`} onClick={() => p.onTag(t)}>#{t}</Tag>}</For></span></Show>
-      <Show when={q.it.description}>{(d) => <span class="hdesc">{d()}</span>}</Show>
+      <Show when={aboutOf(q.it)}>{(d) => <span class="hdesc">{d()}</span>}</Show>
       <span class="hf-when">{when(q.it.mtime_ms)}</span>
       <span class="hf-size">{kb(q.it.size)}</span>
     </div>

@@ -3,7 +3,8 @@ import Reveal from "./Reveal";
 import PromptBox from "./PromptBox";
 import { md } from "../markdown";
 import { api, type HarnessItem, type HarnessRepo, type RepoGroup } from "../api";
-import { hideSecrets, kindLabel, matchHarness, sectionHarness, splitFrontmatter, tagCounts } from "../harness";
+import { kindLabel, matchHarness, sectionHarness, splitFrontmatter, tagCounts } from "../harness";
+import { hideInFile } from "../harness-mask";
 import Equipment, { kb, when } from "./Equipment";
 import { groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup } from "../archive-tree";
 import type { Source } from "../sources";
@@ -104,7 +105,6 @@ export default function HarnessView(p: Props) {
   const [text] = createResource(() => current() ?? null, (c) => api.harnessRead(c.server, c.item.path));
   /** Empty after a failure: reading a failed resource throws, and that would take the whole window down. */
   const got = () => (text.error ? "" : text() ?? "");
-  const isJson = () => /\.json[c5]?$/i.test(item()?.path ?? "");
   const isMd = () => /\.md$/i.test(item()?.path ?? "");
 
   // CLASSIFY in flight per repo key; `deck://harness` ends it and triggers a rescan.
@@ -217,7 +217,8 @@ export default function HarnessView(p: Props) {
     window.addEventListener("pointerup", up);
   };
   const resetSplit = () => { setListWidth(null); try { localStorage.removeItem(LIST_KEY); } catch { /* storage unavailable */ } };
-  const doc = createMemo(() => (isMd() ? splitFrontmatter(got()) : { fields: [], body: isJson() ? hideSecrets(got()) : got() }));
+  // Hidden before anything is drawn from it (#251): the page never holds the file's own text.
+  const doc = createMemo(() => { const text = hideInFile(item()?.path ?? "", got()); return isMd() ? splitFrontmatter(text) : { fields: [], body: text }; });
   const ext = (path: string) => /\.([A-Za-z0-9]+)$/.exec(path)?.[1].toUpperCase() ?? "FILE";
 
   return (

@@ -137,8 +137,26 @@ chosen area's equipment (`Equipment.tsx`), the file. `equipment()` in `harness.t
 set up over the area's plate, what it can do under it; two columns, or one under another where one is much longer. The line from a heading
 to the plate means "these files are its". A search or a tag puts a board of every area that matches there, its plate one line. Under 1200px
 of the screen's own width (`@container lo`) the groups are a list and the file opens in the board's place; its first button leads back to
-the row. `.lo-hd` is the heading of a group, here and in LOADOUT SYNC. A JSON file is shown through `hideSecrets()`. Much data, long names,
+the row. `.lo-hd` is the heading of a group, here and in LOADOUT SYNC. Much data, long names,
 empty and lost nodes: `?loadout=many|long|empty|none|down|secrets` (`src/standin-loadout.ts`).
+
+### LOADOUT: what is hidden in a file
+
+What LOADOUT draws of a file goes through `hideInFile()` (`src/harness-mask.ts`, #251) first: the preview, the difference in SYNC
+(a line that differs in a secret alone still counts as different), descriptions in the list, in tips and in the search. The page never
+holds the text as it was read, so a copy from the preview has no secret either. Files, CLASSIFY, COPY TO, MOVE TO and SYNC work on
+the text itself.
+
+Hidden, in JSON (strict, with comments, or cut short), YAML and front matter, TOML, INI, `.env`, scripts, and the code blocks and the
+prose of Markdown: every value of `env`, `environment`, `headers`, `http_headers` and of an `.env` file; the value of a name that says
+it is a secret (`token`, `secret`, `password`, `credential`, `authorization`, `cookie`, `api_key`, `private_key`, `…_pat`, `…_key` and so on),
+also as an assignment, a header, a flag with its argument, a key of a URL's query; the login in a URL and after `-u`; `Bearer …` and
+`Basic …`; a private key in PEM; tokens of a known form (`sk-`, `ghp_`, `glpat-`, `xox…`, `AKIA…`, JWT). A reference (`${NAME}`,
+`$NAME`, `<your token>`) and a limit (`max_tokens: 4096`) stay.
+
+Not hidden, and nothing here says that a file is clean: a secret under a name that does not say so, outside those blocks; one told in a
+sentence of prose or in a table; one that a script builds or encodes; names of files and the values that a program reads elsewhere. The other
+screens (terminal, chat, role and lesson texts, QUICKHACKS' tips) do not pass through it. A name that only sounds like a secret loses its value.
 
 ## The kit's page
 

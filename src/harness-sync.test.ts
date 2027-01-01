@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionsOf, bulkPick, elsewhereOf, nextAction, baseAfter, comparedBefore, expectedOf, clientUse, pairRepos, scopeRows, skipChange, diffLines, filterRows, foldDiff, groupRows, planOf, textsOf, type SyncRow } from "./harness-sync";
+import { actionsOf, bulkPick, elsewhereOf, nextAction, baseAfter, comparedBefore, expectedOf, clientUse, pairRepos, scopeRows, skipChange, diffLines, relined, filterRows, foldDiff, groupRows, planOf, textsOf, type SyncRow } from "./harness-sync";
 
 const row = (id: string, status: SyncRow["status"], action: SyncRow["action"], here: string | null, there: string | null): SyncRow => {
   const [kind, name] = [id.split("/")[0], id.slice(id.indexOf("/") + 1)];
@@ -107,5 +107,14 @@ describe("harness sync", () => {
       "skill/pr": { id: "@team:skill/PR", scope: "team", name: "PR", same: false },
       "skill/x": { id: "skill/old-name", scope: "", name: "old-name", same: true },
     });
+  });
+});
+
+describe("relined (#251)", () => {
+  it("the same difference in the words that may be shown, line for line", () => {
+    const a = "x\nK=1\ny\nz", b = "x\nK=2\nw\nz\nn";
+    const m = (s: string) => s.replace(/K=\d/, "K=*");
+    expect(relined(diffLines(a, b), m(a), m(b)).map((l) => l.t[0] + l.s)).toEqual(["sx", "dK=*", "dy", "aK=*", "aw", "sz", "an"]);
+    expect(relined(diffLines("", "K=1"), "", "K=*")).toEqual([{ t: "add", s: "K=*" }]);
   });
 });

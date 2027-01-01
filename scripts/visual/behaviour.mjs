@@ -787,6 +787,15 @@ await run("loadout-equipment", { query: "?loadout=many,secrets" }, async (t) => 
   await t.page.click('.eq .hf-open:text-is("settings.json")'); await t.settle();
   const shown = await text(".hview .hraw");
   check("... a settings file is shown without its secrets", shown.includes("DEMO_TOKEN") && !/demo-value/.test(shown), shown);
+  // Nowhere in the page (#251): text, titles, labels, data, hidden nodes, what is copied.
+  const leak = () => t.page.evaluate(() => { const at = document.body.innerHTML.search(/demo-value/); return at < 0 ? "" : document.body.innerHTML.slice(at - 80, at + 40); });
+  const copied = () => t.page.evaluate(() => { getSelection().selectAllChildren(document.querySelector(".hview")); const s = String(getSelection()); getSelection().removeAllRanges(); return s; });
+  check("... and no part of the page holds one", !(await leak()) && !/demo-value/.test(await copied()), await leak());
+  await t.page.click('.eq .hf-open:text-is("deploy")'); await t.settle();
+  const said = await copied();
+  check("... nor of a Markdown file: front matter, prose, links, code; the rest is read", !(await leak()) && /Run the release pipeline/.test(said) && /REGION/.test(said) && /tracker/.test(said), (await leak()) || said);
+  await t.page.fill(".arc-head .arc-q", "demo-value"); await t.settle();
+  check("... and a search does not find one", (await t.live(".eq")) === 0);
   await t.page.fill(".arc-head .arc-q", "review"); await t.settle();
   check("... a search shows every area that matches", (await t.live(".eq")) > 10, String(await t.live(".eq")));
   await t.page.fill(".arc-head .arc-q", ""); await t.settle();
@@ -804,6 +813,17 @@ await run("loadout-equipment", { query: "?loadout=many,secrets" }, async (t) => 
   await t.page.keyboard.press("Enter"); await t.settle();
   check("... from a search the way back names the file's area and node, and returns to that row", /personal · deck-server/i.test(label) && (await t.page.evaluate(() => document.activeElement.closest(".eq")?.dataset.area)) === home, label);
   await t.page.fill(".arc-head .arc-q", ""); await t.settle();
+});
+
+// SYNC shows the same files (#251): a difference in a secret alone is a difference, its value is not shown; what is sent is whole.
+await run("loadout-sync-secrets", { query: "?loadout=secrets&xfer=1", size: { width: 1440, height: 900 } }, async (t) => {
+  await t.page.click(".titlebar .vtab:nth-of-type(2)"); await t.settle(); await t.page.click(".hs-mode button >> nth=1"); await t.settle();
+  await t.page.locator(".hs-row .hs-open").first().click(); await t.settle();
+  const diff = await t.page.locator(".hs-diff").allInnerTexts(), html = await t.page.evaluate(() => document.body.innerHTML);
+  check("sync: the difference of a secret is told without the secret", !/demo-value/.test(html) && /- export API_TOKEN=•+\n[^]*\+ export API_TOKEN=•+/.test(diff.join("\n")), diff.join("\n"));
+  await t.page.locator(".hsync .hs-do .v-primary").click(); await t.settle(); await t.page.locator(".dlgbox .v-primary").click(); await t.settle(1500);
+  const sent = await t.page.evaluate(() => Object.values(window.__deckPut ?? {}).flatMap((o) => Object.values(o?.files ?? {})).map(atob).join("\n"));
+  check("... and what is sent is the file itself", /export API_TOKEN=demo-value-(here|there)/.test(sent) && !sent.includes("•"), sent.slice(0, 200));
 });
 
 // ARCHIVES: a run is shown whole by the pointer and by the keyboard, one at a time; an action in the row does not choose it.

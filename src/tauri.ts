@@ -628,7 +628,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
             u.release = u.channel === "preview" ? "9.10.0-preview.1" : "9.9.9"; u.until = Date.now() + 3000; u.started = u.until;
             return { started_ms: before };
           }
-          case "deck.harness.sync.put": { const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }); if (args.server === "deck-server/try") rig.changed = Date.now(); return { written: Object.keys(p.objects as object), objects: [] }; }
+          case "deck.harness.sync.put": { (window as any).__deckPut = p.objects; const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }); if (args.server === "deck-server/try") rig.changed = Date.now(); return { written: Object.keys(p.objects as object), objects: [] }; }
           case "deck.harness.sync.record": return { last_sync_ms: Date.now() };
           case "deck.harness.sync.render": return { written: [], removed: [], skipped: [] };
           case "deck.secrets.read": {
@@ -674,7 +674,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
             for (const id of p.ids as string[]) p.skip ? kept.add(id) : kept.delete(id);
             return { skipped: [...kept] };
           }
-          case "deck.harness.sync.get": return { objects: Object.fromEntries((p.ids as string[]).map((id) => [id, { json: { from: args.server } }])) };
+          case "deck.harness.sync.get": return { objects: Object.fromEntries((p.ids as string[]).map((id) => [id, loadScene?.parts(String(args.server)) ?? { json: { from: args.server } }])) };
           case "deck.transfer.remove.start": return { job: job("remove") };
           case "deck.transfer.conflicts": return { existing: ((p.items as string[]) ?? []).filter((i) => i === "CLAUDE.md") };
           case "deck.transfer.finish": case "deck.transfer.cancel": return {};

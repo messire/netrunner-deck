@@ -2,9 +2,10 @@ import { For, Show, createMemo, createResource, createSignal, createEffect, on, 
 import Reveal from "./Reveal";
 import { api } from "../api";
 import {
-  CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, comparedBefore, expectedOf, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
+  CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, comparedBefore, expectedOf, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, relined, scopeRows, skipChange, textsOf,
   type Elsewhere, type Expected, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
 } from "../harness-sync";
+import { hideInFile, hideInLine } from "../harness-mask";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, Dialog, FoldIcon, Icon, IconButton, Notice, Outcome, RegionTitle, Tag } from "../ui";
@@ -137,10 +138,12 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     // Old → new: from the side that kept the base to the side that changed.
     const r = row();
     const flip = r?.status === "there" || r?.status === "newthere" || r?.status === "delhere";
+    // What an MCP server or a hook is made of comes as JSON without a file.
+    const path = (n: string) => (n === "json" ? "x.json" : n);
     return names.map((n) => {
       const a = flip ? b.left[n] ?? "" : b.right[n] ?? "";
       const z = flip ? b.right[n] ?? "" : b.left[n] ?? "";
-      return { name: n, lines: foldDiff(diffLines(a, z)) };
+      return { name: n, lines: foldDiff(relined(diffLines(a, z), hideInFile(path(n), a, true), hideInFile(path(n), z, true))) };
     });
   });
 
@@ -232,7 +235,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     const remembered = () => act() === "none" && !picked()[q.r.id] && !!got()?.skipped.includes(q.r.id);
     return (
         <div class="hs-row ui-row" classList={{ sel: sel() === q.r.id, "is-skip": q.r.status !== "same" && act() === "none" }} onClick={() => setSel(q.r.id)} onDblClick={() => flip()} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
-          title={`${q.r.name}${q.r.description ? ` — ${q.r.description}` : ""}${also() ? `\n${alsoText(also()!)}` : ""}${remembered() ? "\nSKIP remembered for these two machines" : ""}`}>
+          title={`${q.r.name}${q.r.description ? ` — ${hideInLine(q.r.description)}` : ""}${also() ? `\n${alsoText(also()!)}` : ""}${remembered() ? "\nSKIP remembered for these two machines" : ""}`}>
           <Pill s={q.r.status} />
           <span class="hs-who"><button type="button" class="hs-open" aria-current={sel() === q.r.id ? "true" : undefined}>{q.r.name}</button><Show when={also()}>{(e) => <span class="hs-also" classList={{ same: e().same }}>{alsoText(e())}</span>}</Show></span>
           <Clients r={q.r} />
@@ -355,7 +358,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                 <div class="hvh">
                   <div class="hvh-l">
                     <div class="hvh-t"><span class="nm">{r().name}</span><span class="hvh-k">{kindTitle(r().kind)}</span><Pill s={r().status} /></div>
-                    <div class="hvh-p">{r().scope ? `${got()?.repos.find((x) => x.key === r().scope)?.name ?? r().scope} · ` : ""}{r().description ?? r().id}</div>
+                    <div class="hvh-p">{r().scope ? `${got()?.repos.find((x) => x.key === r().scope)?.name ?? r().scope} · ` : ""}{hideInLine(r().description ?? r().id)}</div>
                   </div>
                 </div>
                 <div class="hs-tri" style={{ "--c": STATUS[r().status].color }}>
