@@ -12,7 +12,7 @@ import {
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, FoldIcon, Icon, InlineEdit, QuotaBar, QuotaEnso, RegionHead, RUN_STATE, RunMark, ServerSection } from "../ui";
-import { effectOn, tokenValue } from "../theme/engine";
+import { effectOn, tokenValue, treePlates } from "../theme/engine";
 import type { StateName } from "../theme/icons";
 import Orchestrators, { AddButton, ServerMark, type MainRetry, type NodeNote, type OrchestraSection } from "./Orchestrators";
 import Bookmarks from "./Bookmarks";
@@ -207,7 +207,18 @@ export default function Sidebar(p: Props) {
   createEffect(() => { if (!effectOn("pulse")) { badgePulse?.cancel(); badgePulse = undefined; } });
   const modeHint = (m: TreeMode) => wording.sidebar.modeHint[m];
   /** Repository / worktree toggle: the section arrow (▶ closed, turned ▼ for everything), a diamond for active only. */
-  const ModeIcon = (q: { m: TreeMode }) => <Show when={q.m === "active"} fallback={<FoldIcon open={q.m === "all"} />}><Icon name="nav.filter" /></Show>;
+  const ModeIcon = (q: { m: TreeMode }) => (
+    <Show when={!plates()} fallback={<i class="tp-arr" classList={{ on: q.m !== "closed", part: q.m === "active" }} />}>
+      <Show when={q.m === "active"} fallback={<FoldIcon open={q.m === "all"} />}><Icon name="nav.filter" /></Show>
+    </Show>
+  );
+  /** REPOSITORIES as framed plates, where the family draws them (#259, src/styles/tree-plates.css): the same rows with more to see on each. */
+  const plates = () => !!treePlates();
+  const kindTag = (k: string | null) => (!k ? "SH" : /claude/i.test(k) ? "CC" : k.slice(0, 2).toUpperCase());
+  /** The line under a list that makes one more; the + on its head stays for a folded one. */
+  const NewRepo = (q: { hint: string; onClick: () => void }) => (
+    <button type="button" class="tr-btn repo" title={q.hint} onClick={() => q.onClick()}><span class="ln" /><span class="acc" /><span class="tab">+ Open repository</span><span class="ln" /></button>
+  );
   const seen = (n: Node | SessionNode) => mode() !== "active" || isActive(n);
   /** A node's own mode; without one it follows its parent (a repository) or SESSIONS. */
   const baseMode = (): TreeMode => (mode() === "active" ? "active" : "all");
@@ -269,6 +280,7 @@ export default function Sidebar(p: Props) {
              onContextMenu={(e) => { e.preventDefault(); q.level === "tab" ? p.onTabMenu(e, q.tab) : p.onPaneMenu(e, q.s.pane); }}>
           <button type="button" class={`nm rn ${shell() ? "sh" : ""}`} aria-label={spoken(about())} aria-current={q.s.id === p.selectedPane ? "true" : undefined} {...tip.handlers(about)}>{name()}</button>
           <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => p.onSplit(q.s.id))}><Icon name="action.add" /></button>
+          <Show when={plates()}><span class="kd" aria-hidden="true">{kindTag(q.s.agentKind)}</span></Show>
         </div>
         <span class="ss-st" title={word()}><RunMark state={mark()} pulse={q.s.status === "blocked"} /></span>
       </div>
@@ -310,8 +322,9 @@ export default function Sidebar(p: Props) {
         <div class={`wt-hd ui-row ${m() === "closed" && contains(q.s, p.selectedPane) ? "sel" : ""}`}
              onClick={(e) => selectSpace(q.s, m(), e)} onContextMenu={(e) => { e.preventDefault(); p.onWorkspaceMenu(e, q.s.workspace); }}>
           <span class="wt-tab">
-            <span class="wt-mk" classList={{ on: isActive(q.s) }}><Icon name={q.s.linked ? "nav.branch" : "nav.folder"} /></span>
+            <span class="wt-mk" classList={{ on: isActive(q.s) }}><Show when={!plates()}><Icon name={q.s.linked ? "nav.branch" : "nav.folder"} /></Show></span>
             <button type="button" class="nm rn" aria-label={spoken(about())} {...tip.handlers(about)}>{about().name}</button>
+            <Show when={plates() && (q.s.root ? "ROOT" : q.s.linked && "⎇")}>{(is) => <Badge size="compact">{is()}</Badge>}</Show>
           </span>
           <Show when={gitOf(q.s)}>{(g) => (
             <>
@@ -328,6 +341,7 @@ export default function Sidebar(p: Props) {
           <div class="wt-body">
             <Rows each={q.s.tabs}>{(t) => <Reveal when={shows(m(), t())}><TabRow t={t()} m={m()} /></Reveal>}</Rows>
             <Reveal when={m() === "active" && !isActive(q.s)}><div class="micro wt-none">{wording.sidebar.none}</div></Reveal>
+            <Show when={plates()}><button type="button" class="tr-btn ss-new" title={wording.sidebar.newRunHint} onClick={() => p.onNewTab(q.s.id)}><span class="nl">{wording.sidebar.newRun}</span></button></Show>
           </div>
         </Reveal>
       </div>
@@ -340,6 +354,7 @@ export default function Sidebar(p: Props) {
       <div class="rp">
         <div class={`rp-hd ui-row ${m() === "closed" && contains(q.r, p.selectedPane) ? "sel" : ""}`} title={modeHint(m())}
              onClick={(e) => cycleNode(q.r.id, m(), e)} onContextMenu={(e) => { e.preventDefault(); p.onRepoMenu?.(e, q.r); }}>
+          <Show when={plates()}><i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" /></Show>
           <span class="nm">{q.r.label}</span>
           <span class="cnt">{q.r.spaces.length}·{q.r.agents}</span>
           <AddButton label="New worktree" hint="new worktree in this repo (worktree.create)" onClick={() => newWorktree(q.r)} />
@@ -348,6 +363,7 @@ export default function Sidebar(p: Props) {
         <Reveal when={m() !== "closed"}>
           <div class="rp-body">
             <Rows each={q.r.spaces}>{(s) => <Reveal when={shows(m(), s())}><SpaceRow s={s()} repo={q.r} /></Reveal>}</Rows>
+            <Show when={plates()}><button type="button" class="tr-btn wt" title="new worktree in this repo (worktree.create)" onClick={() => newWorktree(q.r)}><span class="tab">+ New worktree</span><span class="ln" /></button></Show>
           </div>
         </Reveal>
       </div>
@@ -417,11 +433,11 @@ export default function Sidebar(p: Props) {
           </div>
         </Show>
         <div id="rv-panel-repositories" role={orchestras().length ? "tabpanel" : undefined} aria-labelledby={orchestras().length ? "rv-tab-repositories" : undefined}
-             class="rv-repos" hidden={shownView() !== "repositories"}>
+             class="rv-repos" classList={{ "is-plates": plates() }} style={treePlates()} hidden={shownView() !== "repositories"}>
         <Reveal when={mode() === "active" && !roots().some(isActive)}><div class="row micro">{wording.sidebar.none}</div></Reveal>
         <Show when={(p.sections?.length ?? 0) > 1} fallback={
           <div class="tree"><Roots roots={roots()} />
-            <button class="tr-btn repo ui-row is-bare" title="open a repository (new space)" onClick={() => p.onNewRepo()}>+ Open repository</button>
+            <Show when={plates()} fallback={<button class="tr-btn repo ui-row is-bare" title="open a repository (new space)" onClick={() => p.onNewRepo()}>+ Open repository</button>}><NewRepo hint="open a repository (new space)" onClick={() => p.onNewRepo()} /></Show>
           </div>}>
           <div class="tree">
             <For each={p.sections?.map((s) => s.id)}>{(id) => {
@@ -438,11 +454,13 @@ export default function Sidebar(p: Props) {
                   </>} count={panes()}>
                   <Roots roots={secRoots()} />
                   <Show when={!secRoots().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
+                  <Show when={plates() && !sec().error}><NewRepo hint={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)} /></Show>
                 </ServerSection>
               );
             }}</For>
           </div>
         </Show>
+        <Show when={plates()}><div class="tree-lg" aria-hidden="true"><span class="y">REPO</span><span class="g">WORKTREE</span><span class="d">{lexicon.entities.run.one}</span><span class="sh">SHELL</span></div></Show>
         </div>
       </Show>
       </Show>

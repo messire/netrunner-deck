@@ -316,6 +316,21 @@ export interface ThemeVariant {
   motion: MotionPolicy;
 }
 
+/**
+ * A run tree of framed plates (REPOSITORIES, src/styles/tree-plates.css): what a family that draws one
+ * gives it, as `--tree-<name>` on the tree alone. Colours at rest, pointed at, chosen; cuts and slants.
+ */
+export const TREE_PLATE_VARS = [
+  "plate", "plate-firm", "connector", "chosen",
+  "server-line", "server-fill", "server-hover", "server-tab",
+  "repo-line", "repo-bracket", "worktree-fill", "worktree-hover", "run-hover", "run-chosen",
+  "new-run-line", "new-run-fill", "new-run-hover", "new-run-glow",
+  "new-worktree-line", "new-worktree-fill", "new-worktree-hover", "new-worktree-glow", "new-worktree-run",
+  "new-repo-line", "new-repo-fill", "new-repo-hover", "new-repo-glow", "new-repo-glow-soft", "scan",
+  "cut-card", "cut-run", "slant", "tracking", "tracking-wide",
+] as const;
+export type TreePlates = Record<(typeof TREE_PLATE_VARS)[number], string>;
+
 export interface ThemeFamily {
   /** Stable id, stored in preferences: never rename. */
   id: string;
@@ -332,6 +347,8 @@ export interface ThemeFamily {
   quickhacks?: QuickhackArt;
   /** Its hand for the interface's icons (#234), the same in both modes. A family without one shows the default family's. */
   icons?: IconArt;
+  /** Draws REPOSITORIES as framed plates with its own brackets, connectors and create lines (#259). Without it: quiet rows. */
+  tree?: TreePlates;
   /** A family may lack a mode; it is then not offered for that mode. */
   variants: Partial<Record<ColorMode, ThemeVariant>>;
 }

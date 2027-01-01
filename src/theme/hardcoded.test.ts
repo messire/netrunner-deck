@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { TOKEN_NAMES } from "./contract";
+import { TOKEN_NAMES, TREE_PLATE_VARS } from "./contract";
 
 /** Named CSS colours (CSS Color 4) — a value word that is one of these is a literal. */
 const NAMED = new Set(("aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen").split(" "));
@@ -260,7 +260,7 @@ const css = read(/\.css$/);
  */
 const SKIP = /^theme\/(?:themes|fixtures)\/|\.test\.|\.d\.ts$|^tauri\.ts$|^lexicon\//;
 const ts = Object.fromEntries(Object.entries(read(/\.tsx?$/)).filter(([f]) => !SKIP.test(f)));
-const known = new Set<string>([...TOKEN_NAMES, ...localNames(Object.values(css), Object.values(ts))]);
+const known = new Set<string>([...TOKEN_NAMES, ...TREE_PLATE_VARS.map((n) => `tree-${n}`), ...localNames(Object.values(css), Object.values(ts))]);
 const show = (f: Finding[]) => f.map((x) => `${x.file}:${x.line} ${x.what}: ${x.text.slice(0, 120)}`);
 
 describe("the UI reads its look from the theme", () => {

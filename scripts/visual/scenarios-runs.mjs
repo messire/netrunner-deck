@@ -14,6 +14,9 @@ export const scenarios = [
   // A branch folded, a run chosen
   S("tree", { ...REPOS, ...FOLD, ...CLOSED, "deck.selectedPane": on("w3:p1") }),
   S("tree-hover", { ...REPOS, ...FOLD, ...CLOSED, "deck.selectedPane": on("w3:p1") }, [{ hover: ".rv-repos .ss .nm >> nth=4" }]),
+  // The keyboard on a worktree, the pointer on a repository: the + of each head
+  S("tree-heads", { ...REPOS, ...FOLD, ...CLOSED, "deck.selectedPane": on("w3:p1") }, [{ focus: ".rv-repos .wt-tab .rn >> nth=1" }, { press: "Shift+Tab" }, { press: "Tab" }, { hover: ".rv-repos .rp-hd .nm" }]),
+  S("tree-create", { ...REPOS, ...FOLD, ...CLOSED, "deck.selectedPane": on("w3:p1") }, [{ hover: ".rv-repos .ss-new >> nth=0" }]),
   // The chosen run is inside the folded branch
   S("tree-inside", { ...REPOS, ...FOLD, ...CLOSED, "deck.selectedPane": on("w4:p1") }),
   // The MAIN with 60 runs, one of them chosen; the one with 16 in every state

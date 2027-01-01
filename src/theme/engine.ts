@@ -109,6 +109,11 @@ export const effectOn = (e: Effect) => engine.motion()[e];
 export const quickhacksArt = () => registry.quickhacksOf(theme().family);
 /** The shown family's interface icons (reactive). */
 export const iconArt = () => registry.iconsOf(theme().family);
+/** The shown family's framed run tree, if it draws one: the custom properties it stands on (reactive). */
+export const treePlates = createRoot(() => createMemo(() => {
+  const t = theme().family.tree;
+  return t && Object.fromEntries(Object.entries(t).map(([k, v]) => [`--tree-${k}`, v]));
+}));
 export const reducedMotion = engine.reducedMotion;
 export const systemDark = engine.systemDark;
 export const onThemeApplied = engine.onThemeApplied;

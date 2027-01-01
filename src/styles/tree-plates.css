@@ -1,0 +1,124 @@
+/* REPOSITORIES as framed plates: a family that gives `tree` (ThemeFamily.tree, as --tree-*) draws its run tree so (#259). The rows,
+   what they do and their names are those of tree.css; here stand the frames, the lines of the branches, the type and the create lines.
+   Two corners of a repository are bracketed, a worktree is a slanted ledge on its line, a run is a frame with its state in a box beside it. */
+.rv-repos.is-plates :is(.row,.rp-hd,.wt-hd,.ss):is(.ui-row)::after{content:none}
+.side .rv-repos.is-plates :is(.rn,.rp-hd .nm,.rp-hd .cnt,.wt-cnt,.row.srv :is(.nm,.cnt),.ss .kd){text-box:normal;height:auto;padding-block:0;text-transform:var(--case-display)}
+.rv-repos.is-plates .tg{width:24px;height:24px;margin:-3px -5px;color:var(--entity-repo)}
+.rv-repos.is-plates .ui-row>.add{height:24px;margin-block:-5px}
+/* + on a head: there is a line for it below, so it shows only when asked for, over the free end before the count */
+.rv-repos.is-plates :is(.row.srv,.rp-hd,.wt-hd)>.add.new{order:1;opacity:0;margin-inline:calc(-24px - var(--tp-gap)) 0;color:var(--text-accent)}
+.rv-repos.is-plates :is(.row.srv,.rp-hd,.wt-hd):is(:hover,:focus-within)>.add.new{opacity:1}
+.rv-repos.is-plates :is(.row.srv,.rp-hd,.wt-hd)>:is(.cnt,.wt-cnt,.tg){order:2}
+.rv-repos.is-plates .tp-arr{display:block;width:12px;height:12px;background:currentColor;clip-path:polygon(2px 0,12px 6px,2px 12px);transition:transform .15s cubic-bezier(.4,0,.2,1)}
+.rv-repos.is-plates .tp-arr.on{transform:rotate(90deg)}
+.rv-repos.is-plates .tp-arr.part{transform:none;clip-path:polygon(6px 1px,11px 6px,6px 11px,1px 6px)}
+/* A server: a cyan frame behind a slab */
+.rv-repos.is-plates .srv-sec+.srv-sec{margin-top:0}
+.rv-repos.is-plates .srv-sec>.srv-body{margin-left:0}
+.rv-repos.is-plates .row.srv{--tp-gap:8px;--bc:var(--tree-server-line);--bf:var(--tree-server-fill);gap:var(--tp-gap);min-height:36px;margin:10px 0 6px 16px;padding:6px 10px 6px 12px}
+.rv-repos.is-plates .row.srv::before{border:1px solid var(--bc);background:linear-gradient(135deg,var(--bc) calc(var(--tree-cut-card) * .7071),transparent calc(var(--tree-cut-card) * .7071 + .3px)) border-box,var(--bf);clip-path:polygon(var(--tree-cut-card) 0,100% 0,100% 100%,0 100%,0 var(--tree-cut-card))}
+.rv-repos.is-plates .row.srv::after{content:"";left:-15px;top:5px;width:8px;height:calc(100% - 10px);background:var(--tree-server-tab);clip-path:polygon(0 0,100% 25%,100% 100%,0 75%)}
+.rv-repos.is-plates .row.srv:hover{--bc:var(--line-frame-hover);--bf:var(--tree-server-hover)}
+.rv-repos.is-plates .srv-sec.down .row.srv{--bc:var(--status-link-offline)}
+.rv-repos.is-plates .row.srv .nm{font:var(--weight-strong) var(--size-heading) var(--font-display);letter-spacing:var(--tree-tracking)}
+.rv-repos.is-plates .row.srv .cnt{color:var(--text-figure);font:var(--weight-strong) var(--size-heading) var(--font-display);letter-spacing:var(--tree-tracking)}
+.rv-repos.is-plates .row.srv .ui-state.is-linked{display:none}
+.rv-repos.is-plates .row.srv:has(.is-linked) .nm{margin-left:-2px}
+.rv-repos.is-plates .row.srv:has(.is-linked) .nm::before{content:"";display:inline-block;width:13px;height:13px;margin-right:6px;vertical-align:-2px;background:var(--status-link-online);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+.rv-repos.is-plates .row.srv .car{order:99;margin:-3px -4px -3px 0;color:var(--text-accent)}
+.rv-repos.is-plates .row.srv .car .ui-icon{display:none}
+.rv-repos.is-plates .row.srv .car::before,.rv-repos.is-plates .ss .tg::before{content:"";width:6px;height:6px;background:currentColor;clip-path:polygon(0 0,100% 50%,0 100%);transition:transform .15s}
+.rv-repos.is-plates .row.srv .car[aria-expanded=true]::before,.rv-repos.is-plates .ss .tg:has(.is-open)::before{transform:rotate(90deg)}
+/* A repository: a frame cut at two corners, a thick bracket on each, a broken line above and below */
+.rv-repos.is-plates .rp+.rp,.rv-repos.is-plates .rp+.wt-grp{margin-top:0}
+.rv-repos.is-plates .rp-hd{--tp-gap:10px;--bc:var(--tree-repo-line);--ac:var(--tree-repo-bracket);gap:var(--tp-gap);margin:14px 0 12px;padding:10px 14px 10px 18px}
+.rv-repos.is-plates .rp-hd::before{border:1px solid var(--bc);background:linear-gradient(135deg,transparent 6.6px,var(--bc) 6.6px 7.6px,transparent 7.6px) border-box,linear-gradient(315deg,transparent 6.6px,var(--bc) 6.6px 7.6px,transparent 7.6px) border-box,var(--tree-plate-firm);clip-path:polygon(var(--tree-cut-card) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--tree-cut-card)),calc(100% - var(--tree-cut-card)) calc(100% + 1px),-1px calc(100% + 1px),-1px var(--tree-cut-card))}
+.rv-repos.is-plates .rp-ac{position:absolute;z-index:-1;left:0;top:0;width:64px;height:calc(100% - 6px);background:var(--ac);clip-path:polygon(10px 0,100% 0,calc(100% - 5px) 4px,11.7px 4px,4px 11.7px,4px calc(100% - 5px),0 100%,0 10px)}
+.rv-repos.is-plates .rp-ac.br{left:auto;top:auto;right:0;bottom:0;transform:rotate(180deg)}
+.rv-repos.is-plates .rp-dash{position:absolute;left:12px;top:-5px;width:96px;height:2px;background:linear-gradient(90deg,var(--bc) 0 56px,transparent 56px 62px,var(--bc) 62px 76px,transparent 76px 82px,var(--bc) 82px 88px,transparent 88px)}
+.rv-repos.is-plates .rp-dash.b{left:auto;right:10px;top:auto;bottom:-5px;width:82px;background:linear-gradient(90deg,var(--bc) 0 6px,transparent 6px 12px,var(--bc) 12px)}
+.rv-repos.is-plates .rp-hd:hover{--bc:var(--line-frame-hover)}
+.rv-repos.is-plates .rp-hd.sel{--bc:var(--line-selected);--ac:var(--accent-brand)}
+.rv-repos.is-plates .rp-hd .nm{color:var(--entity-repo);font:var(--weight-heavy) var(--size-heading) var(--font-display);letter-spacing:var(--tree-tracking)}
+.rv-repos.is-plates .rp-hd .cnt{color:var(--text-figure);font:var(--weight-strong) var(--size-name-small) var(--font-display);letter-spacing:var(--tree-tracking)}
+.rv-repos.is-plates .rp-body{margin:0 0 4px 8px}
+/* A worktree: a ledge, and the line from it to the count; its runs hang on that line */
+.rv-repos.is-plates .wt-grp{margin:0 0 6px}
+.rv-repos.is-plates .wt-hd{--tp-gap:8px;gap:var(--tp-gap);height:26px;min-height:0;padding:0}
+.rv-repos.is-plates .wt-hd::before{content:none}
+.rv-repos.is-plates .wt-tab{height:26px;padding:0 24px 0 8px;background:var(--tree-worktree-fill);clip-path:polygon(0 0,calc(100% - var(--tree-slant)) 0,100% 100%,0 100%)}
+.rv-repos.is-plates .wt-hd:hover .wt-tab{background:var(--tree-worktree-hover)}
+.rv-repos.is-plates .wt-hd.sel .wt-tab{background:var(--tree-chosen)}
+.rv-repos.is-plates .wt-mk{width:10px;height:10px;transform:rotate(45deg);background:var(--accent-brand)}
+.rv-repos.is-plates .wt-mk.on{box-shadow:0 0 7px var(--accent-brand)}
+.rv-repos.is-plates .wt-hd .wt-tab .nm{color:var(--entity-worktree);font:var(--weight-heavy) var(--size-heading) var(--font-display);letter-spacing:var(--tree-tracking)}
+.rv-repos.is-plates .wt-sp{min-width:8px;height:1px;background:var(--tree-connector)}
+.rv-repos.is-plates .wt-hd .wt-cnt{color:var(--text-figure);font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tree-tracking)}
+.rv-repos.is-plates .wt-hd .git{height:16px;padding:0 5px;box-sizing:border-box;border:1px solid currentColor}
+.rv-repos.is-plates .wt-body{margin-left:0;padding:4px 0 2px 10px;border-left-color:var(--tree-connector)}
+.rv-repos.is-plates .wt-none{margin:4px 0}
+/* A run */
+.rv-repos.is-plates .ss-line{gap:4px;margin:0 0 5px}
+.rv-repos.is-plates .ss{--bc:var(--line-frame);--bf:var(--tree-plate);gap:8px;height:30px;min-height:0;padding:0 10px 0 11px}
+.rv-repos.is-plates .ss::before{border:1px solid var(--bc);background:linear-gradient(135deg,var(--bc) calc(var(--tree-cut-run) * .6),transparent calc(var(--tree-cut-run) * .6)),var(--bf);clip-path:polygon(var(--tree-cut-run) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% + 1px),-1px calc(100% + 1px),-1px var(--tree-cut-run))}
+.rv-repos.is-plates .ss:hover{--bc:var(--line-frame-hover);--bf:var(--tree-run-hover)}
+.rv-repos.is-plates .ss.sel{--bc:var(--line-selected);--bf:var(--tree-run-chosen)}
+.rv-repos.is-plates .ss .nm{font:var(--weight-strong) var(--size-name-medium) var(--font-display);letter-spacing:var(--tree-tracking)}
+.side .rv-repos.is-plates .ss:not(.sel) .nm{color:var(--entity-session)}
+.side .rv-repos.is-plates .ss:not(.sel) .nm.sh{color:var(--entity-shell);font-weight:400}
+.rv-repos.is-plates .ss .kd{font:var(--size-caption-tiny) var(--font-mono);letter-spacing:var(--tree-tracking)}
+.rv-repos.is-plates .ss.sel :is(.kd,.tg){color:var(--text-on-selected)}
+.rv-repos.is-plates .ss .tg .ui-icon{display:none}
+.rv-repos.is-plates .ss>.add{position:relative;width:24px;margin:-5px}
+.rv-repos.is-plates .ss>.add .ui-icon{width:12px;height:12px}
+.rv-repos.is-plates .ss>.add::after{content:"";position:absolute;inset:5px;border:1px dashed var(--line-default)}
+.rv-repos.is-plates .ss>.add:is(:hover,:focus-visible)::after{border:1px solid var(--line-accent)}
+.rv-repos.is-plates .ss-st{--bc:var(--line-frame);position:relative;isolation:isolate;width:30px;height:30px}
+.rv-repos.is-plates .ss:hover+.ss-st{--bc:var(--line-frame-hover)}
+.rv-repos.is-plates .ss.sel+.ss-st{--bc:var(--line-selected)}
+.rv-repos.is-plates .ss-st::before{content:"";position:absolute;inset:0;z-index:-1;box-sizing:border-box;border:1px solid var(--bc);background:linear-gradient(315deg,transparent calc(var(--cut-state) * .6),var(--bc) calc(var(--cut-state) * .6) calc(var(--cut-state) * .7429),var(--tree-plate) calc(var(--cut-state) * .7429)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state)),calc(100% - var(--cut-state)) calc(100% + 1px),-1px calc(100% + 1px))}
+.rv-repos.is-plates .ss-st .ui-run{width:22px;height:22px}
+/* One more: a dashed frame the size of a run, a green ledge with its line, a yellow plate between two lines. Pointed at, each lights up once. */
+.rv-repos.is-plates .tr-btn{position:relative;isolation:isolate;display:flex;align-items:center;width:100%;padding:0;border:0;background:none;cursor:pointer;font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tree-tracking-wide)}
+.rv-repos.is-plates .tr-btn:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-3px}
+.rv-repos.is-plates .tr-btn *{transition:background-color .22s,color .22s,border-color .22s,text-shadow .22s,box-shadow .22s}
+.rv-repos.is-plates .tr-btn.ss-new{--cut:polygon(var(--tree-cut-run) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state)),calc(100% - var(--cut-state)) calc(100% + 1px),-1px calc(100% + 1px),-1px var(--tree-cut-run));--bc:var(--tree-new-run-line);height:30px;margin:2px 0 8px;color:var(--text-label);font-size:var(--size-caption);clip-path:var(--cut)}
+.rv-repos.is-plates .ss-new .nl{position:relative;box-sizing:border-box;flex:1;display:flex;align-items:center;justify-content:center;height:30px;border:1px dashed var(--bc);background:var(--tree-new-run-fill);clip-path:var(--cut)}
+.rv-repos.is-plates .ss-new .nl::before,.rv-repos.is-plates .ss-new .nl::after{content:"";position:absolute;height:0;border-top:1px dashed var(--bc);transform-origin:0 0}
+.rv-repos.is-plates .ss-new .nl::before{left:-1px;top:-1px;width:calc(var(--tree-cut-run) * 1.3333);transform:translate(.4px,calc(var(--tree-cut-run) * .9556)) rotate(-45deg)}
+.rv-repos.is-plates .ss-new .nl::after{left:calc(100% - var(--cut-state) * .857);top:100%;width:calc(var(--cut-state) * 1.2857);transform:translate(-1.6px,-1.6px) rotate(-45deg)}
+.rv-repos.is-plates .tr-btn.ss-new:is(:hover,:focus-visible){--bc:var(--accent-primary);color:var(--text-accent)}
+.rv-repos.is-plates .ss-new:is(:hover,:focus-visible) .nl{border-style:solid;background:var(--tree-new-run-hover);box-shadow:inset 0 0 14px var(--tree-new-run-glow)}
+.rv-repos.is-plates .ss-new:is(:hover,:focus-visible) .nl::before,.rv-repos.is-plates .ss-new:is(:hover,:focus-visible) .nl::after{border-top-style:solid}
+.rv-repos.is-plates .tr-btn.ss-new::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 15%,var(--tree-scan) 50%,transparent 85%) no-repeat -70% 0/34% 100%}
+.rv-repos.is-plates .tr-btn.wt{--b:var(--tree-new-worktree-line);--f:var(--tree-new-worktree-fill);margin:8px 0 6px;color:var(--entity-worktree);letter-spacing:var(--tree-tracking)}
+.rv-repos.is-plates .tr-btn.wt:is(:hover,:focus-visible){--b:var(--entity-worktree);--f:var(--tree-new-worktree-hover)}
+.rv-repos.is-plates .tr-btn .tab{position:relative;isolation:isolate;display:flex;align-items:center;flex:none;height:26px;background:var(--b)}
+.rv-repos.is-plates .tr-btn .tab::before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--f);clip-path:inherit}
+.rv-repos.is-plates .tr-btn.wt .tab{padding:0 34px 0 12px;clip-path:polygon(0 0,calc(100% - var(--tree-slant)) 0,100% 100%,0 100%)}
+.rv-repos.is-plates .tr-btn .ln{position:relative;flex:1;min-width:8px;height:1px;background:var(--tree-connector);opacity:.35}
+.rv-repos.is-plates .tr-btn.wt .ln{margin-left:12px;background:var(--b);opacity:1}
+.rv-repos.is-plates .tr-btn.wt:hover .tab{text-shadow:0 0 6px var(--tree-new-worktree-line)}
+.rv-repos.is-plates .tr-btn.wt:hover .tab::before{box-shadow:inset 0 0 12px var(--tree-new-worktree-glow)}
+.rv-repos.is-plates .tr-btn.wt:hover .ln{background:var(--tree-new-worktree-run)}
+.rv-repos.is-plates .tr-btn.wt .ln::after{content:"";position:absolute;inset:-1px 0;pointer-events:none;background:linear-gradient(90deg,transparent,var(--entity-worktree) 45% 55%,transparent) no-repeat -56px 0/56px 100%}
+.rv-repos.is-plates .tr-btn.repo{--b:var(--tree-new-repo-line);--f:var(--tree-new-repo-fill);margin:16px 0 6px;color:var(--entity-repo)}
+.rv-repos.is-plates .tr-btn.repo:is(:hover,:focus-visible){--b:var(--entity-repo);--f:var(--tree-new-repo-hover)}
+.rv-repos.is-plates .tr-btn.repo .acc{flex:none;width:16px;height:26px;margin:0 4px 0 6px;background:var(--b);clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
+.rv-repos.is-plates .tr-btn.repo .tab{margin-right:6px;padding:0 22px;clip-path:polygon(var(--tree-slant) 0,100% 0,calc(100% - var(--tree-slant)) 100%,0 100%)}
+.rv-repos.is-plates .tr-btn.repo:hover .tab{text-shadow:0 0 6px var(--tree-new-repo-glow)}
+.rv-repos.is-plates .tr-btn.repo:hover .tab::before{box-shadow:inset 0 0 12px var(--tree-new-repo-glow-soft)}
+.rv-repos.is-plates .tr-btn.repo:hover .ln{opacity:1;background:var(--line-frame-hover)}
+.rv-repos.is-plates .tr-btn.repo .tab::after{content:"";position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;background:linear-gradient(100deg,transparent 15%,var(--tree-new-repo-glow-soft) 35%,var(--tree-new-repo-glow) 50%,var(--tree-new-repo-glow-soft) 65%,transparent 85%) no-repeat -70% 0/34% 100%}
+:root[data-fx-scan="on"] .rv-repos.is-plates :is(.tr-btn.ss-new:hover,.tr-btn.repo:hover .tab)::after{animation:tp-scan .3s ease-out 1}
+:root[data-fx-scan="on"] .rv-repos.is-plates .tr-btn.wt:hover .ln::after{animation:tp-pulse .3s ease-out 1}
+@keyframes tp-scan{from{background-position:-70% 0}to{background-position:170% 0}}
+@keyframes tp-pulse{from{background-position:-56px 0}to{background-position:calc(100% + 56px) 0}}
+/* What each hue is */
+.tree-lg{display:flex;gap:10px;margin:4px 0 0 16px;font:var(--size-caption) var(--font-mono);color:var(--text-muted)}
+.tree-lg>span{display:inline-flex;align-items:center;gap:4px}
+.tree-lg>span::before{content:"";box-sizing:border-box;width:8px;height:8px;border:1px solid currentColor;background:currentColor}
+.tree-lg>.sh::before{background:none}
+.tree-lg .y{color:var(--entity-repo)}.tree-lg .g{color:var(--entity-worktree)}.tree-lg .d{color:var(--entity-pane)}
+/* Without the glow of a display */
+:root[data-fx-glow="off"] .rv-repos.is-plates :is(.wt-mk,.tr-btn *),:root[data-fx-glow="off"] .rv-repos.is-plates .tr-btn .tab::before{box-shadow:none;text-shadow:none}
