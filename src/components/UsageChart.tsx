@@ -3,12 +3,12 @@ import { onThemeApplied } from "../theme/engine";
 import { wording } from "../lexicon/copy";
 import { METRICS, atLeast, axisLabel, axisOf, blocksLit, columnLabel, exact, figure, restText, tickLabel, valueOf, type Column, type Metric } from "../telemetry";
 
-/** Room for the axis, the callout above the highest column and the days below. */
-const PAD = { left: 56, right: 16, top: 18, bottom: 29 };
+/** Room for the axis, a callout in one line above the plot and the days below. */
+const PAD = { left: 56, right: 16, top: 24, bottom: 29 };
 /** A block and the gap under it, px. */
 const PITCH = 9, GAP = 2;
-/** `line`: what each part that is not always there adds to the height. */
-const CALLOUT = { width: 248, height: 98, line: 18, reach: 54 };
+/** How far the callout stands from its column: as far as there is room, `near` at least. */
+const REACH = { far: 54, near: 24 };
 
 /**
  * The spend over time, one column a day or a week. A column is made of whole
@@ -83,17 +83,33 @@ export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week
     els[Math.min(p.columns.length - 1, Math.max(0, to))]?.focus();
   };
 
-  /** Where the callout stands and the line to its mark: right of the column, left of it near the edge. */
+  /** The callout's box as it is drawn in full: its figures decide how wide it is. */
+  let call: HTMLDivElement | undefined;
+  const [full, setFull] = createSignal({ w: 0, h: 0 }, { equals: (a, b) => a.w === b.w && a.h === b.h });
+  createEffect(() => {
+    const i = active();
+    void [p.columns, p.metric, p.missing, size(), look()];
+    if (i === null || !call) return;
+    call.classList.remove("is-line");
+    setFull({ w: call.offsetWidth, h: call.offsetHeight });
+    call.classList.toggle("is-line", !callout()?.at);
+  });
+  /**
+   * Where the callout stands and the line to its mark: right of the column, left of it near the edge, and never past the
+   * plot, where the axis and the days are. No room for it there: one line above the plot (`at` null).
+   */
   const callout = createMemo(() => {
     const i = active(), c = i === null ? undefined : p.columns[i];
     if (i === null || !c || !size().w) return null;
     const mark = PAD.top + high() - y(c.value ?? 0);
-    const right = left(i) + wide() + CALLOUT.reach + CALLOUT.width <= size().w;
-    const x = right ? left(i) + wide() + CALLOUT.reach : Math.max(0, left(i) - CALLOUT.reach - CALLOUT.width);
-    const tall = CALLOUT.height + CALLOUT.line * ((rest(c) ? 1 : 0) + (p.missing ? 1 : 0));
-    const top = Math.max(2, Math.min(size().h - tall - 2, mark - 18));
-    const from = right ? left(i) + wide() : left(i), to = right ? x : x + CALLOUT.width, d = right ? 1 : -1, bend = top + 16;
-    return { c, x, top, line: `${from},${mark} ${from + d * 14},${mark} ${from + d * 30},${bend} ${to},${bend}` };
+    const { w, h } = full(), end = left(i) + wide();
+    const rooms = { right: size().w - PAD.right - end - w, left: left(i) - PAD.left - w };
+    const right = rooms.right >= REACH.far || rooms.right >= rooms.left, reach = Math.min(REACH.far, right ? rooms.right : rooms.left);
+    if (reach < REACH.near || h > high()) return { c, at: null };
+    const x = right ? end + reach : left(i) - reach - w;
+    const top = Math.max(PAD.top, Math.min(PAD.top + high() - h, mark - 18));
+    const from = right ? end : left(i), to = right ? x : x + w, d = right ? 1 : -1, bend = top + 16;
+    return { c, at: { x, top, line: `${from},${mark} ${from + d * 8},${mark} ${from + d * (reach - 6)},${bend} ${to},${bend}` } };
   });
 
   return (
@@ -115,8 +131,8 @@ export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week
       )}</Index>
       <Show when={callout()}>{(o) => (
         <>
-          <svg class="uc-lead" aria-hidden="true"><polyline points={o().line} /></svg>
-          <div class="uc-call ui-pop" aria-hidden="true" style={{ left: `${o().x}px`, top: `${o().top}px`, width: `${CALLOUT.width}px` }}>
+          <Show when={o().at}>{(at) => <svg class="uc-lead" aria-hidden="true"><polyline points={at().line} /></svg>}</Show>
+          <div class="uc-call ui-pop" classList={{ "is-line": !o().at }} ref={(el) => { call = el; }} aria-hidden="true" style={{ left: `${o().at?.x ?? PAD.left}px`, top: `${o().at?.top ?? 0}px`, "max-width": o().at ? undefined : `${plot().w}px` }}>
             <span>{columnLabel(o().c)}</span><b>{facts(o().c)}</b>
             <Show when={!o().c.noData}><span class="uc-more"><For each={beside(o().c)}>{([name, text]) => <span><small>{name}</small>{text}</span>}</For></span></Show>
             <Show when={rest(o().c)}>{(r) => <small>{r()}</small>}</Show><Show when={p.missing}><small>{p.missing}</small></Show>

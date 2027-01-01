@@ -492,7 +492,8 @@ of one pitch: slanted by `slant-segment`, brushed where the theme has a
 `chart-mark`. The mark stands at the exact value, the lit blocks are whole. The
 active column differs by its full strength, a wider mark, its marked date and the
 callout (the date, the exact figure and the other three), not by colour alone; the
-callout turns inwards at the edges. Nothing moves, so there is nothing for reduced
+callout stays within the plot, off the axis and the dates; without room beside the
+column it is one line above the plot. Nothing moves, so there is nothing for reduced
 motion to stop. The chart is one tab stop: arrows, Home and End walk the columns,
 Esc closes the callout, and each column says its figures in `aria-label`.
 
