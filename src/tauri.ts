@@ -148,6 +148,9 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     { id: "herdr-dev/decktest", name: "herdr-dev · decktest", kind: "herdr", address: "\\\\.\\pipe\\C:\\Users\\me\\AppData\\Roaming\\herdr-dev\\sessions\\decktest\\herdr.sock", connected: false, manual: false, found: true, new: true, status: { ...online } },
     { id: "dev@build-box.example.com/deck-server", name: "deck-server @ dev@build-box.example.com", kind: "deck-server", address: "dev@build-box.example.com:/home/dev/.config/deck-server/herdr.sock", connected: q.get("xfer") === "1", manual: true, found: true, new: false, remote: true, machine: "dev@build-box.example.com", status: { state: "online", version: "0.4.0", protocol: 22 } },
   ];
+  // `?names=long|equal`: SYNC's two machines are called almost, or wholly, the same (#250); with `xfer=1`.
+  const alike = q.get("names");
+  if (alike) { servers[1].name = alike === "equal" ? "build-node" : "production-cluster-europe-north-build-01"; servers[3].name = alike === "equal" ? "build-node" : "production-cluster-europe-north-release-02"; servers[0].connected = false; }
   // `?telemetry=nodes…`: the four nodes of the demo week (src/standin-telemetry.ts) in place of these.
   const usageKinds = q.get("telemetry") ?? "";
   const usage = telemetryScene(usageKinds);
@@ -288,7 +291,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
   if (botScene) {
     // The two nodes of #76's reference.
     const local = servers.find((s) => s.id === "deck-server/try")!;
-    local.name = "Local";
+    if (!alike) local.name = "Local";
     servers.push({ ...local, id: "vps", name: "Remote", address: "ssh://vps", remote: true, status: { ...local.status } });
   }
   if (q.get("orchestra")) (trial as { orchestra?: boolean }).orchestra = true;
@@ -628,7 +631,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
             u.release = u.channel === "preview" ? "9.10.0-preview.1" : "9.9.9"; u.until = Date.now() + 3000; u.started = u.until;
             return { started_ms: before };
           }
-          case "deck.harness.sync.put": { const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }); if (args.server === "deck-server/try") rig.changed = Date.now(); return { written: Object.keys(p.objects as object), objects: [] }; }
+          case "deck.harness.sync.put": { (window as any).__deckPut = p.objects; ((window as any).__deckPuts ??= []).push([args.server, Object.keys(p.objects as object)]); const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }); if (args.server === "deck-server/try") rig.changed = Date.now(); return { written: Object.keys(p.objects as object), objects: [] }; }
           case "deck.harness.sync.record": return { last_sync_ms: Date.now() };
           case "deck.harness.sync.render": return { written: [], removed: [], skipped: [] };
           case "deck.secrets.read": {
@@ -674,7 +677,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
             for (const id of p.ids as string[]) p.skip ? kept.add(id) : kept.delete(id);
             return { skipped: [...kept] };
           }
-          case "deck.harness.sync.get": return { objects: Object.fromEntries((p.ids as string[]).map((id) => [id, { json: { from: args.server } }])) };
+          case "deck.harness.sync.get": return { objects: Object.fromEntries((p.ids as string[]).map((id) => [id, loadScene?.parts(String(args.server)) ?? { json: { from: args.server } }])) };
           case "deck.transfer.remove.start": return { job: job("remove") };
           case "deck.transfer.conflicts": return { existing: ((p.items as string[]) ?? []).filter((i) => i === "CLAUDE.md") };
           case "deck.transfer.finish": case "deck.transfer.cancel": return {};
@@ -723,7 +726,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       }
       // "Personal" holds only repos of another machine: no server section here draws it.
       case "archive_groups_get": return standGroups;
-      case "archive_groups_set": standGroups = args.groups as typeof standGroups; return standGroups;
+      case "archive_groups_set": if ((window as any).__deckGroupsFail) throw new Error("the disk is full"); ((window as any).__deckGroupSaves ??= []).push(args.groups); standGroups = args.groups as typeof standGroups; return standGroups;
       // A fresh pull with PR links and a long title, and an older "already up to date" one.
       case "uplink_list": case "uplink_seen": case "uplink_remove": return { updates: [
         { id: "u2", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "af81b7e", to: "c41d09a", at_ms: Date.now() - 300_000, seen: cmd !== "uplink_list" ? true : false, server: "deck-server/try", commits: [

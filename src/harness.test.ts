@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArchiveEntry, HarnessRepo } from "./api";
-import { byKind, kindLabel, harnessRepos, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged, equipment, hideSecrets } from "./harness";
+import { byKind, kindLabel, harnessRepos, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged, equipment } from "./harness";
 
 const entry = (o: Partial<ArchiveEntry>): ArchiveEntry => ({
   id: "x", source: "herdr", label: "", repo_name: null, branch: null, cwd: "", repo_root: null, linked_worktree: false, sessions: [],
@@ -87,46 +87,5 @@ describe("equipment (#240)", () => {
     expect(equipment([...some("skill", 40), ...some("agent", 2)]).skills.stacked).toBe(true);
     expect(equipment([...some("skill", 6), ...some("agent", 2)]).skills.stacked).toBe(false);
     expect(equipment(some("skill", 40)).skills.stacked).toBe(false);
-  });
-});
-
-describe("hideSecrets (#240)", () => {
-  it("values of env, headers and secret names; the rest as it is", () => {
-    const shown = hideSecrets(JSON.stringify({ model: "m", env: { A: "one", N: 7, E: "" }, apiKeyHelper: "two", mcpServers: { x: { command: "npx", args: ["x", "--token", "three", "--api-key=four", "https://me:five@example.com/?key=six&a=b"], headers: { X: "seven" } } } }));
-    expect(shown).not.toMatch(/one|two|three|four|five|six|seven|7/);
-    expect(JSON.parse(shown)).toMatchObject({ model: "m", env: { E: "" }, mcpServers: { x: { command: "npx" } } });
-    expect(shown).toContain("a=b");
-  });
-  it("a file without secrets keeps its text; one that is no JSON is searched too", () => {
-    const plain = '{ "model":  "m",\n  "permissions": { "allow": ["Bash(ls)"] } }';
-    expect(hideSecrets(plain)).toBe(plain);
-    const broken = '{ // note\n "env": { "SOME_VAR": "one", "x": "two" }, "token": "thr\\"ee" , "password": "four';
-    expect(hideSecrets(broken)).not.toMatch(/one|thr|four/);
-  });
-  const SAFE: [string, string][] = [
-    ["a header argument", "Authorization: Bearer hush-1"], ["a header flag", "--header=Authorization: Bearer hush-1"], ["a quoted one", `--header="X-Api-Key: hush-1 hush-2"`],
-    ["a variable of docker", "-e NAME_TOKEN=hush-1"], ["in a flag", "--env=NAME_TOKEN=hush-1"], ["a permission", "Bash(API_TOKEN=hush-1 curl https://example.com)"],
-    ["a header in a command", `curl -H "Authorization: Basic hush-1=="  -H 'Cookie: a="hush-2"; b=hush-3' https://example.com`], ["a nested shell", `bash -c "curl -H \"PRIVATE-TOKEN: hush-1\" x"`],
-    ["a flag", "run --verbose --token hush-1 --fast"], ["a flag, quoted", `run --pat "hush-1 hush-2"`], ["a login", "curl -u me:hush-1 https://example.com"],
-    ["a key", "DEPLOY_KEY=hush-1 run"], ["a flag with =", "run --api-key=hush-1"], ["a quoted value", `PASSWORD='hush-1 hush-2' run`], ["a password in a URL", "git clone https://me:hush-1@example.com/a.git"],
-    ["a key in a URL", "https://example.com/?a=b&api_key=hush-1"], ["a bearer alone", "send Bearer hush-1"],
-  ];
-  const LISTS = [["--header", "Authorization: Bearer hush-1"], ["run", "-e", "NAME_TOKEN=hush-1"], ["--pat", "hush-1"], ["-y", "--client-secret", "hush-1"], ["-u", "me:hush-1"]];
-  const around = (v: unknown) => JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: v, timeout: 5 }] }] }, permissions: { allow: [v, "Bash(ls)"] } }, null, 1);
-  it.each(SAFE)("hides the secret inside a string: %s", (_, text) => {
-    for (const shown of [hideSecrets(around(text)), hideSecrets(`// a note\n${around(text)}`), hideSecrets(around(text).slice(0, -12)), hideSecrets(`{ // ${text}\n}`)]) expect(shown).not.toContain("hush");
-    expect(hideSecrets(`// a note\n${around(text)}`)).toContain("Bash(ls)");
-  });
-  it.each(LISTS.map((l) => [l]))("hides the argument after its flag: %s", (args) => {
-    const json = JSON.stringify({ mcpServers: { x: { command: "npx", args } } });
-    for (const shown of [hideSecrets(json), hideSecrets(`/* a note */ ${json}`), hideSecrets(json.slice(0, -3))]) { expect(shown).not.toContain("hush"); expect(shown).toContain(args[0]); }
-  });
-  it("with comments: whole env and headers, lower-case names too; names and the rest stay", () => {
-    const shown = hideSecrets('{ // a note\n "env": { "region": "hush-1", N: 77, /* "old": "hush-2" */ "B": ["hush-3"] },\n "headers": { "x": "hush-4" }, "model": "m", "url": "https://me:hush-5@example.com",\n "deployKey": "hush-6", "on": true, }');
-    expect(shown).not.toMatch(/hush|77/);
-    for (const t of ["// a note", '"region"', '"B"', '"model": "m"', '"on": true', "example.com"]) expect(shown).toContain(t);
-  });
-  it("what only looks like a flag, an assignment or a header stays as it is", () => {
-    for (const plain of ["Bash(git commit:*)", "NODE_ENV=test npm run build --workspace web", "mcp__tracker__get", "WebFetch(domain:example.com)", "echo 'done: 3 files' && ls -la"]) expect(hideSecrets(around(plain))).toBe(around(plain));
   });
 });

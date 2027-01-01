@@ -787,6 +787,15 @@ await run("loadout-equipment", { query: "?loadout=many,secrets" }, async (t) => 
   await t.page.click('.eq .hf-open:text-is("settings.json")'); await t.settle();
   const shown = await text(".hview .hraw");
   check("... a settings file is shown without its secrets", shown.includes("DEMO_TOKEN") && !/demo-value/.test(shown), shown);
+  // Nowhere in the page (#251): text, titles, labels, data, hidden nodes, what is copied.
+  const leak = () => t.page.evaluate(() => { const at = document.body.innerHTML.search(/demo-value/); return at < 0 ? "" : document.body.innerHTML.slice(at - 80, at + 40); });
+  const copied = () => t.page.evaluate(() => { getSelection().selectAllChildren(document.querySelector(".hview")); const s = String(getSelection()); getSelection().removeAllRanges(); return s; });
+  check("... and no part of the page holds one", !(await leak()) && !/demo-value/.test(await copied()), await leak());
+  await t.page.click('.eq .hf-open:text-is("deploy")'); await t.settle();
+  const said = await copied();
+  check("... nor of a Markdown file: front matter, prose, links, code; the rest is read", !(await leak()) && /Run the release pipeline/.test(said) && /REGION/.test(said) && /tracker/.test(said), (await leak()) || said);
+  await t.page.fill(".arc-head .arc-q", "demo-value"); await t.settle();
+  check("... and a search does not find one", (await t.live(".eq")) === 0);
   await t.page.fill(".arc-head .arc-q", "review"); await t.settle();
   check("... a search shows every area that matches", (await t.live(".eq")) > 10, String(await t.live(".eq")));
   await t.page.fill(".arc-head .arc-q", ""); await t.settle();
@@ -804,6 +813,80 @@ await run("loadout-equipment", { query: "?loadout=many,secrets" }, async (t) => 
   await t.page.keyboard.press("Enter"); await t.settle();
   check("... from a search the way back names the file's area and node, and returns to that row", /personal · deck-server/i.test(label) && (await t.page.evaluate(() => document.activeElement.closest(".eq")?.dataset.area)) === home, label);
   await t.page.fill(".arc-head .arc-q", ""); await t.settle();
+});
+
+// A repository goes into a group by drag and by the plate's list (#251): one result, and nothing where nothing was meant.
+await run("loadout-groups", { query: "?loadout=many", size: { width: 1440, height: 900 } }, async (t) => {
+  const go = async (n) => { await t.page.click(`.titlebar .vtab:nth-of-type(${n})`); await t.settle(); };
+  const saves = () => t.page.evaluate(() => window.__deckGroupSaves ?? []), last = async () => JSON.stringify((await saves()).at(-1)?.map((g) => [g.id, g.repos]));
+  const at = (g) => t.live(`.lo-group:has(.lo-hd:has-text("${g}")) .lo-area:has-text("atlas")`), stood = async () => [await at("TOOLS"), await at("SERVICES"), await at("MAIN")].join();
+  const area = t.page.locator(".lo-area", { hasText: "atlas" }).first(), head = (g) => t.page.locator(`.lo-hd:has-text("${g}")`).first(), clean = () => t.live(".lo-group.is-over");
+  const pull = async (x, y) => { await area.scrollIntoViewIfNeeded(); const b = await area.boundingBox(); await t.page.mouse.move(b.x + 40, b.y + 10); await t.page.mouse.down(); await t.page.mouse.move(b.x + 50, b.y + 16, { steps: 3 }); await t.page.mouse.move(x, y, { steps: 6 }); await t.settle(100); };
+  await go(2);
+  check("groups: a name on two nodes stands once on each", (await stood()) === "2,0,0", await stood());
+  await area.dragTo(head("SERVICES")); await t.settle();
+  const byDrag = await last();
+  check("... by drag it goes on both, once", (await stood()) === "0,2,0" && (await saves()).length === 1, `${await stood()} ${byDrag}`);
+  await area.click(); await t.settle();
+  await t.page.selectOption(".eq-do select", { label: "TOOLS" }); await t.settle(); await t.page.selectOption(".eq-do select", { label: "SERVICES" }); await t.settle();
+  check("... by the list the same is stored", (await last()) === byDrag && (await stood()) === "0,2,0", await last());
+  await go(1); await go(2);
+  check("... and stands there when the screen opens again", (await stood()) === "0,2,0");
+  const n = (await saves()).length;
+  await area.dragTo(head("SERVICES")); await t.settle();
+  check("... onto its own group: nothing is stored", (await saves()).length === n);
+  await area.scrollIntoViewIfNeeded(); const to = await head("SERVICES").boundingBox();
+  await pull(to.x + 30, to.y + 8);
+  const lit = await clean();
+  await t.page.keyboard.press("Escape"); await t.settle(); await t.page.mouse.up(); await t.settle();
+  check("... Esc in the middle changes nothing and leaves no mark", lit === 1 && (await clean()) === 0 && (await saves()).length === n && (await stood()) === "0,2,0", `${lit} ${await clean()} ${(await saves()).length - n}`);
+  await pull(900, 600); await t.page.mouse.up(); await t.settle();
+  check("... dropped outside: the same", (await clean()) === 0 && (await saves()).length === n && (await stood()) === "0,2,0");
+  await t.page.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "atlas"); document.querySelector(".lo-group").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: d })); }); await t.settle();
+  check("... and what is dropped later is not taken for it", (await saves()).length === n);
+  await area.click(); await t.settle();
+  await t.page.evaluate(() => { window.__deckGroupsFail = true; });
+  await t.page.selectOption(".eq-do select", { label: "TOOLS" }); await t.settle();
+  const shown = await t.page.locator(".eq-do select").evaluate((s) => s.selectedOptions[0].text), told = await t.page.locator(".arc-head").innerText();
+  check("groups: a save that failed is told and taken back, in the list too", (await stood()) === "0,2,0" && shown === "SERVICES" && /group not saved.*disk is full/i.test(told), `${await stood()} ${shown} ${told}`);
+  await t.page.evaluate(() => { window.__deckGroupsFail = false; });
+  await area.dragTo(head("TOOLS")); await t.settle();
+  check("... the next one clears it", (await stood()) === "2,0,0" && !/not saved/i.test(await t.page.locator(".arc-head").innerText()));
+});
+
+// Two nodes whose names begin alike (#250): told apart without a hover, in every look; the sides, the nodes written to and the question agree.
+for (const [look, names, size] of [["zen", "long", 1100], ["zen", "equal", 1100], ["classic", "long", 1100], ["netrunner", "long", 1100]]) await run(`sync-names-${look}-${names}`, { query: `?xfer=1&names=${names}`, size: { width: size, height: 700 }, storage: { "deck.appearance": JSON.stringify({ theme: look, mode: look === "netrunner" ? "dark" : "light" }) } }, async (t) => {
+  await t.page.click(".titlebar .vtab:nth-of-type(2)"); await t.settle(); await t.page.click(".hs-mode button >> nth=1"); await t.settle();
+  await t.page.locator(".hs-row .hs-open").first().click(); await t.settle();
+  // What is really in sight of a name: its parts as far as they are not cut.
+  const seen = (sel) => t.page.evaluate((sel) => [...document.querySelectorAll(sel)].map((e) => { const b = e.querySelector(".hs-nm .b"); return { tail: b.textContent, whole: b.scrollWidth <= b.clientWidth, room: b.clientWidth }; }), sel);
+  const sides = await seen(".hs-side"), cols = await seen(".hs-tri .n:has(.hs-nm)"), ids = () => t.page.locator(".hs-side select").evaluateAll((s) => s.map((x) => [x.value, x.selectedOptions[0].text]));
+  const apart = ([a, b]) => a.tail.slice(0, 4) !== b.tail.slice(0, 4) && [a, b].every((x) => x.whole || x.room > 60);
+  check(`sync ${look} ${names}: the sides are told apart in the head and over the file`, apart(sides) && apart(cols), JSON.stringify([sides, cols]));
+  const was = await ids(), labels = await t.page.locator(".hs-side").allInnerTexts();
+  check("... the whole names are in the lists, the roles at them", was[0][1] !== was[1][1] && was.every((x) => x[1].length > 20) && /^HERE/.test(labels[0]) && /^THERE/.test(labels[1]), JSON.stringify([was, labels]));
+  await t.page.locator(".hs-pair .ui-btn, .hs-pair button").first().click(); await t.settle();
+  const now = await ids();
+  check("... swapped: the lists and the rows are the other way round", now[0][0] === was[1][0] && now[1][0] === was[0][0], JSON.stringify(now));
+  const acts = await t.page.locator(".hs-act").evaluateAll((a) => a.map((x) => x.getAttribute("aria-label"))), to = (s) => acts.filter((a) => a === s).length;
+  const [push, pull] = [to(`→ TO ${now[1][1]}`), to(`← TO ${now[0][1]}`)];
+  await t.page.locator(".hsync .hs-do .v-primary").click(); await t.settle();
+  const asked = await t.page.locator(".hs-pg").evaluateAll((g) => g.map((x) => [x.querySelector(".hd").textContent.trim(), x.querySelectorAll(".xfer-row").length]));
+  check("... the question names the same nodes and as many objects", push + pull > 0 && asked.every(([h, n]) => h.startsWith(`→ TO ${now[1][1]}`) ? n === push : h.startsWith(`← TO ${now[0][1]}`) && n === pull), JSON.stringify([asked, acts]));
+  await t.page.locator(".dlgbox .v-primary").click(); await t.settle(1500);
+  const puts = await t.page.evaluate(() => window.__deckPuts);
+  check("... and these are written to", puts.length === asked.length && puts.every(([s, ids]) => ids.length === (s === now[1][0] ? push : s === now[0][0] ? pull : -1)), JSON.stringify(puts));
+});
+
+// SYNC shows the same files (#251): a difference in a secret alone is a difference, its value is not shown; what is sent is whole.
+await run("loadout-sync-secrets", { query: "?loadout=secrets&xfer=1", size: { width: 1440, height: 900 } }, async (t) => {
+  await t.page.click(".titlebar .vtab:nth-of-type(2)"); await t.settle(); await t.page.click(".hs-mode button >> nth=1"); await t.settle();
+  await t.page.locator(".hs-row .hs-open").first().click(); await t.settle();
+  const diff = await t.page.locator(".hs-diff").allInnerTexts(), html = await t.page.evaluate(() => document.body.innerHTML);
+  check("sync: the difference of a secret is told without the secret", !/demo-value/.test(html) && /- export API_TOKEN=•+\n[^]*\+ export API_TOKEN=•+/.test(diff.join("\n")), diff.join("\n"));
+  await t.page.locator(".hsync .hs-do .v-primary").click(); await t.settle(); await t.page.locator(".dlgbox .v-primary").click(); await t.settle(1500);
+  const sent = await t.page.evaluate(() => Object.values(window.__deckPut ?? {}).flatMap((o) => Object.values(o?.files ?? {})).map(atob).join("\n"));
+  check("... and what is sent is the file itself", /export API_TOKEN=demo-value-(here|there)/.test(sent) && !sent.includes("•"), sent.slice(0, 200));
 });
 
 // ARCHIVES: a run is shown whole by the pointer and by the keyboard, one at a time; an action in the row does not choose it.

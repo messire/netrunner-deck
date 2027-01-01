@@ -2,9 +2,10 @@ import { For, Show, createMemo, createResource, createSignal, createEffect, on, 
 import Reveal from "./Reveal";
 import { api } from "../api";
 import {
-  CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, comparedBefore, expectedOf, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
-  type Elsewhere, type Expected, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
+  CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, comparedBefore, expectedOf, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, relined, tellApart, briefName, scopeRows, skipChange, textsOf,
+  type NodeName, type Elsewhere, type Expected, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
 } from "../harness-sync";
+import { hideInFile, hideInLine } from "../harness-mask";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, Dialog, FoldIcon, Icon, IconButton, Notice, Outcome, RegionTitle, Tag } from "../ui";
@@ -17,7 +18,7 @@ import { Badge, Button, Dialog, FoldIcon, Icon, IconButton, Notice, Outcome, Reg
  */
 export interface SyncMachine { id: string; name: string; remote: boolean }
 
-interface Compared { left: Manifest; right: Manifest; rows: SyncRow[]; elsewhere: Record<string, Elsewhere>; skipped: string[]; lastSync: number; repos: SharedRepo[]; onlyLeft: RepoRef[]; onlyRight: RepoRef[] }
+interface Compared { pair: string; left: Manifest; right: Manifest; rows: SyncRow[]; elsewhere: Record<string, Elsewhere>; skipped: string[]; lastSync: number; repos: SharedRepo[]; onlyLeft: RepoRef[]; onlyRight: RepoRef[] }
 
 /** Repositories as each side's deck-server takes them. */
 const sideRepos = (repos: SharedRepo[], side: "left" | "right") => repos.map((r) => ({ key: r.key, root: r[side] }));
@@ -42,9 +43,13 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     return local && other ? [local.id, other.id] : null;
   });
   const setPair = (v: [string, string]) => { setPickRaw(v); try { localStorage.setItem(PICK_KEY, JSON.stringify(v)); } catch { /* per-viewer convenience */ } };
-  const nameOf = (id: string | undefined) => (p.machines.find((m) => m.id === id)?.name ?? "?").toUpperCase();
-  const leftName = () => nameOf(pair()?.[0]);
-  const rightName = () => nameOf(pair()?.[1]);
+  const names = createMemo(() => { const at = (i: 0 | 1) => p.machines.find((m) => m.id === pair()?.[i]) ?? { id: "", name: "?" }; return tellApart(at(0), at(1)); });
+  const leftName = () => names()[0].full;
+  const rightName = () => names()[1].full;
+  const briefLeft = () => briefName(names()[0]);
+  const briefRight = () => briefName(names()[1]);
+  /** The machines a list offers: equal names by their ids. */
+  const offered = (m: SyncMachine) => (p.machines.some((x) => x.id !== m.id && x.name.trim().toUpperCase() === m.name.trim().toUpperCase()) ? `${m.name} · ${m.id}` : m.name).toUpperCase();
 
   /** Remembered skips on their way to the machines, one after another; a comparison waits for them. */
   let saving: Promise<unknown> = Promise.resolve();
@@ -67,10 +72,10 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
       api.machine<Manifest>(srv, "deck.harness.sync.manifest", { repos: [{ key: x.key, root: x.root }] }).then((m) => m.objects.filter((o) => o.scope)).catch(() => [] as SyncObj[])))).flat();
     const [xl, xr] = await Promise.all([extra(l, onlyLeft), extra(r, onlyRight)]);
     const elsewhere = elsewhereOf(c.rows, [...left.objects, ...xl], [...right.objects, ...xr]);
-    return { left, right, rows: c.rows, elsewhere, skipped: c.skipped ?? [], lastSync: c.last_sync_ms, repos: shared, onlyLeft, onlyRight };
+    return { pair: `${l} ${r}`, left, right, rows: c.rows, elsewhere, skipped: c.skipped ?? [], lastSync: c.last_sync_ms, repos: shared, onlyLeft, onlyRight };
   });
-  /** The comparison, or none after a failure: reading a failed resource throws, and that would take the whole window down. */
-  const got = () => (data.error ? undefined : data());
+  /** The comparison of this very pair (after a change of sides the old one is the other way round), or none after a failure: reading a failed resource throws, and that would take the whole window down. */
+  const got = () => { const d = data.error ? undefined : data(); return d?.pair === pair()?.join(" ") ? d : undefined; };
   const reposL = () => sideRepos(got()?.repos ?? [], "left");
   const reposR = () => sideRepos(got()?.repos ?? [], "right");
   const rows = () => got()?.rows ?? [];
@@ -137,10 +142,12 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     // Old → new: from the side that kept the base to the side that changed.
     const r = row();
     const flip = r?.status === "there" || r?.status === "newthere" || r?.status === "delhere";
+    // What an MCP server or a hook is made of comes as JSON without a file.
+    const path = (n: string) => (n === "json" ? "x.json" : n);
     return names.map((n) => {
       const a = flip ? b.left[n] ?? "" : b.right[n] ?? "";
       const z = flip ? b.right[n] ?? "" : b.left[n] ?? "";
-      return { name: n, lines: foldDiff(diffLines(a, z)) };
+      return { name: n, lines: foldDiff(relined(diffLines(a, z), hideInFile(path(n), a, true), hideInFile(path(n), z, true))) };
     });
   });
 
@@ -204,7 +211,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     finally { setRendering(false); }
   };
   const installed = (client: string) => client === "claude" || !!got()?.left.clients?.includes(client) || !!got()?.right.clients?.includes(client);
-  const where = (client: string) => [got()?.left.clients?.includes(client) ? leftName() : "", got()?.right.clients?.includes(client) ? rightName() : ""].filter(Boolean).join(", ");
+  const where = (client: string, left = leftName(), right = rightName()) => [got()?.left.clients?.includes(client) ? left : "", got()?.right.clients?.includes(client) ? right : ""].filter(Boolean).join(", ");
 
   const Clients = (q: { r: SyncRow }) => {
     const use = () => clientUse(q.r.scope ?? "", q.r.kind, q.r.name);
@@ -224,25 +231,26 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   );
 
   const Row = (q: { r: SyncRow }) => {
-    const opts = () => actionsOf(q.r.status, leftName(), rightName());
+    const opts = () => actionsOf(q.r.status, leftName(), rightName()), briefly = () => actionsOf(q.r.status, briefLeft(), briefRight());
+    const label = (of: ReturnType<typeof opts>) => of.find((o) => o.value === act())?.label ?? "SKIP";
     const act = () => actionOf(q.r, choice());
     const also = () => got()?.elsewhere[q.r.id];
-    const alsoText = (e: Elsewhere) => `${e.same ? "same content" : "same name, other content"} on ${q.r.status === "newhere" ? rightName() : leftName()}${e.scope ? ` in ${e.scope.toUpperCase()}` : ""}${e.name !== q.r.name ? ` as ${e.name}` : ""}`;
+    const alsoText = (e: Elsewhere, left = leftName(), right = rightName()) => `${e.same ? "same content" : "same name, other content"} on ${q.r.status === "newhere" ? right : left}${e.scope ? ` in ${e.scope.toUpperCase()}` : ""}${e.name !== q.r.name ? ` as ${e.name}` : ""}`;
     const flip = () => choose({ [q.r.id]: nextAction(q.r.status, act()) });
     const remembered = () => act() === "none" && !picked()[q.r.id] && !!got()?.skipped.includes(q.r.id);
     return (
         <div class="hs-row ui-row" classList={{ sel: sel() === q.r.id, "is-skip": q.r.status !== "same" && act() === "none" }} onClick={() => setSel(q.r.id)} onDblClick={() => flip()} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
-          title={`${q.r.name}${q.r.description ? ` — ${q.r.description}` : ""}${also() ? `\n${alsoText(also()!)}` : ""}${remembered() ? "\nSKIP remembered for these two machines" : ""}`}>
+          title={`${q.r.name}${q.r.description ? ` — ${hideInLine(q.r.description)}` : ""}${also() ? `\n${alsoText(also()!)}` : ""}${remembered() ? "\nSKIP remembered for these two machines" : ""}`}>
           <Pill s={q.r.status} />
-          <span class="hs-who"><button type="button" class="hs-open" aria-current={sel() === q.r.id ? "true" : undefined}>{q.r.name}</button><Show when={also()}>{(e) => <span class="hs-also" classList={{ same: e().same }}>{alsoText(e())}</span>}</Show></span>
+          <span class="hs-who"><button type="button" class="hs-open" aria-current={sel() === q.r.id ? "true" : undefined}>{q.r.name}</button><Show when={also()}>{(e) => <span class="hs-also" classList={{ same: e().same }}>{alsoText(e(), briefLeft(), briefRight())}</span>}</Show></span>
           <Clients r={q.r} />
           <span class={`hs-h ${["here", "conflict", "newhere", "delthere"].includes(q.r.status) ? "on" : ""}`}>{short(q.r.here)}</span>
           <span class={`hs-h ${["there", "conflict", "newthere", "delhere"].includes(q.r.status) ? "on" : ""}`}>{short(q.r.there)}</span>
           <Show when={opts().length} fallback={<span class="hs-h">—</span>}>
             <button type="button" class="hs-act" classList={{ on: act() !== "none" }} style={{ "--c": STATUS[q.r.status].color }}
-              title={`${opts().find((o) => o.value === act())?.label ?? "SKIP"}\ndouble-click to switch`} onDblClick={(e) => { e.stopPropagation(); flip(); }} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
-              onClick={(e) => { if (e.detail === 0) { e.stopPropagation(); flip(); } }}>
-              {opts().find((o) => o.value === act())?.label ?? "SKIP"}
+              title={`${label(opts())}\ndouble-click to switch`} onDblClick={(e) => { e.stopPropagation(); flip(); }} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
+              onClick={(e) => { if (e.detail === 0) { e.stopPropagation(); flip(); } }} aria-label={label(opts())}>
+              {label(briefly())}
             </button>
           </Show>
         </div>
@@ -250,6 +258,20 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   };
 
   const [shut, setShut] = createSignal<Record<string, boolean>>({});
+  /** A node's name where there is not enough room: first goes what both have in common. */
+  const Name = (q: { of: NodeName }) => <span class="hs-nm"><Show when={q.of.head}><span class="a">{q.of.head}</span></Show><span class="b">{q.of.tail}</span></span>;
+  /** One side: what it is in this comparison, and its machine. The list has the whole names; taking the other side's machine swaps them. */
+  const Side = (q: { role: string; i: 0 | 1 }) => (
+    <label class="hs-side" title={names()[q.i].full}>
+      <span class="micro">{q.role}</span>
+      <span class="hs-sel">
+        <select class="ui-field asel" value={pair()?.[q.i] ?? ""} onChange={(e) => { const now = pair(), v = e.currentTarget.value; if (!now) return; const o = now[1 - q.i] === v ? now[q.i] : now[1 - q.i]; setPair(q.i ? [o, v] : [v, o]); }}>
+          <For each={p.machines}>{(m) => <option value={m.id} selected={m.id === pair()?.[q.i]}>{offered(m)}</option>}</For>
+        </select>
+        <span class="hs-over" aria-hidden="true"><Name of={names()[q.i]} /></span>
+      </span>
+    </label>
+  );
 
   return (
     <section class="archive harness hsync">
@@ -258,13 +280,9 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
         {p.modeToggle}
         <Show when={p.machines.length > 1} fallback={<span class="micro">{wording.loadoutSync.needTwo}</span>}>
           <div class="hs-pair">
-            <select class="ui-field asel" title={leftName()} value={pair()?.[0] ?? ""} onChange={(e) => { const r = pair()?.[1] ?? ""; const l = e.currentTarget.value; setPair([l, l === r ? pair()?.[0] ?? r : r]); }}>
-              <For each={p.machines}>{(m) => <option value={m.id} selected={m.id === pair()?.[0]}>{m.name.toUpperCase()}</option>}</For>
-            </select>
+            <Side role="HERE" i={0} />
             <IconButton label="swap sides" title="swap sides" onClick={() => { const pr = pair(); if (pr) setPair([pr[1], pr[0]]); }}><Icon name="action.swap" /></IconButton>
-            <select class="ui-field asel" title={rightName()} value={pair()?.[1] ?? ""} onChange={(e) => { const l = pair()?.[0] ?? ""; const r = e.currentTarget.value; setPair([r === l ? pair()?.[1] ?? l : l, r]); }}>
-              <For each={p.machines}>{(m) => <option value={m.id} selected={m.id === pair()?.[1]}>{m.name.toUpperCase()}</option>}</For>
-            </select>
+            <Side role="THERE" i={1} />
           </div>
         </Show>
         <input class="ui-field arc-q hs-q" placeholder="search: name, kind…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
@@ -294,7 +312,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
           <Show when={pair()} fallback={<div class="arc-empty">NEEDS TWO MACHINES</div>}>
             <Show when={!data.error} fallback={<div class="src-err" role="alert"><Notice tone="danger">{errorText()}</Notice></div>}>
               <Show when={got()} fallback={<div class="arc-empty">COMPARING…</div>}>
-                <div class="hs-cols"><span>STATUS</span><span>OBJECT</span><span title="Claude · Codex · Copilot · Gemini">C X P G</span><span title={leftName()}>{leftName()}</span><span title={rightName()}>{rightName()}</span><span>ACTION</span></div>
+                <div class="hs-cols"><span>STATUS</span><span>OBJECT</span><span title="Claude · Codex · Copilot · Gemini">C X P G</span><span title={leftName()}>HERE</span><span title={rightName()}>THERE</span><span>ACTION</span></div>
                 <For each={scopes()}>{(sc) => (
                   <div class="hs-scope">
                     <div class="hs-hd ui-row" classList={{ personal: !sc.scope }} onClick={() => setShut((s) => ({ ...s, [`@${sc.scope}`]: !s[`@${sc.scope}`] }))}>
@@ -355,21 +373,21 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                 <div class="hvh">
                   <div class="hvh-l">
                     <div class="hvh-t"><span class="nm">{r().name}</span><span class="hvh-k">{kindTitle(r().kind)}</span><Pill s={r().status} /></div>
-                    <div class="hvh-p">{r().scope ? `${got()?.repos.find((x) => x.key === r().scope)?.name ?? r().scope} · ` : ""}{r().description ?? r().id}</div>
+                    <div class="hvh-p">{r().scope ? `${got()?.repos.find((x) => x.key === r().scope)?.name ?? r().scope} · ` : ""}{hideInLine(r().description ?? r().id)}</div>
                   </div>
                 </div>
                 <div class="hs-tri" style={{ "--c": STATUS[r().status].color }}>
-                  <div class={`m ${["here", "conflict", "newhere", "delthere"].includes(r().status) ? "ch" : ""}`}><div class="l">HERE</div><div class="n" title={leftName()}>{leftName()}</div><div class="h">{short(r().here)}</div><div class="w">{r().here ? when(r().here_mtime_ms) : "none"}</div></div>
+                  <div class={`m ${["here", "conflict", "newhere", "delthere"].includes(r().status) ? "ch" : ""}`}><div class="l">HERE</div><div class="n" title={leftName()}><Name of={names()[0]} /></div><div class="h">{short(r().here)}</div><div class="w">{r().here ? when(r().here_mtime_ms) : "none"}</div></div>
                   <div class="ar">{r().status === "same" ? "=" : "≠"}</div>
                   <div class="m base"><div class="l">BASE</div><div class="n">LAST SYNC</div><div class="h">{short(r().base)}</div><div class="w">{r().base ? when(got()?.lastSync ?? 0) : "never synced"}</div></div>
                   <div class="ar">{r().status === "same" ? "=" : "≠"}</div>
-                  <div class={`m ${["there", "conflict", "newthere", "delhere"].includes(r().status) ? "ch" : ""}`}><div class="l">THERE</div><div class="n" title={rightName()}>{rightName()}</div><div class="h">{short(r().there)}</div><div class="w">{r().there ? when(r().there_mtime_ms) : "none"}</div></div>
+                  <div class={`m ${["there", "conflict", "newthere", "delhere"].includes(r().status) ? "ch" : ""}`}><div class="l">THERE</div><div class="n" title={rightName()}><Name of={names()[1]} /></div><div class="h">{short(r().there)}</div><div class="w">{r().there ? when(r().there_mtime_ms) : "none"}</div></div>
                 </div>
                 <Show when={r().status === "conflict"}>
                   <div class="hs-sub" style="color:var(--status-sync-conflict)">RESOLVE</div>
                   <div class="hs-resolve">
-                    <Button onClick={() => choose({ [r().id]: "push" })}>TAKE {leftName()} →</Button>
-                    <Button onClick={() => choose({ [r().id]: "pull" })}>← TAKE {rightName()}</Button>
+                    <Button title={leftName()} aria-label={`TAKE ${leftName()} →`} onClick={() => choose({ [r().id]: "push" })}>TAKE {briefLeft()} →</Button>
+                    <Button title={rightName()} aria-label={`← TAKE ${rightName()}`} onClick={() => choose({ [r().id]: "pull" })}>← TAKE {briefRight()}</Button>
                     <span class="micro">{r().base ? "changed on both machines since the last sync" : "differs and was never synced: pick the one to keep"}</span>
                   </div>
                 </Show>
@@ -378,7 +396,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                   <For each={CLIENTS}>{(c) => { const u = () => clientUse(r().scope ?? "", r().kind, r().name)[c.id]; return (
                     <div classList={{ off: !u() }}><b>{c.letter}</b><span class="n">{c.name}</span>
                       <span class="w">{!u() ? "cannot use this" : u() === "source" ? "the source" : u()}</span>
-                      <span class="w is-at" title={where(c.id)}>{c.id === "claude" || !u() ? "" : where(c.id) || "not installed"}</span>
+                      <span class="w is-at" title={where(c.id)}>{c.id === "claude" || !u() ? "" : where(c.id, briefLeft(), briefRight()) || "not installed"}</span>
                     </div>
                   ); }}</For>
                 </div>

@@ -34,12 +34,17 @@ export function loadoutScene(kinds: string[]) {
       ...named(root, "skill", ".claude/skills", ["deploy:ship this service:ops", "seed-data:fill a local database:database"].slice(i % 3 ? 0 : 1)), ...named(root, "command", ".claude/commands", ["review:review with the rules of this repository:review"])] };
   };
   const SECRETS = JSON.stringify({ model: "opus", env: { DEMO_TOKEN: "demo-value-one", REGION: "demo-value-two" }, mcpServers: { tracker: { command: "npx", args: ["tracker", "--api-key", "demo-value-three"], headers: { Authorization: "Bearer demo-value-four" } } } }, null, 2);
+  // The same secrets in text (#251): front matter, prose, a code block, a script.
+  const TEXT = "---\nname: deploy\ndescription: ship it\nhooks:\n  env:\n    REGION: demo-value-five\n---\n# Deploy\n\nRun the release pipeline with `API_TOKEN=demo-value-six ./release.sh`.\n\n- Password: demo-value-seven\n- see [the board](https://me:demo-value-eight@example.com/b?token=demo-value-nine)\n\n```toml\nmodel = \"m\"\n[mcp_servers.tracker.env]\nREGION = \"demo-value-ten\"\n```\n";
+  const SCRIPT = (n: string) => `#!/bin/sh\nset -eu\nexport API_TOKEN=demo-value-${n}\ncurl -H "Authorization: Bearer demo-value-${n}" https://example.com/release\n`;
   return {
+    /** What SYNC compares of an object: two sides that differ in a secret alone. */
+    parts: (server: string) => (on("secrets") ? { files: { "SKILL.md": btoa(TEXT), "release.sh": btoa(SCRIPT(/try/.test(server) ? "here" : "there")) } } : null),
     scan: (server: string) => {
       if (on("down") && /try/.test(server)) throw new Error("the node did not answer in 20 seconds: connect ETIMEDOUT");
       if (on("none")) return [];
-      return [{ key: "personal", name: "Personal", root: "C:/Users/me/.claude", personal: true, exists: true, items: personal() }, ...(on("many") ? REPOS : REPOS.slice(0, 1)).map(repo)];
+      return [{ key: "personal", name: "Personal", root: "C:/Users/me/.claude", personal: true, exists: true, items: on("secrets") ? personal().map((x) => (x.name === "deploy" ? { ...x, description: "ship it with API_TOKEN=demo-value-zero" } : x)) : personal() }, ...(on("many") ? REPOS : REPOS.slice(0, 1)).map(repo)];
     },
-    read: (path: string) => (/\.json$/.test(path) ? SECRETS : null),
+    read: (path: string) => (/\.json$/.test(path) ? SECRETS : on("secrets") ? TEXT : null),
   };
 }

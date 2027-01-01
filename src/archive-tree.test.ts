@@ -72,6 +72,12 @@ describe("groupRepos / moveRepo", () => {
     expect(sec[1].repos.map((r) => r.name)).toEqual(["notes"]);
     expect(sec[2].repos).toEqual([]);
   });
+  it("moveRepo gives the same list back when nothing changes, and heals a repo that stood twice", () => {
+    expect(moveRepo(groups, "Notes", "p")).toBe(groups);
+    expect(moveRepo(groups, "deck", null)).toBe(groups);
+    const twice = [{ ...groups[0], repos: ["deck"] }, { ...groups[1], repos: ["Deck"] }];
+    expect(moveRepo(twice, "deck", "e").map((g) => g.repos)).toEqual([[], ["deck"]]);
+  });
   it("moveRepo puts a repo in exactly one group, or back to main with null", () => {
     const moved = moveRepo(groups, "Atlas", "e");
     expect(moved[1].repos).toEqual(["atlas"]);
