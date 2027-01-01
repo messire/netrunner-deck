@@ -112,8 +112,8 @@ export const OUTLINES = {
   "state.queued": { fill: "M2 7H4V9H2ZM7 7H9V9H7ZM12 7H14V9H12Z" },
   "state.stopped": { fill: "M3 3H13V13H3Z" },
   "state.warning": { fill: "M8 1L16 15H0ZM7 6H9V10H7ZM7 11H9V13H7Z" },
-  "state.linked": { line: `${LINKS}M5 8H11` },
-  "state.lost": { line: "M5.5 3.5H4.5C2.5 3.5 1.5 4.5 1.5 6.5C1.5 8.5 2.5 9.5 4.5 9.5H5.5M10.5 6.5H11.5C13.5 6.5 14.5 7.5 14.5 9.5C14.5 11.5 13.5 12.5 11.5 12.5H10.5M5 6.5H6.5M9.5 9.5H11" },
+  "state.linked": { line: LINKS, fill: "M5 7H11V9H5Z" },
+  "state.lost": { line: `${LINKS}M6 13.5L10 2.5` },
   "state.unknown": { line: "M4.5 5.5C4.5 3.5 6 2.5 8 2.5C10 2.5 11.5 3.5 11.5 5.5C11.5 7.5 8 7.5 8 10", fill: "M7 12H9V14H7Z" },
 } as const satisfies Record<string, Drawing>;
 

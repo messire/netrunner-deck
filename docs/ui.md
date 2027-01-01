@@ -52,7 +52,9 @@ its tokens; a screen never sets them, whatever the state: it gives the part a to
 
 States are classes or ARIA on the part: `:hover`, `:active`, `:focus-visible`, `.sel` / `aria-selected`,
 `aria-pressed`, `:disabled` / `aria-disabled`, and a row's tone. None changes a size. What is on
-(`aria-pressed`) stays in `choice-*` under the pointer too, a step deeper: the click shows at once.
+(`aria-pressed`) stays in `choice-*` under the pointer too, a step deeper: the click shows at once. The keyboard's ring is `focus-ring`, 3:1 on
+what it lies on: round a control and a `<select>`, inside a row, where the coloured edge steps in to leave it
+whole; a field that is typed in has its contour in `focus-field`.
 
 ## Region, RegionHead
 

@@ -280,10 +280,10 @@ describe("contrast", () => {
       // Button: fill = hue mixed 14 % (hover), 22 % (pressed), 32 % (active) into surface-control.
       for (const [hue, ink] of [["accent-primary", "text-accent-on-tint"], ["danger", "text-danger-on-tint"], ["success", "text-success-on-tint"]] as [TokenName, TokenName][])
         for (const p of [0.14, 0.22, 0.32]) check(`${hue} ${p * 100}% → ${ink}`, solid(ink), mix(solid(hue), solid("surface-control"), p));
-      // Tag: fill = its text colour mixed 20 % (hover) / 36 % (active) into tag-fill; at rest the text on tag-fill.
+      // Tag: fill = its text colour mixed 20 % (hover) / 30 % (active) into tag-fill; at rest the text on tag-fill.
       for (const [text, ink] of [["text-accent", "text-accent-on-tint"], ["text-warning", "text-warning-on-tint"], ["text-success", "text-success-on-tint"]] as [TokenName, TokenName][]) {
         check(`tag-fill → ${text}`, solid(text), solid("tag-fill"));
-        for (const p of [0.2, 0.36]) check(`${text} ${p * 100}% on tag-fill → ${ink}`, solid(ink), mix(solid(text), solid("tag-fill"), p));
+        for (const p of [0.2, 0.3]) check(`${text} ${p * 100}% on tag-fill → ${ink}`, solid(ink), mix(solid(text), solid("tag-fill"), p));
       }
       for (const g of ["surface-app", "surface-panel"] as TokenName[])
         for (const t of ["status-run-idle-label", "text-inactive-card", "text-placeholder"] as TokenName[])

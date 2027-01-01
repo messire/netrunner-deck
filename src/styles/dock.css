@@ -36,7 +36,6 @@
 .ct-main{display:flex;align-items:baseline;gap:6px;min-width:0;border:0;background:none;padding:0;text-align:left;color:inherit;cursor:pointer;font:inherit;outline:none}
 /* the whole card opens its details; what lies on it keeps its own press */
 .ct-main::after{content:"";position:absolute;inset:0}
-.ct:has(>.ct-main:focus-visible){outline:1px solid var(--focus-ring);outline-offset:-1px}
 .ct-main>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ct-n{flex:0 1 auto;min-width:0;font-weight:var(--weight-strong);color:var(--text-highlight)}
 .ct.is-unknown .ct-n,.ct.is-stopped .ct-n{color:var(--text-default)}
