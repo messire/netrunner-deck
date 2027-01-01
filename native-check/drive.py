@@ -19,6 +19,7 @@ R = {"env": {}, "checks": []}
 def save():
     json.dump(R, open(os.path.join(OUT, "result.json"), "w", encoding="utf8"), indent=1, ensure_ascii=False)
 def rec(ctx, name, ok, **data):
+    BEAT[0] = time.time(); BEAT[1] = name
     R["checks"].append({**ctx, "check": name, "ok": None if ok is None else bool(ok), **data}); save()
     print("ok  " if ok else "----" if ok is None else "FAIL", ctx, name, json.dumps(data, ensure_ascii=False)[:420])
 def shot(name):
@@ -32,6 +33,7 @@ class INPUT(C.Structure): _fields_ = [("type", W.DWORD), ("u", IU)]
 def send(i):
     if u.SendInput(1, C.byref(i), C.sizeof(INPUT)) != 1: raise RuntimeError(f"SendInput refused, error {C.get_last_error()}")
 def move(x, y):
+    BEAT[0] = time.time(); BEAT[1] = f"move {x},{y}"
     w, h = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
     send(INPUT(0, IU(mi=MI(-(-x * 65536 // w), -(-y * 65536 // h), 0, 0x8001, 0, 0)))); time.sleep(.012)
 def button(down): send(INPUT(0, IU(mi=MI(0, 0, 0, 2 if down else 4, 0, 0))))
@@ -128,7 +130,9 @@ class App:
             except Exception as e:
                 print("the page did not come:", str(e)[:200]); print("\n".join(s.log[-20:])); print(s.page.evaluate("[document.readyState, document.documentElement.outerHTML.slice(0, 200), document.body?.innerHTML.slice(0, 900), performance.getEntriesByType('resource').length]")); save()
         for h in others(s.proc.pid): u.ShowWindow(h, 6)
-        key(0x12); key(0x12, True); u.SetForegroundWindow(s.hwnd); time.sleep(.5)
+        c = s.client(); u.SetForegroundWindow(s.hwnd); time.sleep(.3)
+        g = s.free(); g = [r for r in g if r["what"] in ("titlebar", "title-info")] or g; click(*s.at((g[0]["from"] + g[0]["to"]) / 2, g[0]["y"]))
+        R["env"]["foreground"] = u.GetForegroundWindow() == s.hwnd
     def find(s):
         got = []
         def each(h, _):
@@ -310,6 +314,16 @@ def guarded(a, ctx, fn, *args):
         try: button(0)
         except Exception: pass
 
+def alt(a, ctx):
+    """Alt pressed and released alone: does the page still answer?"""
+    t = threading.Thread(target=lambda: None); page = a.page; t0 = time.time(); done = []
+    def esc():
+        time.sleep(8)
+        if not done: done.append("Esc after 8 s"); shot("alt"); key(0x1B); key(0x1B, True)
+    threading.Thread(target=esc, daemon=True).start()
+    key(0x12); time.sleep(.05); key(0x12, True); time.sleep(.5); page.evaluate("1 + 1"); dt = time.time() - t0; stuck = bool(done); done.append("end")
+    rec(ctx, "Alt alone: the page answers", not stuck, seconds=round(dt, 2), released_by="Esc" if stuck else None)
+
 def close(a, ctx):
     b = a.box(FIXED[3]); click(*a.at(b["x"], b["y"]))
     try: code = a.proc.wait(15)
@@ -326,7 +340,7 @@ def main():
         try: urllib.request.urlopen(URL, timeout=2); break
         except Exception: time.sleep(1)
     with sync_playwright() as pw:
-        for pct in (100, 125):
+        for pct in [int(os.environ.get("SCALE", "100"))]:
             how = set_scale(pct); extra = "" if how else f"--force-device-scale-factor={pct / 100}"
             a = App(pw, extra); base = {"scale": pct, "scale_by": how or extra}
             wait_bar(a.page); print("window", a.page.evaluate("[document.visibilityState, document.hasFocus()]"), a.rect(), a.client(), u.GetDpiForWindow(a.hwnd))
@@ -343,10 +357,35 @@ def main():
                             a.scene("?tabs=20", CHAT, theme); a.place(css); guarded(a, ctx, sections); guarded(a, ctx, menu, tag + "-menu")
                         a.scene("?tabs=20", {**CHAT, "deck.view": "telemetry"}, theme); a.place(css)
                         tctx = {**ctx, "scene": "TELEMETRY"}; guarded(a, tctx, visible, tag + "-telemetry"); guarded(a, tctx, dragging)
-                guarded(a, base, close)
+                guarded(a, base, alt); guarded(a, base, close)
             finally: a.bye()
         set_scale(100)
     subprocess.run(f"taskkill /F /T /PID {vite.pid}", shell=True)
+# The artifact's host is not reachable from everywhere: the same files in the log.
+import base64, io
+from PIL import Image
+def dump(name, data):
+    t = base64.b64encode(data).decode(); print(f"@@BEGIN {name}"); [print("@@" + t[i:i + 4000]) for i in range(0, len(t), 4000)]; print("@@END")
+def dump_all():
+    dump("result.json", open(os.path.join(OUT, "result.json"), "rb").read())
+    for f in sorted(os.listdir(OUT)):
+        if f.endswith(".png"):
+            b = io.BytesIO(); Image.open(os.path.join(OUT, f)).convert("RGB").quantize(128, dither=Image.Dither.NONE).save(b, "PNG", optimize=True); dump(f, b.getvalue())
+
+import threading
+BEAT = [time.time(), "start"]
+def watch():
+    """Nothing for 45 s: say where, press Esc (ends a menu or a drag that waits for input); still nothing: dump and end."""
+    n = 0
+    while True:
+        time.sleep(1)
+        if time.time() - BEAT[0] < 45: n = 0; continue
+        n += 1
+        if n == 1:
+            f = sys._current_frames()[threading.main_thread().ident]; at = "".join(traceback.format_stack(f)[:6]); print("HANG", BEAT[1], at)
+            R.setdefault("hangs", []).append({"after": BEAT[1], "stack": at}); shot(f"hang-{len(R['hangs'])}"); save(); button(0); key(0x1B); key(0x1B, True)
+        if n == 20: print("HANG goes on after Esc"); R["error"] = "hang"; save(); dump_all(); sys.stdout.flush(); os._exit(1)
+threading.Thread(target=watch, daemon=True).start()
 try: main()
 except Exception as e:
     traceback.print_exc(); R["error"] = str(e)[:900]
@@ -354,13 +393,5 @@ except Exception as e:
     except Exception: pass
 bad = [c for c in R["checks"] if c["ok"] is False]; R["summary"] = {"ok": sum(c["ok"] is True for c in R["checks"]), "failed": len(bad)}; save()
 print(json.dumps(R["env"], ensure_ascii=False)); print(R["summary"]); [print("FAILED", json.dumps(b, ensure_ascii=False)) for b in bad]
-# The artifact's host is not reachable from everywhere: the same files in the log.
-import base64, io
-from PIL import Image
-def dump(name, data):
-    t = base64.b64encode(data).decode(); print(f"@@BEGIN {name}"); [print("@@" + t[i:i + 4000]) for i in range(0, len(t), 4000)]; print("@@END")
-dump("result.json", open(os.path.join(OUT, "result.json"), "rb").read())
-for f in sorted(os.listdir(OUT)):
-    if f.endswith(".png"):
-        b = io.BytesIO(); Image.open(os.path.join(OUT, f)).convert("RGB").quantize(128, dither=Image.Dither.NONE).save(b, "PNG", optimize=True); dump(f, b.getvalue())
+dump_all()
 sys.exit(1 if bad or R.get("error") or not R["checks"] else 0)

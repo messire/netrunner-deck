@@ -9,6 +9,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   window:
+    strategy:
+      fail-fast: false
+      matrix:
+        scale: [100, 125]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -42,9 +46,11 @@ jobs:
           key: ${{ steps.exe.outputs.cache-primary-key }}
       - run: pip install playwright pillow
       - run: python -X utf8 -u native-check/drive.py
-        timeout-minutes: 20
+        timeout-minutes: 14
+        env:
+          SCALE: ${{ matrix.scale }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-window
+          name: native-window-${{ matrix.scale }}
           path: native-check/out
