@@ -1,5 +1,4 @@
 /* TELEMETRY (#153): the screen, its chart (UsageChart) and ShareBar. Tokens only, as everywhere (docs/theming.md). */
-.vseal[data-view=telemetry]{--seal-mark:var(--seal-telemetry)}
 .telemetry{grid-column:1/-1;overflow:auto;padding:var(--space-2) var(--space-3) var(--space-3);font-size:var(--size-text);background:linear-gradient(var(--overlay-wash-main),var(--overlay-wash-main)),var(--backdrop-main) var(--backdrop-main-place)}
 /* Small explanations, ages and reasons are read here, not skimmed: the stronger of the two quiet inks (contrast.mjs measures it, #224) */
 .telemetry :is(.micro,.arc-empty){color:var(--text-dim)}

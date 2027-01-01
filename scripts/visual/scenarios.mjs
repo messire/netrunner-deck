@@ -79,6 +79,7 @@ export const scenarios = [
   { name: "menu-workspace-transfer-sub", expect: ".menu.sub", query: "?xfer=1", storage: TERM, steps: [{ rightClick: `${trialSec} .wt-hd >> nth=0` }, { hover: '.menu >> text="COPY TO"' }] },
   { name: "menu-identity", expect: ".menu", storage: CHAT, steps: [{ scrollIntoView: identitiesHead }, { rightClick: ".side .bio:has-text('SPARE')" }] },
   { name: "menu-server-scope", expect: "#srv-menu, .srv-anchor", storage: TERM, steps: [{ click: vtab("NETRUNNER DECK") }] },
+  { name: "titlebar-sections-menu", expect: ".section-menu", storage: TERM, size: { width: 700, height: 600 }, steps: [{ click: ".vmore" }] },
   { name: "tabbar-hover", storage: TERM, steps: [{ hover: '.tabs .tab:has-text("TESTS")' }] },
 
   // ---- overlays ----------------------------------------------------------

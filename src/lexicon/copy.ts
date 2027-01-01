@@ -63,6 +63,9 @@ export function buildWording(t: Terms) {
       archives: `${states.archived.toLowerCase()} ${runs} kept for restore`,
       telemetry: `what the model calls of your ${nodes} cost`,
       updates: `${messages.update.available} (${sections.updates})`,
+      /** The menu of the sections the bar has no room for, and the window's buttons (accessible names). */
+      more: "more sections",
+      minimize: "minimize", maximize: "maximize", close: "close",
       config: `${sections.deckConfig} (Ctrl+,)`,
       configState: (down: boolean, found: boolean, rebootWaits: boolean, update: boolean) =>
         `${sections.deckConfig}${down ? ` — a ${node} is offline` : ""}${found ? ` — new ${node} ${phrases.detected.toLowerCase()}` : ""}${rebootWaits ? ` — a ${node} waits for a ${reboot}` : ""}${update ? ` — ${messages.update.available.toLowerCase()}` : ""}`,

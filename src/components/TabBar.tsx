@@ -9,7 +9,13 @@ import { wording } from "../lexicon/copy";
 
 /** One tab as the strip shows it. */
 interface TabItem { tab_id: string; pane?: string; label: string; status: AgentStatus; on: boolean }
+const EDGE = { l: "‹", r: "›" };
+/** A state's sign on a tab and in the pulse. */
+const markOf = (s: AgentStatus) => (s === "working" ? "◆" : s === "blocked" ? "◈" : "◇");
 type Press = MouseEvent & { currentTarget: HTMLElement };
+
+/** How much of the strip's end fades where more is hidden (`--tab-fade` in tabs.css), px. */
+const FADE = 28;
 
 /** A mouse press leaves no focus behind: a later Space or Enter must not press the tab again. */
 const letGo = (e: Press) => e.currentTarget.blur();
@@ -54,13 +60,20 @@ export default function TabBar(p: {
   const active = createMemo(() => tabs().find((t) => t.on)?.tab_id ?? null);
 
   let strip!: HTMLDivElement;
+  // More tabs before or after what is seen: that side fades and has its arrow.
+  const [more, setMore] = createSignal({ l: false, r: false }, { equals: (a, b) => a.l === b.l && a.r === b.r });
+  const edges = () => setMore({ l: strip.scrollLeft > 1, r: strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 1 });
   const els = new Map<string, HTMLElement>();
   /** Scrolls the strip, and nothing else, to a tab. */
   const reveal = (id: string | null) => {
     const el = id === null ? undefined : els.get(id);
     if (!el) return;
     const a = el.getBoundingClientRect(), b = strip.getBoundingClientRect();
-    strip.scrollLeft = revealAt(a.left - b.left + strip.scrollLeft, a.width, strip.scrollLeft, strip.clientWidth);
+    const left = a.left - b.left + strip.scrollLeft;
+    // With room for the fade beside it, unless it is the last one there.
+    const wide = a.width + 2 * FADE > strip.clientWidth ? 0 : FADE;
+    strip.scrollLeft = Math.max(0, revealAt(left - wide, a.width + 2 * wide, strip.scrollLeft, strip.clientWidth));
+    edges();
   };
   const focusTab = (id: string) => { els.get(id)?.focus({ preventScroll: true }); reveal(id); };
 
@@ -122,7 +135,8 @@ export default function TabBar(p: {
 
   return (
     <div class="tabs" onKeyDown={onKey}>
-      <div class="tab-list" ref={strip} role="tablist" aria-label={wording.nav.tabs} onWheel={onWheel}>
+      <i class="tab-edge l" classList={{ on: more().l }} aria-hidden="true">{EDGE.l}</i>
+      <div class="tab-list" classList={{ "more-l": more().l, "more-r": more().r }} ref={strip} role="tablist" aria-label={wording.nav.tabs} onWheel={onWheel} onScroll={edges}>
         <For each={tabs()}>{(t) => {
           const name = () => `${t.label} · ${runState(t.status)}`;
           onCleanup(() => els.delete(t.tab_id));
@@ -132,11 +146,12 @@ export default function TabBar(p: {
               onFocus={() => setFocused(t.tab_id)} onBlur={() => setFocused(null)}
               onClick={(e) => { if (e.detail > 0) letGo(e); if (t.pane) p.onSelectPane(t.pane); }}
               onContextMenu={(e) => menu(e, t.tab_id)}>
-              <span><span class="tab-st">{t.status === "working" ? "◆" : t.status === "blocked" ? "◈" : "◇"}</span> {t.label.toUpperCase()}</span>
+              <i class="tab-seal" aria-hidden="true" /><span class="tab-st">{markOf(t.status)}</span><span class="tab-n">{t.label.toUpperCase()}</span>
             </button>
           );
         }}</For>
       </div>
+      <i class="tab-edge r" classList={{ on: more().r }} aria-hidden="true">{EDGE.r}</i>
       <Show when={workspaceId()}>{(id) => (
         <button type="button" class="tab add" aria-label={wording.nav.newTab} title={wording.nav.newTabHint}
           onClick={(e) => { if (e.detail > 0) letGo(e); p.onNewTab(id()); }}>+</button>
@@ -159,29 +174,23 @@ export default function TabBar(p: {
   );
 }
 
-/** Agent pulse · AFTER LIFE · clock — the titlebar's right-hand strip, next to the zone. */
+/** How many agents work, and a mark for each: the title bar's count. */
 export function Pulse(p: { tree?: Tree }) {
   const pulse = createMemo(() => {
-    const agents = p.tree?.agents ?? [];
-    const order: Record<string, number> = { working: 0, blocked: 1 };
-    const glyph: Record<string, string> = { working: "◆", blocked: "◈" };
-    const states = agents.map((a) => a.agent_status).sort((a, b) => (order[a] ?? 2) - (order[b] ?? 2));
-    const busy = states.filter((s) => s === "working").length;
-    return `${states.slice(0, 8).map((s) => glyph[s] ?? "◇").join("")} ${busy}/${states.length}`;
+    const states = (p.tree?.agents ?? []).map((a) => a.agent_status).sort((a, b) => WEIGHT(a) - WEIGHT(b));
+    return { marks: states.slice(0, 8).map(markOf).join(""), count: `${states.filter((s) => s === "working").length}/${states.length}` };
   });
-  return (
-    <div class="pulse-strip">
-      <span class="r" title={wording.title.pulse}>{pulse()}</span><span class="m">▕</span>
-      {/* The decoration stays in every set; a set without the sign leaves only its phrase out. */}
-      <Glitch text={wording.title.afterlife(lexicon.flavor.afterlife)} />
-    </div>
-  );
+  return <span class="pulse-strip r" title={wording.title.pulse} data-tauri-drag-region>{pulse().marks} {pulse().count}</span>;
 }
+const WEIGHT = (s: AgentStatus) => (s === "working" ? 0 : s === "blocked" ? 1 : 2);
+
+/** AFTER LIFE, the bar's decoration; a set without the sign draws nothing. */
+export const Sign = () => <Show when={wording.title.afterlife(lexicon.flavor.afterlife)}>{(text) => <span class="title-sign"><Glitch text={text()} /></span>}</Show>;
 
 export function Clock() {
   const fmt = () => new Date().toTimeString().slice(0, 5);
   const [now, setNow] = createSignal(fmt());
   const timer = setInterval(() => setNow(fmt()), 10000);
   onCleanup(() => clearInterval(timer));
-  return <span class="clock">{now()}</span>;
+  return <span class="clock" data-tauri-drag-region>{now()}</span>;
 }

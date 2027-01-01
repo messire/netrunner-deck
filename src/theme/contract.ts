@@ -198,7 +198,7 @@ export const TOKEN_GROUPS = {
     "rule-side": "image", "rule-side-width": "length", "rule-bar": "image", "rule-bar-width": "length",
     "stroke-heading": "image", "stroke-heading-height": "length", "stroke-active": "image", "stroke-active-height": "length", "stroke-active-width": "length",
     "tab-current-fill": "paint",
-    "tab-current-ink": "color", "view-current-fill": "paint", "view-current-ink": "color", "chat-question-line": "color",
+    "tab-current-ink": "color", "view-current-fill": "paint", "view-current-ink": "color", "dock-current-fill": "paint", "dock-current-ink": "color", "chat-question-line": "color",
     "backdrop-side-place": "any", "backdrop-main-place": "any", "backdrop-aside-place": "any",
     "backdrop-aside-mist": "image", "backdrop-aside-mist-height": "length", "motion-blink": "any"
   },

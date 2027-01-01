@@ -13,6 +13,12 @@
 .bm-line:hover .bm-x,.bm-x:focus-visible{opacity:1}
 .bm-x:hover{color:var(--text-danger)}
 .tab-list{flex:0 1 auto;min-width:0;display:flex;align-items:stretch;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+/* more tabs that way: the strip fades out there, with an arrow in its last pixels */
+.tab-list.more-l{mask:linear-gradient(90deg,transparent 14px,currentColor var(--tab-fade))}
+.tab-list.more-r{mask:linear-gradient(270deg,transparent 14px,currentColor var(--tab-fade))}
+.tab-list.more-l.more-r{mask:linear-gradient(90deg,transparent 14px,currentColor var(--tab-fade),currentColor calc(100% - var(--tab-fade)),transparent calc(100% - 14px))}
+.tab-edge{position:relative;z-index:1;flex:none;width:0;align-self:center;visibility:hidden;pointer-events:none;color:var(--text-accent);font:var(--weight-strong) var(--size-glyph)/1 var(--font-mono)}
+.tab-edge.on{visibility:visible}.tab-edge.l{left:5px}.tab-edge.r{display:flex;justify-content:flex-end;right:5px}
 /* its names give way before the room of the tabs and + does */
 .tab-nav{flex:none;max-width:calc(100% - 160px);margin-left:auto;display:flex;align-items:stretch}
 .nav-b{min-width:0;display:flex;align-items:center;gap:6px;padding:0 10px;border:0;background:none;color:var(--text-label);font:inherit;font-size:var(--size-caption);letter-spacing:var(--tracking-meta);white-space:nowrap;cursor:pointer}

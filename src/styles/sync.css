@@ -61,7 +61,7 @@
 /* Needs attention: a yellow "!" in a triangle (a server waits for a reboot). */
 .warn-tri{display:inline-grid;place-items:end center;width:15px;height:13px;margin:0 6px;flex:none;vertical-align:-2px;background:var(--attention);color:var(--text-on-attention);clip-path:polygon(50% 0,100% 100%,0 100%);font:var(--weight-black) var(--size-caption-tiny)/11px var(--font-mono);font-style:normal;animation:warn-tri 1.6s ease-in-out infinite}
 @keyframes warn-tri{50%{opacity:.5}}
-.gear .warn-tri{position:absolute;top:4px;left:0;margin:0}
+.gear .warn-tri{position:absolute;top:3px;left:-2px;margin:0}
 .prefs .pnav a .warn-tri{margin:0 0 0 auto}
 .rigs{display:flex;flex-direction:column;margin:8px 0 14px}
 .rig{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:14px;border-bottom:var(--border-hairline) solid var(--line-divider);border-left:3px solid transparent;padding:6px 10px}
