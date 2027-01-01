@@ -9,8 +9,8 @@ export default function NewWorktreeBox(p: { repo: string; onCreate: (branch: str
     <Dialog onClose={() => p.onClose()} size="wide" keyStop="all" onEnter={go} initialFocus={() => branch}
       title="▞ NEW WORKTREE" crumb={<span>› {p.repo}</span>} hint="git worktree add · opens as a space in this repo"
       actions={<><Button onClick={() => p.onClose()}>CANCEL</Button><Button variant="primary" onClick={go}>CREATE</Button></>}>
-      <label class="wiz-field"><span>branch</span><input ref={branch} class="ui-field arc-q wide" placeholder="feature/my-change — existing branch is checked out, a new one is created" /></label>
-      <label class="wiz-field"><span>base</span><input ref={base} class="ui-field arc-q wide" placeholder="optional: ref to branch from (default HEAD), e.g. origin/main" /></label>
+      <label class="wiz-field"><span>branch</span><input ref={branch} class="ui-field arc-q wide" placeholder="feature/my-change" /><span class="set-h">an existing branch is checked out, a new one is created</span></label>
+      <label class="wiz-field"><span>base</span><input ref={base} class="ui-field arc-q wide" placeholder="HEAD" /><span class="set-h">optional: the ref to branch from, e.g. origin/main</span></label>
     </Dialog>
   );
 }

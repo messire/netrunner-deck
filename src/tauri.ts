@@ -552,6 +552,16 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
           if (!orchestrated || args.server !== "deck-server/try") throw new Error(`the server refused ${m}: unknown_method: unknown method ${m}`);
           return orchestrated(m, p);
         }
+        // `?ice`: a deck-server that checks the commands of its runs, one rule off, one run locked.
+        if (q.has("ice") && m.startsWith("deck.guard.")) {
+          const rule = (id: string, action: "deny" | "ask", reason: string) => ({ id, action, tools: "Bash", patterns: [id], reason, builtin: true, on: true });
+          const ice = ((window as any).__deckIce ??= { enabled: true, problems: [], file: "/home/me/.config/deck-server/guard.toml", locked: [{ pane_id: "w1:p2", since_ms: 1, reason: "rm-root: the command would delete a whole home folder" }],
+            rules: [rule("rm-root", "deny", "deletes a whole disk or a home folder"), rule("force-push", "ask", "rewrites the history of a shared branch; the others lose what they have built on it"), { ...rule("drop-table", "ask", "deletes a table of a database"), on: false }] });
+          if (p.enabled !== undefined) ice.enabled = p.enabled;
+          if (Array.isArray(p.off)) for (const r of ice.rules) r.on = !p.off.includes(r.id);
+          if (m === "deck.guard.unlock") ice.locked = [];
+          return structuredClone(ice);
+        }
         // `?persona=1`: a node with the Slack plugins; `persona=late`: the model does not answer in time.
         if (q.has("persona") && (m === "plugin.list" || m === "plugin.log.list" || m.startsWith("deck.persona."))) {
           const x = ((window as any).__deckPersona ??= { group: "deck.slack-bot", title: "Slack bot", plugins: ["deck.slack-send", "deck.slack-tasks"], enabled: true, preview: true,

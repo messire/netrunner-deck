@@ -139,7 +139,7 @@ export const scenarios = [
   // ---- DECK CONFIG -------------------------------------------------------
   { name: "prefs-nodes", expect: ".prefs", steps: [openPrefs] },
   { name: "prefs-nodes-xfer", expect: ".prefs", query: "?xfer=1", steps: [openPrefs] },
-  { name: "prefs-nodes-remove-armed", expect: '.prefs button:has-text("REMOVE MACHINE?")', steps: [openPrefs, { click: '.prefs tr.gone button[aria-label^="remove machine"]' }] },
+  { name: "prefs-nodes-remove-armed", expect: '.prefs button:has-text("REMOVE MACHINE?")', steps: [openPrefs, { click: '.prefs .gone button[aria-label^="remove machine"]' }] },
   { name: "prefs-nodes-scanning", expect: ".prefs", steps: [openPrefs, { click: '.prefs button:has-text("RESCAN")', settle: 100 }] },
   { name: "prefs-nodes-hover-establish", expect: ".prefs", steps: [openPrefs, { hover: '.prefs button:has-text("ESTABLISH") >> nth=0' }] },
   { name: "prefs-nodes-offline", expect: ".prefs", query: "?servers=down", steps: [openPrefs] },

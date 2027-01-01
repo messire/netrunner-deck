@@ -244,6 +244,9 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .ui-pop-t{padding:3px var(--space-2) 5px;margin-bottom:var(--space-1);border-bottom:var(--border-hairline) solid var(--line-divider);color:var(--text-dim);font:var(--size-caption) var(--font-mono);letter-spacing:var(--tracking-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .menu-item{--ui-fill:transparent;display:flex;align-items:center;justify-content:space-between;gap:18px;min-height:var(--row-menu);padding:2px var(--space-2) 2px 10px;color:var(--text-default);font-size:var(--size-text-small);white-space:nowrap}
 .menu-item:is(:hover,.cur,[data-force~=hover]){color:var(--row-ink-selected)}
+/* The name is read first: the hint at the right gives way before it. */
+.menu-item>span:first-child{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.menu-item>.hint{display:flex;align-items:center;gap:6px;flex:0 1000 auto;min-width:0;overflow:hidden}
 .menu-item .hint{color:var(--text-muted);font:var(--size-caption) var(--font-mono)}
 .menu-item.danger{color:var(--text-warning)}
 .menu-item.danger.armed{--ui-fill:var(--danger-bg);--ui-line:var(--danger);--ui-edge:var(--danger);color:var(--text-danger-on-tint);font-weight:var(--weight-strong)}

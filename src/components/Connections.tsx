@@ -3,7 +3,8 @@ import Reveal from "./Reveal";
 import { api } from "../api";
 import GitHubSignInCard from "./GitHubSignInCard";
 import { wording } from "../lexicon/copy";
-import { Button } from "../ui";
+import { Button, Notice } from "../ui";
+import SetRow from "./SetRow";
 
 interface GitHubStatus { available: boolean; signed_in: boolean; user?: string | null }
 
@@ -15,7 +16,7 @@ interface GitHubStatus { available: boolean; signed_in: boolean; user?: string |
 export default function Connections(p: { servers: { id: string; name: string }[] }) {
   return (
     <div class="conns">
-      <For each={p.servers} fallback={<div class="micro empty-srv">{wording.connections.none}</div>}>
+      <For each={p.servers} fallback={<p class="set-h">{wording.connections.none}</p>}>
         {(s) => <Machine id={s.id} name={s.name} />}
       </For>
     </div>
@@ -34,13 +35,12 @@ function Machine(p: { id: string; name: string }) {
   };
   return (
     <div class="conn-machine">
-      <div class="conn-h"><span class="nm">{p.name}</span></div>
-      <div class="conn-row">
-        <span class="conn-kind">GITHUB</span>
+      <p class="set-sec">{p.name}</p>
+      <SetRow label="GITHUB">
         <span class="conn-state">
           <Show when={!gh.loading} fallback="asking…">
-            <Show when={status()} fallback={<span class="err">{(gh() as { error?: string } | undefined)?.error ?? "unknown"}</span>}>
-              {(s) => s().signed_in ? <>signed in as <b>{s().user ?? "?"}</b></> : <span class="micro">not signed in{s().available ? "" : " · the GitHub CLI comes with the first sign-in"}</span>}
+            <Show when={status()} fallback={<span class="conn-err">{(gh() as { error?: string } | undefined)?.error ?? "unknown"}</span>}>
+              {(s) => s().signed_in ? <>signed in as <b>{s().user ?? "?"}</b></> : <span class="conn-none">not signed in{s().available ? "" : " · the GitHub CLI comes with the first sign-in"}</span>}
             </Show>
           </Show>
         </span>
@@ -48,8 +48,8 @@ function Machine(p: { id: string; name: string }) {
         <Show when={status()?.signed_in} fallback={<Button variant="primary" disabled={signing() || gh.loading} onClick={() => setSigning(true)}>SIGN IN</Button>}>
           <Button disabled={busy()} onClick={signOut}>{busy() ? "…" : "SIGN OUT"}</Button>
         </Show>
-      </div>
-      <Show when={error()}>{(e) => <div class="err">{e()}</div>}</Show>
+      </SetRow>
+      <Show when={error()}>{(e) => <div role="alert"><Notice tone="danger">{e()}</Notice></div>}</Show>
       <Reveal when={signing()}>
         <GitHubSignInCard server={p.id} where={p.name} onDone={() => { setSigning(false); refetch(); }} onCancel={() => setSigning(false)} />
       </Reveal>

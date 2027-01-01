@@ -2,7 +2,7 @@ import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { api } from "../api";
 import { logLines, pluginHooks, pluginState, unknownMethod, type PluginInfo, type PluginLog } from "../ice";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, NodeSection, Switch } from "../ui";
+import { Badge, Button, NodeSection, Notice, Switch } from "../ui";
 import Personas from "./Personas";
 
 /**
@@ -14,7 +14,7 @@ import Personas from "./Personas";
 export default function Cyberware(p: { servers: { id: string; name: string }[] }) {
   return (
     <div class="ice">
-      <For each={p.servers} fallback={<p class="micro">{wording.config.none}</p>}>
+      <For each={p.servers} fallback={<p class="set-h">{wording.config.none}</p>}>
         {(s) => <Node id={s.id} name={s.name} />}
       </For>
     </div>
@@ -48,14 +48,14 @@ function Node(p: { id: string; name: string }) {
   return (
     <NodeSection kind="service" name={p.name} error={error()}>
       <Show when={plugins()} fallback={
-        <p class="micro">{list.loading ? "…" : failure() && unknownMethod(failure()!) ? wording.cyberware.unsupported : wording.cyberware.unreachable(failure() ?? "")}</p>}>
+        <p class="set-h">{list.loading ? "…" : failure() && unknownMethod(failure()!) ? wording.cyberware.unsupported : wording.cyberware.unreachable(failure() ?? "")}</p>}>
         {(ps) => (
           <>
-            <div class="ice-rules">
-              <Show when={ps().length} fallback={<p class="micro">{wording.cyberware.none}</p>}>
+            <div class="ice-rules plugs">
+              <Show when={ps().length} fallback={<p class="set-h">{wording.cyberware.none}</p>}>
                 <For each={ps()}>{(x) => (
                   <>
-                    <div class={`ice-rule ${x.enabled ? "" : "off"}`}>
+                    <div class={`ui-tr ice-rule ${x.enabled ? "" : "off"}`}>
                       <span class="marks">
                         <Badge size="compact">{x.version}</Badge>
                         <Show when={pluginState(x, logs.latest ?? [])}>
@@ -63,12 +63,12 @@ function Node(p: { id: string; name: string }) {
                         </Show>
                       </span>
                       <span class="nm" title={`${x.plugin_id}\n${x.plugin_root}`}>{x.name}</span>
-                      <span class="micro" title={x.description ?? undefined}>{pluginHooks(x) || x.description || x.plugin_id}</span>
+                      <span class="set-h" title={x.description ?? undefined}>{pluginHooks(x) || x.description || x.plugin_id}</span>
                       <Button size="compact" onClick={() => setOpen(open() === x.plugin_id ? null : x.plugin_id)}>{wording.cyberware.log}</Button>
                       <Button size="compact" variant="danger" disabled={busy()} onClick={() => call("plugin.unlink", { plugin_id: x.plugin_id })}>{wording.cyberware.remove}</Button>
                       <Switch checked={x.enabled} label={wording.cyberware.toggle(x.name)} disabled={busy()} onChange={(on) => call(on ? "plugin.enable" : "plugin.disable", { plugin_id: x.plugin_id })} />
                     </div>
-                    <For each={x.warnings ?? []}>{(w) => <div class="err">{w}</div>}</For>
+                    <For each={x.warnings ?? []}>{(w) => <Notice tone="warning">{w}</Notice>}</For>
                     <Show when={open() === x.plugin_id}>
                       <pre class="ice-log">{logLines((logs.latest ?? []).filter((l) => l.plugin_id === x.plugin_id)).join("\n") || "—"}</pre>
                     </Show>
@@ -77,7 +77,7 @@ function Node(p: { id: string; name: string }) {
               </Show>
             </div>
             <div class="ice-install">
-              <input class="ren mono" placeholder={wording.cyberware.path} aria-label={wording.cyberware.path} value={path()}
+              <input class="ui-field" placeholder={wording.cyberware.path} aria-label={wording.cyberware.path} value={path()}
                      onInput={(e) => setPath(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") install(); }} />
               <Button variant="primary" size="compact" disabled={busy() || !path().trim()} onClick={install}>{wording.cyberware.install}</Button>
             </div>

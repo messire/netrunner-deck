@@ -1,17 +1,18 @@
 /* UPLINK. */
-/* A pull: a repository's row (name over path, as in the loadout), its branch after the name, the range
-   FROM → TO, then commits / date / remove at the right. Commits: .ss.as rows on PR / DESCRIPTION /
-   AUTHOR / DATE; the last column stands under the remove button so the dates line up. */
-.uplink{--up-author:150px;--up-x:30px}
+/* A pull: a repository's row, its branch and path after the name, the range FROM → TO, then commits / date /
+   remove at the right. Commits: .ss.as rows on PR / DESCRIPTION / AUTHOR / DATE; the last column stands
+   under the remove button so the dates line up. */
+.uplink{--up-author:150px;--up-x:22px}
 .ac-head.upc,.ss.as.upc{grid-template-columns:var(--ac-id) minmax(0,1fr) var(--up-author) var(--ac-when) var(--up-x)}
-.ac-head.upc{padding-left:30px}
-.upl{margin-bottom:6px}
-.rp-hd.upd-hd{gap:10px;cursor:default}
-.upd-t{display:flex;align-items:center;gap:10px;min-width:0}
-.upd-t>.nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wt-tab.upd-br{max-width:45%;flex:0 1 auto}
-.wt-tab.upd-br .nm{font-size:var(--size-label-small)}
+.ss.as.upc{cursor:default}
+.ss.as.upc .desc{white-space:normal;overflow-wrap:anywhere;line-height:var(--leading-field);padding:2px 0}
+.upl{margin-bottom:var(--space-1)}
+.rp-hd.upd-hd{gap:var(--ac-gap);padding-right:10px;cursor:default}
+.rp-hd.upd-hd>.nm{flex:0 1 auto}
+.upd-br{flex:0 1 auto;max-width:40%}
+.upd-br .nm{font-size:var(--size-label-small)}
 .upd-new{flex:none;font-size:var(--size-caption);font-family:var(--font-mono);font-weight:var(--weight-strong);line-height:1;padding:2px 5px;color:var(--text-on-attention);background:var(--attention)}
+.upd-list .hnone{padding:4px 10px}
 .upd-range{flex:none;display:flex;align-items:center;gap:6px;font-size:var(--size-code);font-family:var(--font-mono)}
 .upd-range .f{color:var(--status-sync-here)}.upd-range .t{color:var(--status-sync-there)}.upd-range i{font-style:normal;color:var(--text-muted)}
 .upd-list{margin-left:15px;padding:0 0 2px 6px;border-left:var(--border-hairline) solid var(--line-divider)}
@@ -21,3 +22,4 @@
 .upc-author{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-code);font-family:var(--font-mono);color:var(--text-muted)}
 .git{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);flex:none;line-height:1;display:inline-flex;align-items:center}
 .git.behind{color:var(--status-git-behind)}.git.ahead{color:var(--status-git-ahead)}
+@media (max-width:1360px){.uplink{--up-author:110px;--ac-when:120px}}

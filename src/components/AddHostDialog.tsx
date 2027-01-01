@@ -1,7 +1,7 @@
 import { For, Show, createSignal } from "solid-js";
 import { machineErrorOf, validateHostForm, type HostForm, type Probed } from "../servers";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, Dialog } from "../ui";
+import { Badge, Button, Dialog, Notice } from "../ui";
 
 /**
  * SERVERS → + ADD: a machine by user, host and port. CHECK lists its servers
@@ -98,21 +98,21 @@ export default function AddHostDialog(p: {
         <span class="at">:</span>
         {field("port", "PORT", { inputmode: "numeric", placeholder: "22" })}
       </div>
-      <Show when={bad()}>{(b) => <div class="herr" role="alert">{b().error}</div>}</Show>
+      <Show when={bad()}>{(b) => <div class="herr" role="alert"><Notice tone="danger">{b().error}</Notice></div>}</Show>
       <Show when={busy() === "check"}>
         <div class="hbusy micro">{wording.addNode.busy}</div>
       </Show>
-      <Show when={error()}>{(e) => <div class="herr" role="alert" title={e()}>{machineErrorOf(e())}<span class="raw">{e()}</span></div>}</Show>
+      <Show when={error()}>{(e) => <div class="herr" role="alert"><Notice tone="danger">{machineErrorOf(e())}<span class="raw">{e()}</span></Notice></div>}</Show>
       <Show when={found()}>{(list) => (
         <div class="hfound">
           <div class="micro">{wording.addNode.found(list().length)}</div>
           <For each={list()}>{(s) => (
-            <label class={`hsrv${s.connected ? " on" : ""}`}>
+            <label class={`ui-tr hsrv${s.connected ? " on" : ""}`}>
               <input type="checkbox" checked={s.connected || checked().has(s.socket)} disabled={s.connected || !!busy()} onChange={() => toggle(s.socket)} aria-label={wording.addNode.pick(s.name)} />
-              <span class="nm">{s.name}<span class="addr">{s.socket}</span></span>
+              <span class="nm">{s.name}<span class="addr" title={s.socket}>{s.socket}</span></span>
               <Badge>{s.kind}</Badge>
-              <span class="ver">{s.version ? `${s.version}${s.protocol != null ? ` · p${s.protocol}` : ""}` : "—"}</span>
-              <Show when={s.connected}><Badge tone="success">{wording.addNode.linked}</Badge></Show>
+              <span>{s.version ? `${s.version}${s.protocol != null ? ` · p${s.protocol}` : ""}` : "—"}</span>
+              <Show when={s.connected} fallback={<span />}><Badge tone="success">{wording.addNode.linked}</Badge></Show>
             </label>
           )}</For>
         </div>

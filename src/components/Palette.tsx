@@ -1,4 +1,4 @@
-import { Show, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { wording } from "../lexicon/copy";
 import { MenuRow, cursorAfter, cursorOn, digitPick, focusSoon, holdFocus, listenOutsidePress, RegionTitle } from "../ui";
 import { Rows } from "../rows";
@@ -24,7 +24,7 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
   holdFocus(() => box);
   const [q, setQ] = createSignal("");
   /** The entry the cursor was put on; null: the first one. */
-  const [on, setOn] = createSignal<string | null>(null);
+  const [at, setAt] = createSignal<string | null>(null);
 
   const shown = createMemo(() => {
     const words = q().toLowerCase().split(/\s+/).filter(Boolean);
@@ -36,15 +36,19 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
       return words.every((w) => hay.includes(w));
     });
   });
-  const cur = createMemo(() => cursorOn(shown(), on()));
-  const type = (text: string) => { setQ(text); setOn(null); };
+  const cur = createMemo(() => cursorOn(shown(), at()));
+  let list!: HTMLDivElement;
+  /** The pointer leads from its first real move: a list that scrolls under a still pointer does not take the cursor. */
+  let pointer = false;
+  createEffect(on(cur, (i) => list.querySelectorAll(".menu-item")[i]?.scrollIntoView({ block: "nearest" }), { defer: true }));
+  const type = (text: string) => { setQ(text); setAt(null); };
 
   const run = (it: PaletteItem | undefined) => { if (!it) return; p.onClose(); it.run(); };
 
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); p.onClose(); return; }
     const to = cursorAfter(e.key, cur(), shown().length, "clamp");
-    if (to !== null) { e.preventDefault(); setOn(shown()[to]?.id ?? null); return; }
+    if (to !== null) { e.preventDefault(); pointer = false; setAt(shown()[to]?.id ?? null); return; }
     if (e.key === "Enter") { e.preventDefault(); run(shown()[cur()]); return; }
     const n = p.digits && q() === "" ? digitPick(e.key, p.items.length) : null;
     if (n !== null) { e.preventDefault(); run(p.items[n]); }
@@ -59,14 +63,14 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
 
   return (
     <div class="palette-backdrop">
-      <div ref={box} class="palette ui-pop" onKeyDown={onKey}>
+      <div ref={box} class="palette ui-pop" onKeyDown={onKey} onPointerMove={(e) => { if (e.movementX || e.movementY) pointer = true; }}>
         <div class="palette-head"><RegionTitle>{p.title}</RegionTitle><span class="micro">{wording.commands.help(!!p.digits)}</span></div>
         <input ref={input} class="ui-field palette-input" value={q()} onInput={(e) => type(e.currentTarget.value)} placeholder="type to filter…" spellcheck={false} />
-        <div class="palette-list">
-          <Show when={!shown().length}><div class="menu-item off">nothing matches</div></Show>
+        <div ref={list} class="palette-list">
+          <Show when={!shown().length}><div class="menu-item off"><span>{wording.common.nothingMatches}</span></div></Show>
           <Rows each={shown()}>
             {(it, i) => (
-              <MenuRow list="filter" danger={it().danger} state={i() === cur() ? "cursor" : undefined} onPoint={() => setOn(it().id)} onPick={() => run(it())}
+              <MenuRow list="filter" danger={it().danger} state={i() === cur() ? "cursor" : undefined} onPoint={() => { if (pointer) setAt(it().id); }} onPick={() => run(it())}
                 label={<>{p.digits ? <b class="num">{String(i() + 1).padStart(2, "0")}</b> : null}{it().label}</>} hint={it().hint} />
             )}
           </Rows>
