@@ -1,9 +1,12 @@
 /* ARCHIVES on its column grid. */
 /* ID | NAME | DESCRIPTION | RUNS | LAST ACTIVE | STATUS | ACTIONS. Every level ends with the same fixed
    columns, so they line up whatever the indent. Each is one line at rest; the chosen run is shown whole. */
-.archive{--ac-name:clamp(120px,15vw,280px);--ac-id:84px;--ac-cnt:44px;--ac-when:110px;--ac-stat:120px;--ac-acts:330px;--ac-gap:10px}
-.ac-head,.ss.as{display:grid;grid-template-columns:var(--ac-id) var(--ac-name) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:0 var(--ac-gap)}
+.archive{--ac-name:clamp(120px,15vw,280px);--ac-id:84px;--ac-cnt:44px;--ac-when:110px;--ac-stat:120px;--ac-acts:330px;--ac-gap:10px;--arc-step:16px;--arc-slot:18px;--arc-line:var(--line-frame);
+  --ac-cols:var(--ac-id) var(--ac-name) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts)}
+.ac-head,.ss.as{display:grid;grid-template-columns:var(--ac-cols);gap:0 var(--ac-gap)}
 .ac-head{padding:0 10px 0 30px;font:var(--weight-strong) var(--size-label-tiny)/var(--leading-loose) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-label)}
+/* ID stands over the runs' own: three levels in, after the mark. */
+.ac-head.arc{padding-left:calc(3 * var(--arc-step) + var(--arc-slot) + var(--ac-gap))}
 .ac-head .r{color:inherit}
 .ac-head .r,.ac-cnt,.ac-when{text-align:right}
 .ac-cnt,.ac-when,.ac-stat,.ac-id{flex:none;font-size:var(--size-code);font-family:var(--font-mono);white-space:nowrap}
@@ -16,28 +19,57 @@
 .ac-acts{flex:none;width:var(--ac-acts);display:flex;align-items:center;justify-content:flex-end;gap:6px;white-space:nowrap}
 .ac-b>.ui-ico,.ac-b .what{display:none}
 .arc-err{margin-bottom:var(--space-2)}
-/* Group: a name and a line over the whole width, no fill: the picture behind stays whole; the one a repository is dragged over is marked. */
-.agrp{display:flex;align-items:center;gap:var(--space-2);min-height:26px;margin:6px 0 2px;padding:0 10px}
-.agrp-t{display:flex;align-items:center;gap:var(--space-2);min-width:0;min-height:24px;padding:0;border:0;background:none;color:var(--text-label);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-transform:var(--case-display);white-space:nowrap}
+/* Group: the heading over its repositories, no row: a larger name, a line with the theme's hatching to its figures and actions.
+   The one a repository is dragged over is marked. */
+.agrp{--arc-line:var(--line-quiet);display:flex;align-items:center;gap:var(--space-2);min-height:26px;margin:10px 0 0;padding:0 10px 0 0}
+.agrp-t{display:flex;align-items:center;gap:4px;min-width:0;min-height:24px;padding:0;border:0;background:none;color:var(--text-accent);font:var(--weight-strong) var(--size-name-large) var(--font-display);letter-spacing:var(--tracking-heading);text-transform:var(--case-display);white-space:nowrap}
+.agrp-t>.ui-fold{margin:0 calc((var(--arc-slot) - 16px) / 2)}
 .agrp-t>span{overflow:hidden;text-overflow:ellipsis}
+.agrp>.arc-line{height:9px;background:var(--panel-hatch),linear-gradient(color-mix(in srgb,var(--line-quiet) 55%,transparent) 0 0) 0 50%/100% 1px no-repeat}
 button.agrp-t{cursor:pointer}
-button.agrp-t:hover{color:var(--text-accent)}
+button.agrp-t:hover{color:var(--text-highlight)}
 button.agrp-t:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
 .agrp-m{flex:none;font:var(--size-meta) var(--font-mono);color:var(--text-dim)}
 .agrp.hid .agrp-t{color:var(--text-muted)}
 .agrp.over{outline:1px solid var(--accent-highlight);background:var(--drop-target-fill)}
+/* The levels: what a line holds stands one step further in, and only its left end moves. A guide runs down from under the
+   arrow, a short branch leads to each child, and the last child ends it, with the theme's cut in the elbow. */
+.arc-kids{padding-bottom:2px}
+.arc-node{position:relative;padding:2px 0 0 var(--arc-step)}
+.arc-node::before,.arc-node::after{content:"";position:absolute;pointer-events:none;left:calc(var(--arc-slot) / 2)}
+.arc-node::before{top:0;bottom:0;width:1px;background:var(--arc-line)}
+.arc-node::after{top:calc(2px + var(--row-tree) / 2);width:calc(var(--arc-step) - var(--arc-slot) / 2);height:1px;background:var(--arc-line)}
+.arc-node:last-child::after{content:none}
+.arc-node:last-child::before{bottom:auto;width:calc(var(--arc-step) - var(--arc-slot) / 2);height:calc(3px + var(--row-tree) / 2);
+  background:linear-gradient(var(--arc-line) 0 0) 0 0/1px calc(100% - var(--cut-row)) no-repeat,linear-gradient(var(--arc-line) 0 0) 100% 100%/calc(100% - var(--cut-row)) 1px no-repeat,
+    linear-gradient(to top right,transparent calc(50% - .7px),var(--arc-line) calc(50% - .7px) calc(50% + .7px),transparent calc(50% + .7px)) 0 100%/var(--cut-row) var(--cut-row) no-repeat}
+/* The place before a name: an arrow for what unfolds, a small mark for what does not. */
+.arc-fold,.arc-leaf{flex:none;display:grid;place-items:center;width:var(--arc-slot);height:24px}
+.arc-fold{border:0;padding:0;background:none;color:var(--text-label);cursor:pointer}
+.arc-fold:hover{color:var(--text-accent)}
+.arc-fold:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}
+.arc-leaf{height:20px}
+.arc-leaf::before{content:"";width:5px;height:5px;border-radius:var(--radius-inline);background:var(--arc-line)}
+.arc-line{flex:1;min-width:8px;height:1px;background:var(--line-divider)}
 /* Repository and worktree: the name, where it lies, the columns; a repository is dragged onto a group. */
-.rp-hd.arp,.wt-hd.awt{gap:var(--ac-gap);padding-right:10px}
-.rp-hd.arp{margin-top:4px;cursor:grab}
-.rp-hd.arp>.nm{flex:0 1 auto;max-width:40%}
-.rp-hd.arp.drag{opacity:.5}
-.awt-path{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted)}
+.arp,.awt{gap:var(--ac-gap);padding:0 10px 0 0;white-space:nowrap}
+:is(.arp,.awt)>.arc-fold{margin-right:calc(4px - var(--ac-gap))}
+/* The repository's card has a thick corner at each end, the worktree's name lies on a slanted tab (a theme without cards has neither). */
+.arp{cursor:grab;background:linear-gradient(var(--card-line) 0 0) 0 0/40px 3px no-repeat,linear-gradient(var(--card-line) 0 0) 0 0/3px 100% no-repeat,linear-gradient(var(--card-line) 0 0) calc(100% - var(--card-cut)) 100%/40px 2px no-repeat}
+.arp .nm,.awt .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;letter-spacing:var(--tracking-label)}
+.arp>.nm{flex:0 1 auto;max-width:70%;color:var(--entity-repo);font:var(--weight-strong) var(--size-name-large) var(--font-display);text-transform:var(--case-display)}
+.arp.drag{opacity:.5}
+.awt-tab{flex:none;display:flex;align-items:center;gap:var(--space-2);min-width:0;max-width:62%;height:22px;padding:0 calc(var(--panel-title-slant) + 4px) 0 4px;
+  background:linear-gradient(90deg,var(--card-line),color-mix(in srgb,var(--card-line) 45%,transparent));clip-path:polygon(0 0,calc(100% - var(--panel-title-slant)) 0,100% 100%,0 100%)}
+.awt .nm{color:var(--entity-worktree);font:var(--weight-strong) var(--size-name) var(--font-display)}
+/* The path gives way first, all of it, before a name loses a letter */
+.awt-path{flex:0 9999 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted)}
 /* Run */
 .ss.as{align-items:start;margin:0 0 var(--row-tree-gap);padding:4px 10px;white-space:nowrap}
+.arc-node>.ss.as{margin:0;padding-left:0;grid-template-columns:var(--arc-slot) var(--ac-cols)}
 .ss.as>*{width:auto;line-height:20px}
-/* No arrow on a run: its buttons keep clear of the arrow column above. */
-.ss.as .ac-acts{line-height:normal;margin-block:-1px;padding-right:20px}
-.ss.as .ac-name{min-width:0;overflow:hidden;text-overflow:ellipsis;font-family:var(--font-text);font-weight:var(--weight-strong);color:var(--entity-repo)}
+.ss.as .ac-acts{line-height:normal;margin-block:-1px}
+.ss.as .ac-name{min-width:0;overflow:hidden;text-overflow:ellipsis;font-family:var(--font-text);font-weight:var(--weight-strong);color:var(--text-default)}
 .ss.as .ac-name.none{font:var(--size-code)/20px var(--font-mono);color:var(--text-muted)}
 .ss.as .desc{min-width:0;color:var(--text-default)}
 .ac-more{display:block;padding:0;border:0;background:none;text-align:left;font-size:inherit;cursor:pointer}

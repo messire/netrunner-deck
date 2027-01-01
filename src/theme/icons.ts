@@ -68,7 +68,7 @@ export const OUTLINES = {
   "nav.consumers": { line: "M1.5 6.5H4.5V9.5H1.5ZM4.5 8H11.5M7.5 8V3H11.5M7.5 8V13H11.5M11.5 1.5H14.5V4.5H11.5ZM11.5 6.5H14.5V9.5H11.5ZM11.5 11.5H14.5V14.5H11.5Z" },
   "nav.sources": { line: "M7.5 2.5H14.5V13.5H7.5M1.5 8H10.5M7.5 5L10.5 8L7.5 11" },
   "nav.search": { line: `${ring(6.5, 6.5, 5)}M10.5 10.5L14.5 14.5` },
-  "nav.folder": { line: "M1.5 3.5H6L7.5 5.5H14.5V13.5H1.5Z" },
+  "nav.folder": { line: "M1.5 3.5H6L7.5 5.5H14.5V12.5H1.5Z" },
   "nav.branch": { line: `${ring(4.5, 3.5, 2)}${ring(4.5, 12.5, 2)}${ring(11.5, 5.5, 2)}M4.5 5.5V10.5M11.5 7.5C11.5 9.5 8 9 4.5 10.5` },
   "nav.file": { line: "M3.5 1.5H9.5L12.5 4.5V14.5H3.5ZM6 8.5H10M6 11.5H10" },
   "nav.fold": { line: "M5.5 3.5L10 8L5.5 12.5" },
@@ -137,7 +137,21 @@ export interface IconArt {
   cap: "butt" | "round" | "square";
   join: "miter" | "round";
   drawings: Readonly<Record<IconKey, Drawing>>;
+  /** Its own marks for the state of a run (`RunMark`), 1px lines whatever the pen; a state without one shows its `state.*` sign. */
+  runs?: Readonly<Partial<Record<StateName, Drawing>>>;
 }
+
+/** A square with its lower right corner cut at 45°, and what stands in it: a run's state as a discrete indicator of a display (#257). */
+const PLATE = "M2 2H14V10L10 14H2Z", CONTOUR = "M2.5 2.5H13.5V9.8L9.8 13.5H2.5Z";
+export const CHAMFERED: NonNullable<IconArt["runs"]> = {
+  running: { fill: PLATE },
+  recent: { line: CONTOUR, fill: "M5 5H10V10H5Z" },
+  idle: { line: CONTOUR },
+  input: { fill: `${PLATE}M7 4H9V9H7ZM7 10H9V12H7Z` },
+  failed: { line: CONTOUR, fill: "M5.5 4.25L7.5 6.25L9.5 4.25L10.75 5.5L8.75 7.5L10.75 9.5L9.5 10.75L7.5 8.75L5.5 10.75L4.25 9.5L6.25 7.5L4.25 5.5Z" },
+  shell: { line: `${CONTOUR}M5 5.5L7 7.5L5 9.5M8 9.5H10` },
+  unknown: { line: "M2.5 5.5V2.5H5.5M10.5 2.5H13.5V5.5M5.5 13.5H2.5V10.5M6 8H10" },
+};
 
 /** The common outlines in a family's pen; `brush` redraws each, `own` replaces some. */
 export const iconSet = (pen: Omit<IconArt, "drawings">, own: Partial<Record<IconKey, Drawing>> = {}, brush: (d: Drawing) => Drawing = (d) => d): IconArt => ({

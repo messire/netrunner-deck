@@ -53,7 +53,7 @@ its tokens; a screen never sets them, whatever the state: it gives the part a to
 States are classes or ARIA on the part: `:hover`, `:active`, `:focus-visible`, `.sel` / `aria-selected`,
 `aria-pressed`, `:disabled` / `aria-disabled`, and a row's tone. None changes a size. What is on
 (`aria-pressed`) stays in `choice-*` under the pointer too, a step deeper: the click shows at once. The keyboard's ring is `focus-ring`, 3:1 on
-what it lies on: round a control, a `<select>` and a date field, inside a row, where the coloured edge steps in to leave it
+what it lies on: round a control and a `<select>`, inside a row, where the coloured edge steps in to leave it
 whole; a field that is typed in has its contour in `focus-field`.
 
 ## Region, RegionHead
@@ -99,6 +99,16 @@ least `row-tree` high and grows with a text of several lines.
   the panel and for DECK CONFIG: read when the node is shown or back and with the round that is there anyway. What cannot be read leaves the last confirmed order.
 - A limit without a figure says NO DATA over a broken line, never 0 or a full bar.
 
+## ARCHIVES: the levels
+
+`ArchiveView.tsx`, `archives.css` (#262). Group, repository, worktree, run.
+
+- Each level is an `.arc-node` in the `.arc-kids` of what holds it and stands 16px (`--arc-step`) further in. Only the left end of a row moves: RUNS, LAST ACTIVE, STATUS and ACTIONS have fixed widths
+  counted from the right, so they are common to all levels. ID, NAME and DESCRIPTION start at the runs' level, and so do their heads.
+- Before a name is one place (`--arc-slot`): the arrow of what unfolds, a small mark for a run. The guide starts under it and ends at the last child, with the theme's cut (`cut-row`) in the elbow.
+- A level also has its own outline where the theme has cards (`card-*`): the group's line with hatching, the repository's card, the worktree's slanted tab, the bare row of a run. Classic and Zen tell it by the indent, the guides and the type.
+- Nothing among the actions folds a row. Name and path cut short are in the tip, the arrow's too. The yellow of a repository is its own: the name of a run is plain text.
+
 ## The title bar, the tab strip, the key bar
 
 `TitleBar.tsx`, `TabBar.tsx`, `KeyBar.tsx` (#235, #216). Room in the title bar goes in this order, whatever the lexicon, a node's name or the window:
@@ -122,6 +132,13 @@ A name is cut at 236px. Only when the whole tabs do not fit together (`tight`) i
 - `.ui-bar`: a line of controls that wraps; what follows an element `.sp` goes to the right; `.ui-bar-k` is
   a small label in it.
 
+## UPLINK: a pull and its commits
+
+A pull is one line with its commits under it; the line folds them. The button is the arrow and the repository's name (`aria-expanded`),
+a click elsewhere on the line does the same, forgetting it does not. What is folded is kept per node and pull (`src/uplinkFold.ts`), so two pulls
+of one branch fold apart. A search opens what it found and has folds of its own, gone with it. FOLD ALL and UNFOLD ALL take the pulls on screen:
+what the filter leaves, without the folded nodes. Test: `uplink-fold`.
+
 ## Popups
 
 `.ui-pop` is the frame of every menu, list and tip (the contour, `line-accent`, `shadow-menu`); the screen
@@ -130,17 +147,23 @@ is its small title. `MenuRow` and `Option` are rows in it.
 
 One rule for the contour of what opens over the page: a popup that is used and goes away (menus, lists,
 the palette, the settings, a tip) has the contour of interaction, `line-accent`; a dialog, which asks for an
-answer, has the theme's own, `dialog-frame` with its band. No screen colours either.
+answer, has the theme's own, `dialog-frame` with its band; a popup that waits for one (`is-ask`, the calendar of TELEMETRY) has the theme's frame, `line-frame-hover`. No screen colours either.
 
-## LOADOUT: the equipment of an area
+## LOADOUT: an area and its files
 
-`HarnessView` has three parts (#240): the areas (PERSONAL first, then the repositories in their groups, a row each), the board with the
-chosen area's equipment (`Equipment.tsx`), the file. `equipment()` in `harness.ts` lays the kinds out: what the agent is told and how it is
-set up over the area's plate, what it can do under it; two columns, or one under another where one is much longer. The line from a heading
-to the plate means "these files are its". A search or a tag puts a board of every area that matches there, its plate one line. Under 1200px
-of the screen's own width (`@container lo`) the groups are a list and the file opens in the board's place; its first button leads back to
-the row. `.lo-hd` is the heading of a group, here and in LOADOUT SYNC. Much data, long names,
-empty and lost nodes: `?loadout=many|long|empty|none|down|secrets` (`src/standin-loadout.ts`).
+`HarnessView` has the areas at the left (PERSONAL first, then the repositories in their groups, a row each) and beside them the files of the
+chosen one (`Equipment.tsx`, #260): one heading (`.eq-plate`), under it a `RegionHead` that folds for each kind, under that a line for each file.
+Both headings stay over the files while these scroll. A search or a tag puts every area that matches there, its heading one line.
+
+A line gives the room to the name; what the file is stands in what is left, the date and the size at the right. By the list's own width
+(`@container lo-board`) first the tags give way (under 1340px), then the description (800), then the date (560); `createFileTip` and the open file have
+everything whole. Until a file is chosen the list has all the room. It opens at the right, over a divider, and goes by its ×, Esc or, under 1200px
+of the screen's width, where it stands in the list's place, the way back: to the same row, scroll and filters. Arrows go along headings and
+files, right into the open file.
+
+`TagFilter` is the filter of tags: a button with their number, a popup with a field and a `Tag` with its count for each; `ChosenTags` keeps what is on over the
+list. Any of the chosen is enough (`matchHarness`). `.lo-hd` is the heading of a group of areas, and of a kind in LOADOUT SYNC. Much data, long names,
+empty and lost nodes: `?loadout=many|full|long|empty|none|down|secrets` (`src/standin-loadout.ts`).
 
 A repository is put into a group by dragging it onto one or from the list on its plate; both end in `moveRepo()`. Groups hold names, not
 checkouts: a repository of the same name on two nodes is moved on both. What is not stored is taken back and told in the head.
@@ -263,6 +286,7 @@ roles too.
 
 - `normal` is 26px high; `compact` (22px) is for dense rows; its hit area is 24px at least.
 - A toggle is `aria-pressed`: it takes the look of a chosen segment.
+- The label, the key and its frame stand on one middle, that of the capitals (`text-box: trim-both cap alphabetic`), whatever the fonts: never nudge one of them.
 - `icon` puts a glyph before the label; in a narrow place the label ends in an ellipsis, the glyph stays.
 - `confirm` + `armed`: the second step of a destructive action. The width stays.
 - `IconButton` is square and needs `label`, its accessible name; its child is an `Icon`.
@@ -333,6 +357,15 @@ it waits for the user, `past` when it is over or no longer seen. `RUN_STATE`, `B
 `TASK_STATE` (`src/ui/states.ts`) say which sign a known state has. A state the data do not know is
 `unknown`, never a guess. `FoldIcon` is the one fold arrow; `Outcome` is the line that says what an
 action came to.
+
+`RunMark` is the same sign for a **run**, wherever one is shown: the matrices and their legends, both modes of RUNS, tabs, bookmarks, chats.
+A family may draw these apart (`IconArt.runs`): Netrunner's are squares with the lower right corner cut at 45°, 1px lines – filled: executing,
+empty: standby, a square inside: recent, `!`, `×` (#257). Where it draws none the sign is `state.*`. `--cell-ring` and `--cell-ring-cut` fit the
+frame of the chosen cell to the silhouette.
+
+From a worker to its MAIN: `BackToMain` (`↩ MAIN` in the head of the chat and of the terminal, #258) asks `controllerOf` (`src/orchestra.ts`) for the
+nearest MAIN over the run and selects it. It keeps its word at every width, is absent on a MAIN and on a run of its own, and is `aria-disabled` with
+the reason while that MAIN is closed. In ORCHESTRATORS the name with the chat's sign opens the chat, the arrow folds the group.
 
 | Key | Means | Was |
 | --- | --- | --- |
@@ -529,6 +562,12 @@ left (`nav.nodes` … `nav.sources`), the chart beside it with the total in its 
 the table below. Under 820px the choice is a line over the chart; the table then
 scrolls in its own frame. Every line of the detail is one line of the table.
 
+The period (#263) is picked in `RangeCalendar` (its days and keys: `src/calendarRange.ts`): two months, one under 600px. The
+first press is one end, the pointer or the focus shows the period it would make, the second press takes it; Esc, a press
+outside or Tab out of it drop it, and no node is asked before. Days are counted on the calendar, never in local milliseconds. Arrows walk days
+and weeks, Page Up and Page Down months, Home and End the week; one day is the tab stop. The ends are filled plates, the days between one
+fill, today has the theme's `stroke-active` or a mark in its cut corner.
+
 ## System Health
 
 The other half of TELEMETRY (#169, ADR 0020); looks in `src/health.css`, tokens only. The
@@ -564,7 +603,7 @@ veil is the root and the box its first child, so mount it through
 | `size` | `auto` (default), `wide` | `wide` is the wizard form (`.wiz`) |
 | `class` | a layout class | the box's width and how its blocks stack (`xfer`, `newtab`, `rig-dlg`, `addhost`, `signin-box`); never colour or frame |
 | `layer` | `app` (default), `over-panel` | `over-panel` sits above Deck Config |
-| `tone` | `neutral` (default), `warning`, `danger` | the colour of the bar at the left and of the sign; `danger` is for what destroys: `role=alertdialog`, and without `initialFocus` the keyboard starts on the first button that does not destroy |
+| `tone` | `neutral` (default), `warning`, `danger` | the colour of the bar at the left and of the sign, and in Netrunner of the contour (`dialog-frame-tone`); `danger` is for what destroys: `role=alertdialog`, and without `initialFocus` the keyboard starts on the first button that does not destroy |
 | `icon` | an icon's key | the sign before the heading: what it is about; a tone without one has the triangle |
 | `label` | string | its name for assistive tech (always `role=dialog`, `aria-modal`); left out, the heading names it |
 | `busy` | boolean | holds off Esc and the backdrop (work that must not be left half done) |

@@ -1065,7 +1065,7 @@ export default function App() {
     const server = accountsServer();
     // Getters: the words are read where the palette shows them, so a lexicon switch or a chat's status keeps these entries.
     // (Of every chat and its status: only while it is shown.)
-    return (overlay() !== "palette" ? [] : commands(tree(), accounts.list()?.accounts ?? [], currentPane())).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, get keys() { return c.keys; }, get state() { return c.state; }, danger: c.danger, run: () => perform(c, server) }));
+    return (overlay() !== "palette" ? [] : commands(tree(), accounts.list()?.accounts ?? [], currentPane())).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, get keys() { return c.keys; }, get state() { return c.state; }, danger: c.danger, identity: c.do.kind === "switch", run: () => perform(c, server) }));
   });
   const accountItems = createMemo((): PaletteItem[] => {
     const server = accountsServer();
@@ -1536,8 +1536,8 @@ export default function App() {
           {(id) => (
             <Show when={headless(id())} fallback={
               <Show when={!termPanes().has(id()) && claudeSession(id())}
-                fallback={<TerminalView paneId={id()} tree={tree()} outputTick={outputTick()} onMenu={setMenu} chat={claudeSession(id()) ? () => setPaneView(id(), "chat") : undefined} />}>
-                {(sid) => <ChatView paneId={id()} sessionId={sid()} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} onTerminal={() => setPaneView(id(), "term")} />}
+                fallback={<TerminalView paneId={id()} tree={tree()} outputTick={outputTick()} onOpenRun={selectPane} onMenu={setMenu} chat={claudeSession(id()) ? () => setPaneView(id(), "chat") : undefined} />}>
+                {(sid) => <ChatView paneId={id()} sessionId={sid()} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} onOpenRun={selectPane} onTerminal={() => setPaneView(id(), "term")} />}
               </Show>
             }>
               <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())} node={() => nodes.statusOf(serverOf(id()))} mark={() => nodeMark(serverOf(id()))} crewAsks={() => crewAsks(id())}

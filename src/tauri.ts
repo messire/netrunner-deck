@@ -13,13 +13,16 @@ import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow as tauriWindow } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { chatScene } from "./standin-chat";
+import { runsScene } from "./standin-runs";
 import { reportsScene } from "./standin-reports";
 import { constructsScene } from "./standin-constructs";
 import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
 import { telemetryNodes, telemetryScene } from "./standin-telemetry";
 import { healthScene } from "./standin-health";
 import { isOrch, orchScene } from "./standin-orch";
+import { uplinkScene } from "./standin-uplink";
 import { loadoutGroups, loadoutScene } from "./standin-loadout";
+import { archiveGroups, archiveScene } from "./standin-archive";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -157,6 +160,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
   // `?health=cpu…`: System Health of these servers (src/standin-health.ts).
   const health = healthScene(q.get("health") ?? "ok");
   // `?orch=on`: a deck-server with the parts of ADR 0018 (src/standin-orch.ts); without it they are unknown.
+  const pulls = uplinkScene(q.get("uplink"));
   const orchestrated = q.has("orch") ? orchScene(q.get("orch")!) : null;
   if (usageKinds) servers.splice(0, servers.length, ...telemetryNodes().map((n, i): FakeServer => ({
     ...n, kind: "deck-server", address: `${n.name}.sock`, connected: true, manual: false, found: true, new: false,
@@ -276,6 +280,8 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     for (const [label, st] of [["CLEANUP", "idle"], ["REFACTORING", "working"], ["SCRATCH", "idle"]] as const) roles.push({ pane_id: chat(label, st, "w1"), main: false });
     (trial as { roles?: unknown[] }).roles = roles;
   }
+  // ?orchestra=runs: a working day's RUNS (src/standin-runs.ts).
+  if (q.get("orchestra") === "runs") runsScene(trial, q.has("gone"));
   // ?orchestra=reports (#58, #59, #63): a MAIN chat with its runs' reports (src/standin-reports.ts).
   const addChat = (n: number, label: string, status: string) => {
     trial.tabs.push({ tab_id: `w1:t${n}`, workspace_id: "w1", number: n, label, focused: false, pane_count: 1, agent_status: status });
@@ -294,6 +300,8 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     if (!alike) local.name = "Local";
     servers.push({ ...local, id: "vps", name: "Remote", address: "ssh://vps", remote: true, status: { ...local.status } });
   }
+  // ?archive=tree (#262): ARCHIVES full of groups, worktrees and runs (src/standin-archive.ts).
+  if (q.has("archive")) standGroups = archiveGroups;
   if (q.get("orchestra")) (trial as { orchestra?: boolean }).orchestra = true;
   const nodeKind = (q.get("node") ?? "live") as NodeScene;
   if (nodeKind === "mixed") {
@@ -390,6 +398,8 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
     // Test hook: the commands (and `machine_call` methods) that fail, each with its reason.
     const refused = (window as any).__deckRefuse?.[cmd === "machine_call" ? String(args.method) : cmd];
     if (refused) throw new Error(refused);
+    const logged = pulls?.(cmd, args);
+    if (logged !== undefined) return logged;
     switch (cmd) {
       case "node_state": if (legacy) throw new Error(`Command ${cmd} not found`); setTimeout(agentStart, 200); return nodeScene.call(cmd, args);
       // Test hook: `window.__deckFate` is what the node says of a message; else it is of an older build.
@@ -712,6 +722,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       // Per-server views: the remote box answers like a deck-server older than this Deck.
       case "archive_list": {
         if (String(args.server).includes("build-box")) throw new Error("the server refused deck.archive.scan: not a deck machine method");
+        if (q.has("archive")) return archiveScene(String(args.server));
         const now = Date.now();
         return [{ id: `${args.server}-a1b2c3d4-0000-0000-0000-000000000000`.slice(-36), source: "claude", label: "netrunner-deck", cwd: "C:/Workspace/netrunner-deck", linked_worktree: false,
           sessions: [{ tab_label: "", agent: "claude", session_id: "x", cwd: "C:/Workspace/netrunner-deck", resumable: true, title: "Sidebar section headers" }],
@@ -727,6 +738,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       // "Personal" holds only repos of another machine: no server section here draws it.
       case "archive_groups_get": return standGroups;
       case "archive_groups_set": if ((window as any).__deckGroupsFail) throw new Error("the disk is full"); ((window as any).__deckGroupSaves ??= []).push(args.groups); standGroups = args.groups as typeof standGroups; return standGroups;
+      // `?uplink=many`: a long log on two nodes (src/standin-uplink.ts).
       // A fresh pull with PR links and a long title, and an older "already up to date" one.
       case "uplink_list": case "uplink_seen": case "uplink_remove": return { updates: [
         { id: "u2", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "af81b7e", to: "c41d09a", at_ms: Date.now() - 300_000, seen: cmd !== "uplink_list" ? true : false, server: "deck-server/try", commits: [

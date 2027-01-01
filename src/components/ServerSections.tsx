@@ -1,4 +1,4 @@
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createEffect, createSignal, type JSX } from "solid-js";
 import { kindLabel, type Source } from "../sources";
 import { lexicon } from "../lexicon";
 import { Badge, Button, Notice, ServerSection, Icon, LINK_STATE, StateIcon } from "../ui";
@@ -23,12 +23,15 @@ export default function ServerSections<T>(p: {
   narrow?: boolean;
   /** Asks the servers again: a button beside the reason of a failure. */
   onRetry?: () => void;
+  /** Which sections are folded, now and at every change. */
+  onFolds?: (folded: Record<string, boolean>) => void;
 }) {
   /** Why a server shows nothing, and what can be done about it, side by side. */
   const Failed = (q: { why: string }) => (
     <div class="src-fail" role="alert"><Notice tone="danger">{q.why}</Notice><Show when={p.onRetry}>{(again) => <Button icon={<Icon name="action.refresh" />} onClick={() => again()()}>{lexicon.verbs.refresh}</Button>}</Show></div>
   );
   const [folded, setFolded] = createSignal<Record<string, boolean>>(loadFolded(p.view));
+  createEffect(() => p.onFolds?.(p.sources.length > 1 ? folded() : {}));
   const fold = (id: string) => {
     const next = { ...folded(), [id]: !folded()[id] };
     setFolded(next);

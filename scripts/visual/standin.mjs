@@ -280,7 +280,7 @@ export async function loadScenario(page, ctx, sc, { url, appearance = null, fixe
   // pauseAt alone (it installs the fake clock): with install() first, the real milliseconds between
   // the two calls end up in performance.now()'s origin, which shifts timers against the 16 ms
   // animation-frame grid from run to run.
-  await page.clock.pauseAt(fixedTime);
+  await page.clock.pauseAt(sc.fixedTime ?? fixedTime);
   const cdp = await context.newCDPSession(page);
   await cdp.send("Animation.enable");
   await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });

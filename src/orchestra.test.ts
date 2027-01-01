@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentStatus, Role, Tree } from "./api";
-import { buildOrchestra, cardActive, cardShown, chainOf, chatsOf, loadView, matches, saveView, shortPath, stateOf, VIEW_KEY } from "./orchestra";
+import { buildOrchestra, cardActive, cardShown, chainOf, chatsOf, controllerOf, loadView, matches, saveView, shortPath, stateOf, VIEW_KEY } from "./orchestra";
 
 /** A tree of chats: `[id, status, role?]`, each alone in its tab; `shells` adds plain terminals. */
 function tree(chats: [string, AgentStatus, Partial<Role>?][], shells: string[] = []): Tree {
@@ -112,6 +112,35 @@ describe("ORCHESTRATORS", () => {
     const k = buildOrchestra(tree(chats)).mains[0];
     expect(k.counts.total).toBe(500);
     expect(new Set(k.members.map((c) => c.id)).size).toBe(500);
+  });
+});
+
+describe("the way back from a worker to its MAIN (#258)", () => {
+  const to = (t: Tree, id: string) => { const w = controllerOf(chatsOf(t), id); return w?.kind === "main" ? w.chat.id : w?.kind ?? null; };
+  it("goes by who started whom, also between two MAINs of one name", () => {
+    const t = tree([["m1", "idle", { main: true }], ["m2", "idle", { main: true }], ["a", "working", { started_by: "m1" }], ["b", "idle", { started_by: "m2" }]]);
+    t.tabs.forEach((x) => { if (x.tab_id === "t-m1" || x.tab_id === "t-m2") (x as { label: string }).label = "KEEPER"; });
+    expect([to(t, "a"), to(t, "b")]).toEqual(["m1", "m2"]);
+  });
+  it("from a nested worker leads straight to the MAIN of its group, the nearest one", () => {
+    const t = tree([["top", "idle", { main: true }], ["a", "working", { started_by: "top" }], ["a1", "idle", { started_by: "a" }], ["a11", "blocked", { started_by: "a1" }],
+      ["inner", "idle", { main: true, started_by: "top" }], ["i1", "working", { started_by: "inner" }]]);
+    expect(["a", "a1", "a11", "i1"].map((id) => to(t, id))).toEqual(["top", "top", "top", "inner"]);
+  });
+  it("from each of 60 runs leads to its own MAIN", () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `r${i}`);
+    const t = tree([["other", "idle", { main: true }], ["m", "idle", { main: true }], ...ids.map((id, i): [string, AgentStatus, Partial<Role>] => [id, i % 20 ? "working" : "idle", { started_by: i % 7 ? "m" : ids[i - 1] ?? "m" }])]);
+    expect(new Set(ids.map((id) => to(t, id)))).toEqual(new Set(["m"]));
+  });
+  it("is not there on a MAIN, on a chat of its own and under one that is no MAIN", () => {
+    const t = tree([["m", "idle", { main: true }], ["nested", "idle", { main: true, started_by: "m" }], ["solo", "idle"], ["lead", "idle"], ["w", "idle", { started_by: "lead" }]], ["sh"]);
+    expect(["m", "nested", "solo", "lead", "w", "sh", "nowhere"].map((id) => to(t, id))).toEqual([null, null, null, null, null, null, null]);
+  });
+  it("leads nowhere while the MAIN is not open, never to another one, and back once it is", () => {
+    const rows: [string, AgentStatus, Partial<Role>?][] = [["other", "idle", { main: true }], ["a", "idle", { started_by: "m" }], ["a1", "idle", { started_by: "a" }]];
+    expect(["a", "a1"].map((id) => to(tree(rows), id))).toEqual(["gone", "gone"]);
+    expect(to(tree([...rows, ["m", "idle", { main: true }]]), "a1")).toBe("m");
+    expect(to(tree([["x", "idle", { started_by: "y" }], ["y", "idle", { started_by: "x" }]]), "x")).toBe("gone");
   });
 });
 

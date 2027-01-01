@@ -46,6 +46,22 @@ describe("icons", () => {
       expect(new Set(seen).size).toBe(seen.length);
     }
   });
+  it("a run's marks in Netrunner: one silhouette cut at 45°, no curve, each state its own shape; the common signs stay (#257)", () => {
+    const { runs, drawings } = artOf("netrunner");
+    const marks = Object.entries(runs!);
+    expect(marks.map(([k]) => k).sort()).toEqual(["failed", "idle", "input", "recent", "running", "shell", "unknown"]);
+    for (const [k, d] of marks) for (const s of [d.line, d.fill]) if (s) {
+      expect(s, k).toMatch(/^[MLHVZ\d.\- ]+$/);
+      const b = box(s);
+      expect(Math.min(...b), k).toBeGreaterThanOrEqual(2);
+      expect(Math.max(...b), k).toBeLessThanOrEqual(14);
+    }
+    for (const k of ["running", "input"] as const) expect(runs![k]!.fill).toContain("V10L10 14");
+    for (const k of ["idle", "recent", "failed", "shell"] as const) expect(runs![k]!.line).toContain("V9.8L9.8 13.5");
+    expect(new Set(marks.map(([, d]) => JSON.stringify(d))).size).toBe(marks.length);
+    expect(drawings["state.idle"]).toEqual(OUTLINES["state.idle"]);
+    for (const id of ["classic", "zen"]) expect(artOf(id).runs).toBeUndefined();
+  });
   it("every key is asked for by name somewhere", () => {
     const src = fileURLToPath(new URL("../", import.meta.url));
     const text = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.|theme\/icons|kit\//.test(f.replace(/\\/g, "/"))).map((f) => readFileSync(src + f, "utf8")).join("\n");

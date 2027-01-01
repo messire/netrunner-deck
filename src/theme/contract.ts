@@ -206,23 +206,26 @@ export const TOKEN_GROUPS = {
    * it was (a glyph in the text, a clip-path arrow, a 1px rule, overlapping tabs, a framed dialog) and lets another family paint the same element:
    *
    * - `seal-ink` the ink of a family's seals;
+   * - a run's mark (`RunMark`): `run-mark-*` its colour at work and at rest;
    * - session map: `cell-frame-weight*` the cell's frame
-   *   at rest and on hover, `status-run-idle-label` and `status-run-blocked-label` the ink of those words;
+   *   at rest and on hover, `cell-ring` its size (`100%`: the cell's own; else a contour close round the mark) and `cell-ring-cut` its cut corner, `status-run-idle-label` and `status-run-blocked-label` the ink of those words;
    * - tabs: `tab-overlap` (negative: slanted tabs lie over each other), `tab-fill*`, `rule-tab`
    *   the stroke between two tabs;
    * - dialogs and the notices over the page: `dialog-frame`, `dialog-band` the bar at the left in the tone's colour (0: the sign
-   *   alone says it), `dialog-tone` that of a neutral one, `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`, `dialog-rule`
+   *   alone says it), `dialog-tone` that of a neutral one's sign, `dialog-edge` that of a neutral dialog's bar,
+   *   `dialog-frame-tone` how much of the bar's colour the dialog's contour takes (0%: `dialog-frame` as it is, 100%: one colour, the state's too), `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`, `dialog-rule`
    *   the divider under the heading (a background layer), `dialog-head-fill`, `dialog-foot-fill` and `dialog-foot-line` the strips above and below,
    *   `scroll-edge` the shadow along a scroll's moving edges (the `scroll` effect).
    */
   mark: {
     "seal-ink": "color",
     "text-accent-on-tint": "color", "text-danger-on-tint": "color", "text-success-on-tint": "color", "text-warning-on-tint": "color",
-    "cell-frame-weight": "number",
+    "run-mark-working": "color", "run-mark-idle": "color",
+    "cell-frame-weight": "number", "cell-ring": "any", "cell-ring-cut": "length",
     "cell-frame-weight-hover": "number", "status-run-idle-label": "color", "status-run-blocked-label": "color",
     "tab-overlap": "length", "tab-fill": "color", "tab-fill-hover": "color", "rule-tab": "image", "rule-tab-width": "length",
     "dialog-frame": "color", "dialog-band": "length", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
-    "dialog-tone": "color", "dialog-rule": "any", "dialog-head-fill": "paint", "dialog-foot-fill": "paint", "dialog-foot-line": "color",
+    "dialog-tone": "color", "dialog-edge": "color", "dialog-frame-tone": "length", "dialog-rule": "any", "dialog-head-fill": "paint", "dialog-foot-fill": "paint", "dialog-foot-line": "color",
     "scroll-edge": "shadow"
   },
   /**
@@ -314,6 +317,21 @@ export interface ThemeVariant {
   motion: MotionPolicy;
 }
 
+/**
+ * A run tree of framed plates (REPOSITORIES, src/styles/tree-plates.css): what a family that draws one
+ * gives it, as `--tree-<name>` on the tree alone. Colours at rest, pointed at, chosen; cuts and slants.
+ */
+export const TREE_PLATE_VARS = [
+  "plate", "plate-firm", "connector", "chosen",
+  "server-line", "server-fill", "server-hover", "server-tab",
+  "repo-line", "repo-bracket", "worktree-fill", "worktree-hover", "run-hover", "run-chosen",
+  "new-run-line", "new-run-fill", "new-run-hover", "new-run-glow",
+  "new-worktree-line", "new-worktree-fill", "new-worktree-hover", "new-worktree-glow", "new-worktree-run",
+  "new-repo-line", "new-repo-fill", "new-repo-hover", "new-repo-glow", "new-repo-glow-soft", "scan",
+  "cut-card", "cut-run", "slant", "tracking", "tracking-wide",
+] as const;
+export type TreePlates = Record<(typeof TREE_PLATE_VARS)[number], string>;
+
 export interface ThemeFamily {
   /** Stable id, stored in preferences: never rename. */
   id: string;
@@ -330,6 +348,8 @@ export interface ThemeFamily {
   quickhacks?: QuickhackArt;
   /** Its hand for the interface's icons (#234), the same in both modes. A family without one shows the default family's. */
   icons?: IconArt;
+  /** Draws REPOSITORIES as framed plates with its own brackets, connectors and create lines (#259). Without it: quiet rows. */
+  tree?: TreePlates;
   /** A family may lack a mode; it is then not offered for that mode. */
   variants: Partial<Record<ColorMode, ThemeVariant>>;
 }

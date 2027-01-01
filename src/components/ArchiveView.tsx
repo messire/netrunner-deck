@@ -8,7 +8,7 @@ import { describe, resumable, sessionNames, shortId, when } from "../archive";
 import { buildArchiveTree, deletePlan, groupRepos, groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup, type RepoNode, type WorktreeNode } from "../archive-tree";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, IconButton, Notice, createArmed, RegionTitle, FoldIcon, Icon, StateIcon } from "../ui";
+import { Button, IconButton, Notice, createArmed, RegionTitle, FoldIcon, Icon, StateIcon } from "../ui";
 
 /**
  * ARCHIVE — cold storage as a tree, like the Sessions tree: repository ›
@@ -16,8 +16,12 @@ import { Badge, Button, IconButton, Notice, createArmed, RegionTitle, FoldIcon, 
  * that is not open on that server (one section per server under ALL). Sessions: RESTORE / DELETE / WRITE. A worktree row deletes all
  * its sessions and, for a linked worktree, the checkout; a repository row
  * deletes every worktree under it (the repository's own checkout stays).
+ * Where the filter hides some of a row's sessions, the row deletes the ones
+ * shown and no checkout, and its button says so.
  * Repositories can be sorted into user groups (drag a repo onto a group
  * header, or use its MOVE menu); a group folds on its head.
+ * Each level stands one step (16px) in from what holds it, at the left alone: the arrow is before the name, the guides
+ * end at the last child (`.arc-kids`, `.arc-node`), the columns at the right are common to all levels.
  * One line a row: a run that is clicked, or whose description is pressed from the keyboard, is the chosen one and shows
  * its whole description and its path. Where the window is narrow the second actions are signs with names (archives.css).
  * Destructive buttons arm on the first click and fire on the second (3 s).
@@ -80,8 +84,16 @@ export default function ArchiveView(p: {
   // A repository's own checkout, shown under its name (none when only linked worktrees were seen).
   const repoPath = (r: RepoNode) => r.worktrees.find((w) => w.root)?.path ?? "";
 
+  /** What an armed DELETE was pressed for: another filter or list makes it another one, to be pressed again. */
+  const scope = (at: string, n: RepoNode | WorktreeNode, shown: number) => `${at}:${n.id}:${shown}:${n.hidden}`;
+
   const Danger = (q: { k: string; label: string; size?: "compact"; title?: string; onFire: () => void }) => (
     <Button class="ac-b" icon={<Icon name="action.remove" />} aria-label={armed() === q.k ? `${lexicon.verbs.confirm}: ${q.label}` : q.label} variant="danger" size={q.size} confirm={<>{lexicon.verbs.confirm}<span class="what">: {q.label}</span></>} armed={armed() === q.k} disabled={busy()} title={q.title ?? q.label} onClick={(e) => { e.stopPropagation(); arm(q.k, q.onFire); }}>{q.label}</Button>
+  );
+
+  /** Before the name: the arrow, its button as high as the row's controls. What a row cuts short is in its tip too. */
+  const Fold = (q: { id: string; kind: "repo" | "worktree"; name: string; path: string }) => (
+    <button type="button" class="arc-fold" aria-expanded={isOpen(q.id, q.kind)} aria-label={q.name} title={[isOpen(q.id, q.kind) ? "collapse" : "expand", q.name, q.path].filter(Boolean).join("\n")} onClick={(e) => { e.stopPropagation(); toggle(q.id, q.kind); }}><FoldIcon open={isOpen(q.id, q.kind)} /></button>
   );
 
   const SessionRow = (q: { e: ArchiveEntry; src: string }) => {
@@ -92,23 +104,26 @@ export default function ArchiveView(p: {
     const open = () => setFull(isFull() ? null : key);
     const write = () => (q.e.summary_state === "ready" ? "REWRITE" : "WRITE");
     return (
-      // A session: the session tree's chamfered row, laid out on the archive's column grid.
-      <div class="ss as ui-row" classList={{ sel: isFull(), "is-full": isFull(), back: q.e.status === "restored" }} onClick={open}>
-        <span class="ac-id" title={q.e.id}>{shortId(q.e)}</span>
-        <span class={`ac-name ${sessionNames(q.e) ? "" : "none"}`} title={sessionNames(q.e) || undefined}>{sessionNames(q.e) || wording.archives.unnamed}</span>
-        <button type="button" class={`desc ac-more ${d.state}`} aria-expanded={isFull()} title={isFull() ? undefined : `${d.text}\n${q.e.cwd}`} onClick={(e) => { e.stopPropagation(); open(); }}>
-          <span class="ac-text"><Show when={d.mark}>{(m) => <><StateIcon state={m()} /> </>}</Show>{d.text}</span><Show when={isFull()}><span class="ac-where">{q.e.cwd}</span></Show>
-        </button>
-        <span class="ac-cnt" title="resumable / panes">{resumable(q.e)}<span class="m">/{q.e.sessions.length}</span></span>
-        <span class="ac-when">{when(q.e.last_active_ms)}</span>
-        {(() => { const st = () => (q.e.status === "restored" ? wording.archives.restored(q.e.restored_workspace_id) : wording.archives.archived); return <span class={`ac-stat ${q.e.status}`} title={st()}>{st()}</span>; })()}
-        <span class="ac-acts" onClick={(e) => e.stopPropagation()}>
-          <Button variant="success" size="compact" disabled={busy()} onClick={() => p.onRestore(q.src, q.e.id)} title={resumable(q.e) ? `workspace + claude --resume ×${resumable(q.e)}` : "reopen the folder only"}>{own() ? "…" : lexicon.actions.run.restore}</Button>
-          <Danger size="compact" k={`s:${q.src}:${q.e.id}`} label={lexicon.actions.run.delete} title={wording.archives.deleteRunHint} onFire={() => p.onDeleteMany(q.src, [{ id: q.e.id, removeWorktree: false }])} />
-          <Show when={q.e.summary_state !== "pending"}>
-            <Button class="ac-b" icon={<Icon name="action.edit" />} aria-label={write()} size="compact" disabled={busy()} onClick={() => p.onSummarize(q.src, q.e.id)} title={`${write()}: shadow claude -p writes a 1–2 sentence description`}>{write()}</Button>
-          </Show>
-        </span>
+      // A run: a leaf, its mark where the others have their arrow, then the archive's column grid.
+      <div class="arc-node">
+        <div class="ss as ui-row" classList={{ sel: isFull(), "is-full": isFull(), back: q.e.status === "restored" }} onClick={open}>
+          <i class="arc-leaf" aria-hidden="true" />
+          <span class="ac-id" title={q.e.id}>{shortId(q.e)}</span>
+          <span class={`ac-name ${sessionNames(q.e) ? "" : "none"}`} title={sessionNames(q.e) || undefined}>{sessionNames(q.e) || wording.archives.unnamed}</span>
+          <button type="button" class={`desc ac-more ${d.state}`} aria-expanded={isFull()} title={isFull() ? undefined : `${d.text}\n${q.e.cwd}`} onClick={(e) => { e.stopPropagation(); open(); }}>
+            <span class="ac-text"><Show when={d.mark}>{(m) => <><StateIcon state={m()} /> </>}</Show>{d.text}</span><Show when={isFull()}><span class="ac-where">{q.e.cwd}</span></Show>
+          </button>
+          <span class="ac-cnt" title="resumable / panes">{resumable(q.e)}<span class="m">/{q.e.sessions.length}</span></span>
+          <span class="ac-when">{when(q.e.last_active_ms)}</span>
+          {(() => { const st = () => (q.e.status === "restored" ? wording.archives.restored(q.e.restored_workspace_id) : wording.archives.archived); return <span class={`ac-stat ${q.e.status}`} title={st()}>{st()}</span>; })()}
+          <span class="ac-acts" onClick={(e) => e.stopPropagation()}>
+            <Button variant="success" size="compact" disabled={busy()} onClick={() => p.onRestore(q.src, q.e.id)} title={resumable(q.e) ? `workspace + claude --resume ×${resumable(q.e)}` : "reopen the folder only"}>{own() ? "…" : lexicon.actions.run.restore}</Button>
+            <Danger size="compact" k={`s:${q.src}:${q.e.id}`} label={lexicon.actions.run.delete} title={wording.archives.deleteRunHint} onFire={() => p.onDeleteMany(q.src, [{ id: q.e.id, removeWorktree: false }])} />
+            <Show when={q.e.summary_state !== "pending"}>
+              <Button class="ac-b" icon={<Icon name="action.edit" />} aria-label={write()} size="compact" disabled={busy()} onClick={() => p.onSummarize(q.src, q.e.id)} title={`${write()}: shadow claude -p writes a 1–2 sentence description`}>{write()}</Button>
+            </Show>
+          </span>
+        </div>
       </div>
     );
   };
@@ -116,27 +131,27 @@ export default function ArchiveView(p: {
   const WorktreeRow = (q: { r: RepoNode; w: WorktreeNode; src: string }) => {
     const k = () => keyOf(q.src, q.w.id);
     return (
-    <div class="wt-grp">
-      {/* A worktree: the session tree's tab, its rule, then the archive's columns. */}
-      <div class="wt-hd awt ui-row" onClick={() => toggle(k(), "worktree")}>
-        <span class="wt-tab">
-          <span class="awt-i" title={q.w.linked ? "linked worktree" : undefined}><Icon name={q.w.linked ? "nav.branch" : "nav.folder"} /></span>
+    <div class="arc-node">
+      {/* A worktree: its tab, where it lies, a rule, then the archive's columns. */}
+      <div class="awt ui-row" onClick={() => toggle(k(), "worktree")}>
+        <Fold id={k()} kind="worktree" name={q.w.name} path={q.w.path} />
+        <span class="awt-tab" title={q.w.linked ? `linked worktree\n${q.w.name}` : q.w.name}>
+          <Icon name={q.w.linked ? "nav.branch" : "nav.folder"} />
           <span class="nm">{q.w.name}</span>
         </span>
         <span class="awt-path" title={q.w.path}>{q.w.path}</span>
-        <span class="wt-line" />
+        <span class="arc-line" />
         <span class="ac-cnt" title={lexicon.entities.run.words}>{q.w.sessions.length}</span>
         <span class="ac-when">{when(q.w.lastActive)}</span>
         <span class="ac-stat" />
-        <span class="ac-acts">
-          <Danger size="compact" k={`w:${q.src}:${q.w.id}`} label={q.w.linked ? "DELETE WORKTREE" : lexicon.actions.runs.delete}
-                  title={q.w.linked ? wording.archives.deleteWorktreeHint(q.w.sessions.length, q.w.path) : wording.archives.deleteRunsHint(q.w.sessions.length)}
+        <span class="ac-acts" onClick={(e) => e.stopPropagation()}>
+          <Danger size="compact" k={scope(`w:${q.src}`, q.w, q.w.sessions.length)} label={q.w.linked && !q.w.hidden ? "DELETE WORKTREE" : lexicon.actions.runs.delete}
+                  title={q.w.hidden ? wording.archives.deleteShownHint(q.w.sessions.length, q.w.hidden) : q.w.linked ? wording.archives.deleteWorktreeHint(q.w.sessions.length, q.w.path) : wording.archives.deleteRunsHint(q.w.sessions.length)}
                   onFire={() => p.onDeleteMany(q.src, deletePlan(q.w))} />
-          <button class="tg" title={isOpen(k(), "worktree") ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggle(k(), "worktree"); }}><FoldIcon open={isOpen(k(), "worktree")} /></button>
         </span>
       </div>
       <Reveal when={isOpen(k(), "worktree")}>
-        <div class="wt-body"><For each={q.w.sessions}>{(s) => <SessionRow e={s.entry} src={q.src} />}</For></div>
+        <div class="arc-kids"><For each={q.w.sessions}>{(s) => <SessionRow e={s.entry} src={q.src} />}</For></div>
       </Reveal>
     </div>
     );
@@ -155,7 +170,7 @@ export default function ArchiveView(p: {
         <Button onClick={p.onRefresh} icon={<Icon name="action.refresh" />}>{lexicon.verbs.refresh}</Button>
       </div>
       <Show when={p.error}>{(m) => <div class="arc-err" role="alert"><Notice tone="danger">{m()}</Notice></div>}</Show>
-      <div class="ac-head">
+      <div class="ac-head arc">
         <span>ID</span><span>NAME</span><span>DESCRIPTION</span><span class="r">{wording.archives.columnRuns}</span><span class="r">LAST ACTIVE</span><span>STATUS</span><span class="r">ACTIONS</span>
       </div>
       <ServerSections view="archive" onRetry={p.onRefresh} sources={p.sources} count={(s) => (s.data ?? []).filter((e) => e.status === "closed").length}>{(src) => {
@@ -177,11 +192,11 @@ export default function ArchiveView(p: {
               <Show when={sec.group ? groupShownHere(sec.group, sec.repos.length) : sec.repos.length || p.groups.length}>
                 {/* A group inside the screen: its name and a line, not a region's head; it folds (per tab), MAIN does not. */}
                 <div class="agrp" classList={{ over: over() === gid(), hid: hidden() }} {...dropZone}>
-                  <Show when={sec.group} fallback={<span class="agrp-t">MAIN</span>}>{(g) => (
+                  <Show when={sec.group} fallback={<span class="agrp-t"><i class="arc-leaf" aria-hidden="true" /><span>MAIN</span></span>}>{(g) => (
                     <button type="button" class="agrp-t" aria-expanded={!hidden()} title={hidden() ? "hidden on this tab · click to show" : "click to hide on this tab"} onClick={() => toggleHidden(g())}>
                       <FoldIcon open={!hidden()} /><span>{g().name}</span></button>
                   )}</Show>
-                  <span class="wt-line" />
+                  <span class="arc-line" />
                   <span class="agrp-m">{`${sec.repos.length} repo${sec.repos.length === 1 ? "" : "s"}${hidden() ? " · hidden" : ""}${dragging() ? " · drop here" : ""}`}</span>
                   <Show when={sec.group}>{(g) => <>
                     <Button size="compact" variant="quiet" title="rename" onClick={() => renameGroup(g())}>{lexicon.verbs.rename}</Button>
@@ -189,15 +204,16 @@ export default function ArchiveView(p: {
                   </>}</Show>
                 </div>
                 <Reveal when={!hidden()}>
-                  <For each={sec.repos}>
+                  <div class="arc-kids"><For each={sec.repos}>
                     {(r) => (
-                      <>
-                        {/* Repository: one line, its name, its path, then the archive's columns. */}
-                        <div class={`rp-hd arp ui-row ${dragging() === r.id ? "drag" : ""}`} onClick={() => toggle(keyOf(src.id, r.id), "repo")}
-                             draggable onDragStart={(e) => { setDragging(r.id); e.dataTransfer?.setData("text/plain", r.id); }} onDragEnd={() => { setDragging(null); setOver(null); }}>
-                          <span class="nm">{r.name}</span>
+                      <div class="arc-node">
+                        {/* Repository: the theme's card, its name, its path, then the archive's columns. */}
+                        <div class={`arp ui-row is-card ${dragging() === r.id ? "drag" : ""}`} onClick={() => toggle(keyOf(src.id, r.id), "repo")}
+                             draggable="true" onDragStart={(e) => { setDragging(r.id); e.dataTransfer?.setData("text/plain", r.id); }} onDragEnd={() => { setDragging(null); setOver(null); }}>
+                          <Fold id={keyOf(src.id, r.id)} kind="repo" name={r.name} path={repoPath(r)} />
+                          <span class="nm" title={r.name}>{r.name}</span>
                           <span class="awt-path" title={repoPath(r)}>{r.worktrees.length} worktree{r.worktrees.length === 1 ? "" : "s"}{repoPath(r) ? ` · ${repoPath(r)}` : ""}</span>
-                          <span class="wt-line" />
+                          <span class="arc-line" />
                           <span class="ac-cnt" title={lexicon.entities.run.words}>{r.sessions}</span>
                           <span class="ac-when">{when(r.lastActive)}</span>
                           <span class="ac-stat" />
@@ -206,16 +222,15 @@ export default function ArchiveView(p: {
                               <option value="">MAIN</option>
                               <For each={p.groups}>{(g) => <option value={g.id}>{g.name.toUpperCase()}</option>}</For>
                             </select>
-                            <Danger size="compact" k={`r:${src.id}:${r.id}`} label="DELETE REPO" title={wording.archives.deleteRepoHint(r.name)} onFire={() => p.onDeleteMany(src.id, deletePlan(r))} />
-                            <button class="tg" title={isOpen(keyOf(src.id, r.id), "repo") ? "collapse" : "expand"} onClick={() => toggle(keyOf(src.id, r.id), "repo")}><FoldIcon open={isOpen(keyOf(src.id, r.id), "repo")} /></button>
+                            <Danger size="compact" k={scope(`r:${src.id}`, r, r.sessions)} label={r.hidden ? lexicon.actions.runs.delete : "DELETE REPO"} title={r.hidden ? wording.archives.deleteShownHint(r.sessions, r.hidden) : wording.archives.deleteRepoHint(r.name)} onFire={() => p.onDeleteMany(src.id, deletePlan(r))} />
                           </span>
                         </div>
                         <Reveal when={isOpen(keyOf(src.id, r.id), "repo")}>
-                          <div class="rp-body"><For each={r.worktrees}>{(w) => <WorktreeRow r={r} w={w} src={src.id} />}</For></div>
+                          <div class="arc-kids"><For each={r.worktrees}>{(w) => <WorktreeRow r={r} w={w} src={src.id} />}</For></div>
                         </Reveal>
-                      </>
+                      </div>
                     )}
-                  </For>
+                  </For></div>
                 </Reveal>
               </Show>
             );

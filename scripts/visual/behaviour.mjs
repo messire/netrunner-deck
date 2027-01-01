@@ -755,6 +755,52 @@ await run("github-sign-in", { storage: CHAT, query: "?xfer=1", init: github }, a
   check("github: done closes the card", (await code()) === ",0" && (await t.live(card)) === 0);
 });
 
+// UPLINK (#261): each pull folds to its heading and keeps it through a refresh, a new pull and a search.
+await run("uplink-fold", { storage: {}, query: "?uplink=many&xfer=1" }, async (t) => {
+  const { page } = t;
+  await page.locator(".titlebar .vtab:nth-of-type(3)").click(); await t.settle();
+  // A pull by its range: two pulls of one branch differ in it alone.
+  const state = () => page.locator(".upl").evaluateAll((els) => els.map((e) => [e.querySelector(".upd-range").textContent, e.querySelector(".upd-tg").getAttribute("aria-expanded") === "true" && !!e.querySelector(".upd-list")]));
+  const folded = async () => (await state()).filter(([, open]) => !open).map(([id]) => id).join();
+  check("uplink-fold: every pull is open at first", (await state()).length === 16 && !(await folded()));
+  const nth = async (i) => (await state())[i][0];
+  const one = await nth(6), name = (i) => page.locator(".upd-hd").nth(i);
+  await name(6).locator(".upd-range").click(); await t.settle();
+  check("uplink-fold: a click on the heading folds it alone, not the other pull of its branch", await folded() === one, await folded());
+  await page.locator(".upd-tg").nth(6).focus(); await page.keyboard.press("Enter"); await t.settle();
+  check("uplink-fold: Enter opens it", !(await folded()));
+  await page.keyboard.press("Space"); await t.settle();
+  check("uplink-fold: Space folds it, the focus stays", await folded() === one && await t.focusedIn(".upd-tg"));
+  check("uplink-fold: no control in a control", await page.locator(".uplink :is(button,a) :is(button,a)").count() === 0);
+  await page.locator(".upl").nth(7).locator(".upc-ref a").first().evaluate((a) => { a.addEventListener("click", (e) => e.preventDefault()); a.click(); }); await t.settle();
+  check("uplink-fold: a link does not fold", await folded() === one);
+  await page.locator(".uplink .arc-head .ui-btn").last().click(); await t.settle(1200);
+  check("uplink-fold: a refresh with a new pull above keeps it, the new one is open", (await state()).length === 17 && await folded() === one, await folded());
+  const all = page.locator(".uplink .arc-head .ui-btn");
+  await page.locator(".uplink .arc-q").fill("atlas main"); await t.settle();
+  const found = (await state()).length;
+  check("uplink-fold: a search opens what it found", found > 2 && found < 17 && !(await folded()));
+  await all.nth(0).click(); await t.settle();
+  check("uplink-fold: fold all in a search", (await state()).every(([, open]) => !open));
+  await page.locator(".uplink .arc-q").fill(""); await t.settle();
+  check("uplink-fold: the search over, all is as it was", await folded() === one, await folded());
+  await page.locator(".uplink .srv-sec .car").first().click(); await t.settle();
+  await all.nth(0).click(); await t.settle();
+  await page.locator(".uplink .srv-sec .car").first().click(); await t.settle();
+  const left = await state();
+  check("uplink-fold: fold all leaves the pulls of a folded node", left.length === 17 && left.every(([, open], i) => open === (i < 6)), JSON.stringify(left.map(([, o]) => +o)));
+  await all.nth(1).click(); await t.settle();
+  check("uplink-fold: unfold all", !(await folded()));
+  const gone = (await state())[7][0];
+  await name(7).getByRole("button").last().click(); await t.settle();
+  check("uplink-fold: forgetting a pull folds none", !(await state()).some(([id]) => id === gone) && !(await folded()));
+  await name(6).locator(".upd-range").click(); await t.settle();
+  const last = await folded();
+  await page.locator(".titlebar .vtab:nth-of-type(4)").click(); await t.settle();
+  await page.locator(".titlebar .vtab:nth-of-type(3)").click(); await t.settle();
+  check("uplink-fold: kept when the screen is left", !!last && await folded() === last, await folded());
+});
+
 // UPLINK (#191): two nodes with a checkout at the same path show each its own counts.
 const samePaths = () => { window.__deckAnswer = (cmd, a) => (cmd !== "uplink_sync" ? undefined : a.server.endsWith("/far") ? Promise.reject(new Error("offline")) : { "C:/Temp/atlas": { behind: a.server.endsWith("/elder") ? 5 : 1, ahead: 0, dirty: false } }); };
 await run("uplink-of-node", { storage: CHAT, query: "?xfer=1&node=mixed", init: samePaths }, async (t) => {
@@ -855,6 +901,60 @@ await run("loadout-equipment", { query: "?loadout=many,secrets" }, async (t) => 
   await t.page.fill(".arc-head .arc-q", ""); await t.settle();
 });
 
+// LOADOUT with 120 files (#260): the list has all the room until a file is opened, the tags are a filter that opens, and closing a file gives the place back.
+await run("loadout-list", { query: "?loadout=full", size: { width: 1440, height: 900 } }, async (t) => {
+  const q = (f, ...a) => t.page.evaluate(f, ...a), key = async (...k) => { for (const x of k) await t.page.keyboard.press(x); await t.settle(); };
+  const files = () => t.live(".eq .hf"), width = (sel) => t.page.locator(sel).first().evaluate((e) => e.clientWidth), at = () => q(() => document.activeElement.closest(".hf")?.dataset.path ?? document.activeElement.className);
+  await t.page.click(".titlebar .vtab:nth-of-type(2)"); await t.settle();
+  const whole = await width(".lo-board");
+  check("list: no file is open, the list has the room, one heading stands over all kinds", whole > 1100 && !(await t.live(".hview")) && (await t.live(".eq-plate")) === 1 && (await files()) === 120, `${whole} ${await files()}`);
+  const cut = () => q(() => [...document.querySelectorAll(".hf-open")].filter((e) => e.scrollWidth > e.clientWidth).length);
+  check("... no name is cut, and the dates stand in one column", (await cut()) === 0 && (await q(() => new Set([...document.querySelectorAll(".hf-when")].map((e) => Math.round(e.getBoundingClientRect().right))).size)) === 1, String(await cut()));
+  // The filter.
+  await t.page.locator(".tf-open").focus(); await key("Enter");
+  check("tags: the filter opens in its field and lists every tag", (await t.focusedIn(".tf-hd")) && (await t.live(".tf-list .ui-tag")) >= 35, String(await t.live(".tf-list .ui-tag")));
+  await t.page.keyboard.type("migr"); await t.settle();
+  check("... the field narrows them", (await t.page.locator(".tf-list .ui-tag").allInnerTexts()).every((x) => /migr/.test(x)) && (await t.live(".tf-list .ui-tag")) === 1);
+  await key("Enter");
+  check("... Enter takes the first found", (await t.live(".tf-list [aria-pressed=true]")) === 1 && (await files()) === 10, String(await files()));
+  await t.page.fill(".tf-hd input", ""); await key("ArrowDown", "ArrowRight", "Enter");
+  check("... arrows go between them, one more is any of both", (await t.live(".tf-list [aria-pressed=true]")) === 2 && (await files()) > 10, String(await files()));
+  await key("Escape");
+  check("... Esc closes it and gives the focus back; the chosen stay in sight", !(await t.live(".tf-pop")) && (await t.focusedIn(".tf-open")) && (await t.live(".tf-on .ui-tag")) === 2);
+  await t.page.locator(".tf-on .ui-tag").nth(1).focus(); await key("Enter");
+  check("... one is taken off in the line, the focus stays there", (await t.live(".tf-on .ui-tag")) === 1 && (await files()) === 10 && (await t.focusedIn(".tf-on")));
+  await t.page.click(".eq-hd >> nth=0"); await t.settle();
+  const folded = await files();
+  await t.page.click(".tf-on .ui-btn"); await t.settle();
+  check("... a kind of the finds folds, RESET shows all again", folded < 10 && !(await t.live(".tf-on")) && (await files()) === 120, `${folded} ${await files()}`);
+  // By the keyboard through the list.
+  await t.page.locator(".hf-open").first().focus(); await key("ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown");
+  const first = await at();
+  check("list: down goes over the headings to the files, a tip has what is cut", /customer-portal-accessibility-analyze/.test(first) && /with a link to the line/.test(await t.page.locator(".ui-tip").innerText()), first);
+  await key("End", "ArrowUp", "ArrowUp", "ArrowUp");
+  const row = await at(), box = () => q(() => { const r = document.activeElement.closest(".hf").getBoundingClientRect(), b = document.querySelector(".lo-board").getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom; });
+  check("... End goes to the last, in sight", await box(), row);
+  await key("Enter");
+  check("file: opens beside the list, the focus stays on its row", (await t.live(".hview")) === 1 && (await width(".lo-board")) < whole && (await at()) === row, await at());
+  await key("ArrowRight");
+  const inFile = await t.focusedIn(".hview");
+  await key("Escape");
+  check("... right goes into it, Esc closes it: back to the row, all the room", inFile && !(await t.live(".hview")) && (await at()) === row && (await width(".lo-board")) === whole, `${inFile} ${await at()}`);
+  await key("Enter"); await t.page.click(".lo-close"); await t.settle();
+  check("... and so does its button", !(await t.live(".hview")) && (await at()) === row);
+  // Narrow: in the list's place, and back to the same scroll and filter.
+  await t.page.setViewportSize({ width: 1100, height: 700 }); await t.settle();
+  await t.page.click(".tf-open"); await t.settle();
+  const inside = await t.page.locator(".tf-pop").evaluate((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; });
+  await t.page.click('.tf-list .ui-tag:has-text("#review")'); await key("Escape");
+  await q(() => { document.querySelector(".lo-board").scrollTop = 700; }); await t.settle();
+  const n = await files(), top = () => q(() => document.querySelector(".lo-board").scrollTop), was = await top();
+  const seen = await q(() => { const r = document.querySelector(".lo-board").getBoundingClientRect(); const e = [...document.querySelectorAll(".hf-open")].find((x) => x.getBoundingClientRect().top > r.top + 200); e.click(); return e.closest(".hf").dataset.path; }); await t.settle();
+  const alone = await t.page.locator(".lo-board").isVisible();
+  await key("Enter");
+  check("narrow: the filter stays in the window; a file stands in the list's place, the way back gives the scroll, the row and the filter", inside && !alone && was > 300 && (await top()) === was && (await at()) === seen && (await files()) === n, JSON.stringify([inside, alone, was, await top(), seen, await at()]));
+});
+
 // A repository goes into a group by drag and by the plate's list (#251): one result, and nothing where nothing was meant.
 await run("loadout-groups", { query: "?loadout=many", size: { width: 1440, height: 900 } }, async (t) => {
   const go = async (n) => { await t.page.click(`.titlebar .vtab:nth-of-type(${n})`); await t.settle(); };
@@ -932,7 +1032,7 @@ await run("loadout-sync-secrets", { query: "?loadout=secrets&xfer=1", size: { wi
 // ARCHIVES: a run is shown whole by the pointer and by the keyboard, one at a time; an action in the row does not choose it.
 await run("archive-rows", { storage: TERM }, async (t) => {
   await t.page.locator(".vtab:has([data-icon='nav.archive'])").click(); await t.settle();
-  await t.page.locator(".wt-hd.awt").first().click(); await t.settle();
+  await t.page.locator(".awt").first().click(); await t.settle();
   const full = ".ss.as.is-full", more = t.page.locator(".ss.as .ac-more");
   await more.nth(0).focus(); await t.page.keyboard.press("Enter"); await t.settle();
   check("archive: Enter on the description shows the run whole, the focus stays", (await t.live(full)) === 1 && (await more.nth(0).getAttribute("aria-expanded")) === "true" && (await more.nth(0).evaluate((el) => el === document.activeElement)));
@@ -942,6 +1042,38 @@ await run("archive-rows", { storage: TERM }, async (t) => {
   check("archive: DELETE arms and leaves the choice", (await t.live(".ss.as .is-armed")) === 1 && (await more.nth(1).getAttribute("aria-expanded")) === "true");
   await more.nth(1).focus(); await t.page.keyboard.press("Enter"); await t.settle();
   check("archive: Enter again folds it", (await t.live(full)) === 0);
+});
+
+// ARCHIVES, the tree (#262): one step to the right a level, the same columns on all of them, the arrow before the name and clear of DELETE.
+for (const width of [1920, 1100]) await run(`archive-tree-${width}`, { storage: TERM, query: "?archive=tree", size: { width, height: 900 } }, async (t) => {
+  await t.page.locator(".vtab:has([data-icon='nav.archive'])").click(); await t.settle();
+  const folds = t.page.locator(".awt .arc-fold");
+  await folds.nth(0).focus(); await t.page.keyboard.press("Enter"); await t.settle();
+  check("archive tree: Enter on the arrow unfolds, the focus stays", (await t.live(".ss.as")) === 3 && (await folds.nth(0).evaluate((e) => e === document.activeElement && e.getAttribute("aria-expanded") === "true")));
+  const at = await t.page.evaluate(() => {
+    const xs = (sel, edge) => [...new Set([...document.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect()[edge])))];
+    return { left: [".arp", ".awt", ".ss.as"].flatMap((s) => xs(s, "left")), columns: [[".ac-cnt", "right"], [".ac-when", "right"], [".ac-stat", "left"], [".ac-acts", "right"]].map(([s, e]) => xs(s, e)), heads: [3, 4, 5, 6].map((i) => document.querySelectorAll(".ac-head>span")[i].getBoundingClientRect()).map((b, i) => Math.round(i === 2 ? b.left : b.right)) };
+  });
+  check("... each level stands 16px further in", at.left.length === 3 && at.left[1] - at.left[0] === 16 && at.left[2] - at.left[1] === 16, JSON.stringify(at.left));
+  check("... and the columns stand under their heads on every level", at.columns.every((c, i) => c.length === 1 && Math.abs(c[0] - at.heads[i]) <= 1), JSON.stringify(at));
+  await t.page.locator(".awt .v-danger").nth(0).click(); await t.settle(100);
+  const acts = await t.page.locator(".awt .ac-acts").nth(0).boundingBox();
+  await t.page.mouse.click(acts.x + 4, acts.y + acts.height / 2); await t.settle();
+  check("... DELETE arms, and nothing at the actions folds the worktree", (await t.live(".awt .is-armed")) === 1 && (await t.live(".ss.as")) === 3);
+  await t.page.locator(".awt .awt-path").nth(0).click(); await t.settle();
+  check("... a click on the line folds it", (await t.live(".ss.as")) === 0);
+  const of = (name) => t.page.evaluate((n) => [...document.querySelectorAll(".agrp")].find((g) => g.querySelector(".agrp-t").textContent.trim().toLowerCase() === n)?.nextElementSibling?.querySelectorAll(".arp").length, name);
+  const had = await of("atlas");
+  await t.page.locator(".arp").nth(0).dragTo(t.page.locator("button.agrp-t").nth(0)); await t.settle();
+  check("... a repository dragged onto a group's heading moves there", (await of("atlas")) === had + 1, `${had} ${await of("atlas")}`);
+  await t.page.locator(".arc-q").fill("import-retries"); await t.settle();
+  check("... the filter leaves what matches, unfolded", (await t.live(".arp")) === 2 && (await t.live(".ss.as")) === 5, `${await t.live(".arp")} ${await t.live(".ss.as")}`);
+  const says = (sel) => t.page.locator(`${sel} .v-danger`).evaluateAll((l) => [...new Set(l.map((b) => b.getAttribute("aria-label")))].join("|"));
+  check("... whole worktrees of a part of a repository: DELETE WORKTREE, but no DELETE REPO", (await says(".awt")) === "DELETE WORKTREE" && !(await says(".arp")).includes("REPO"), `${await says(".awt")} ${await says(".arp")}`);
+  await t.page.locator(".awt .v-danger").nth(0).click(); await t.settle(100);
+  const id = await t.page.locator(".ss.as .ac-id").nth(0).getAttribute("title");
+  await t.page.locator(".arc-q").fill(id); await t.settle();
+  check("... one run of several: neither the worktree nor the repository can go, and what was armed is not", (await t.live(".ss.as")) === 1 && !/WORKTREE|REPO/.test(`${await says(".awt")}${await says(".arp")}`) && (await t.live(".awt .is-armed")) === 0, `${await says(".awt")} ${await says(".arp")}`);
 });
 
 // The palette: the cursor's row is in view at the end of a long list, and a list that scrolls under a still pointer does not take the cursor.
@@ -1426,8 +1558,8 @@ await run("role-split", { storage: TERM }, async (t) => {
       selected: cs(".prefs .pnav a.sel", "::after")?.backgroundColor,
       danger: cs(".prefs .ui-btn.v-danger", "::before")?.borderTopColor,
       brand: cs(".vtab.on")?.backgroundColor,
-      // The plate of the chosen run.
-      row: row?.backgroundColor,
+      // The plate of the chosen run; as a framed plate (#259) its fill is a gradient that begins with this colour.
+      row: row?.backgroundImage === "none" ? row.backgroundColor : row?.backgroundImage.split("linear-gradient").at(-1).match(/rgba?\([^)]*\)/)?.[0],
     };
   });
   const NR = { accent: "rgb(103, 224, 227)", selected: "rgb(103, 224, 227)", danger: "rgb(255, 43, 74)", brand: "rgb(255, 43, 74)", row: "rgb(255, 43, 74)" };
@@ -2235,8 +2367,7 @@ const TELE = { storage: { "deck.view": "telemetry" }, query: "?telemetry=nodes" 
 const TOTAL = ".tm-sum b", COL = ".uc-col[tabindex='0']";
 const twoDays = async (t) => {
   await t.page.click(".tm-range"); await t.settle();
-  const [from, to] = [t.page.locator(".tm-ask input").nth(0), t.page.locator(".tm-ask input").nth(1)];
-  await from.fill("2026-01-05"); await to.fill("2026-01-06"); await t.page.keyboard.press("Enter");
+  for (const day of ["2026-01-05", "2026-01-06"]) await t.page.click(`[data-day="${day}"]`);
 };
 
 await run("telemetry-keyboard", TELE, async (t) => {
@@ -2257,9 +2388,64 @@ await run("telemetry-keyboard", TELE, async (t) => {
   await press("Enter");
   check("telemetry: and closes it", (await t.live(".tm-row.sub")) === 0);
   await t.page.focus(".tm-range"); await press("Enter");
-  check("telemetry: the period opens on its first field", await t.focusedIn(".tm-ask input"));
+  check("telemetry: the period opens on its last day", await t.focusedIn('[data-day="2026-01-15"]'));
   await press("Escape");
-  check("telemetry: Esc closes the period and gives the focus back", (await t.live(".tm-ask")) === 0 && await t.focusedIn(".tm-range"));
+  check("telemetry: Esc closes the period and gives the focus back", (await t.live(".tm-cal")) === 0 && await t.focusedIn(".tm-range"));
+});
+
+// The calendar of the period (#263): nothing is asked and nothing changes before its second press.
+await run("telemetry-calendar", { ...TELE, fixedTime: Date.UTC(2026, 11, 27, 12) }, async (t) => {
+  const DAY = (d) => `[data-day="${d}"]`, button = async () => (await t.page.textContent(".tm-range")).trim();
+  const press = async (key) => { await t.page.keyboard.press(key); await t.settle(150); };
+  const click = async (sel, o) => { await t.page.click(sel, o); await t.settle(150); };
+  const asked = () => t.page.evaluate(() => JSON.stringify(window.__deckUsage));
+  const marked = () => t.page.evaluate(() => { const d = [...document.querySelectorAll(".tm-cal [aria-selected=true] [data-day]")].map((e) => e.dataset.day); return `${d[0]} ${d[d.length - 1]} ${d.length}`; });
+  const open = () => t.live(".tm-cal"), was = await button(), asks = await asked();
+  const size = await t.page.locator(".tm-range").boundingBox();
+  for (const [what, x] of [["the date", 12], ["the arrow", size.width - 10]]) {
+    await click(".tm-range", { position: { x, y: size.height / 2 } });
+    check(`calendar: a click on ${what} opens it with the period there is`, (await marked()) === "2026-12-21 2026-12-27 7" && (await t.live(".tm-month")) === 2, await marked());
+    if (x === 12) await click(".tm-range");
+  }
+  await click(DAY("2026-12-10"));
+  await t.page.hover(DAY("2026-12-04")); await t.settle(150);
+  check("calendar: after the first press the pointer shows the period, turned round too", (await marked()) === "2026-12-04 2026-12-10 7", await marked());
+  await t.page.hover(DAY("2026-12-30"), { force: true }); await t.settle(150);
+  check("calendar: a day after today is no end, and says why", (await marked()) === "2026-12-10 2026-12-10 1" && !!(await t.page.getAttribute(DAY("2026-12-30"), "title")) && (await t.live(".tm-cal-ft .on")) === 1, await marked());
+  await t.page.click(DAY("2026-12-30"), { force: true }); await t.settle(150);
+  check("calendar: pressed, it takes nothing", (await open()) === 1 && (await button()) === was);
+  await press("Escape");
+  check("calendar: Esc drops what was begun and gives the focus back", (await open()) === 0 && await t.focusedIn(".tm-range") && (await button()) === was);
+  await click(".tm-range");
+  check("calendar: opened again, it has the period there is", (await marked()) === "2026-12-21 2026-12-27 7", await marked());
+  await click(DAY("2026-12-10"));
+  await click(TOTAL);
+  check("calendar: a press outside drops it", (await open()) === 0 && (await button()) === was);
+  check("calendar: until then no node was asked", (await asked()) === asks);
+  await t.page.focus(".tm-range");
+  for (const k of ["Enter", "Home", "ArrowUp", "Enter", "PageUp", "ArrowRight"]) await press(k);
+  check("calendar: the keys walk days, weeks and months and show the period", (await marked()) === "2026-11-15 2026-12-14 30" && await t.focusedIn(DAY("2026-11-15")), await marked());
+  check("calendar: Tab stops at one day", (await t.live(".tm-cal [data-day][tabindex='0']")) === 1);
+  await press("Enter");
+  check("calendar: the second Enter takes it, in order, and gives the focus back", (await open()) === 0 && await t.focusedIn(".tm-range") && /15 NOV . 14 DEC 2026/.test(await button()) && (await asked()) !== asks, await button());
+  await click(".tm-range"); await click(DAY("2026-12-20")); await click(DAY("2026-12-20"));
+  check("calendar: the same day twice is one day", /^20 DEC 2026/.test(await button()) && (await open()) === 0, await button());
+  await click(".tm-range");
+  for (let i = 0; i < 14; i++) await t.page.click(".tm-back");
+  await click(DAY("2025-10-10"));
+  for (let i = 0; i < 13; i++) await t.page.click(".tm-on");
+  const far = await t.page.evaluate(() => [...document.querySelectorAll(".tm-cal [data-day]")].filter((e) => e.getAttribute("aria-disabled") !== "true").map((e) => e.dataset.day).pop());
+  check("calendar: 400 days from the first and no further", far === "2026-11-13", far);
+  check("calendar: paging keeps the focus on its arrow", await t.focusedIn(".tm-on"));
+  await press("Escape");
+  // 1100 px at 125%, and one month where two have no room.
+  for (const [width, height, months] of [[1100, 700, 2], [880, 560, 2], [540, 560, 1]]) {
+    await t.page.setViewportSize({ width, height }); await t.settle();
+    await click(".tm-range"); await t.settle();
+    const cut = await t.page.evaluate(() => { const a = document.querySelector(".tm-cal").getBoundingClientRect(), b = document.querySelector(".telemetry").getBoundingClientRect(); return [a.left - b.left, a.top - b.top, b.right - a.right, b.bottom - a.bottom].map(Math.round); });
+    check(`calendar: whole in a window of ${width} x ${height}, months: ${months}`, cut.every((n) => n >= 0) && (await t.live(".tm-month")) === months, cut.join());
+    await press("Escape");
+  }
 });
 
 await run("telemetry-slow", { ...TELE, query: "?telemetry=nodes,slow" }, async (t) => {
@@ -2270,7 +2456,7 @@ await run("telemetry-slow", { ...TELE, query: "?telemetry=nodes,slow" }, async (
   await t.settle(3000);
   check("telemetry, slow: all four", (await total()) === "24.80M", await total());
   await twoDays(t); await t.settle(1500);
-  check("telemetry: Enter takes the period and gives the focus back", (await t.live(".tm-ask")) === 0 && await t.focusedIn(".tm-range"));
+  check("telemetry: the second day takes the period and gives the focus back", (await t.live(".tm-cal")) === 0 && await t.focusedIn(".tm-range"));
   check("telemetry, slow: a new period leaves the old figures, marked and with their own days", (await total()) === "24.80M" && /^7 /.test(await days()) && (await t.live(".tm-body.stale")) === 1 && (await t.live(".uc-col")) === 7, `${await total()} ${await days()}`);
   await t.settle(2000);
   check("telemetry, slow: its first answer replaces them whole, no period is mixed", (await total()) === "\u2265 3.40M" && /^2 /.test(await days()) && (await t.live(".tm-body.stale")) === 0 && (await t.live(".uc-col")) === 2, `${await total()} ${await days()}`);
@@ -2424,6 +2610,56 @@ await run("health-narrow", { storage: HEALTH, query: "?telemetry=nodes&health=ma
   const wide = await t.page.evaluate(() => { const h = document.querySelector(".health"); return [h.scrollWidth - h.clientWidth, document.documentElement.scrollWidth - innerWidth]; });
   check("health: nothing sticks out at 900 px", wide.every((x) => x <= 0), wide.join());
   if (process.env.HEALTH_SHOT) await t.page.screenshot({ path: process.env.HEALTH_SHOT });
+});
+
+// ↩ MAIN (#258): from every worker one press opens the MAIN it belongs to, and nothing else changes: drafts, folds, search, tabs.
+const RUNS = (pane, more = {}) => ({ "deck.runs.view": "orchestrators", "deck.srv.folded": '{"herdr":true}', "deck.selectedPane": `deck-server/try|${pane}`, ...more });
+const OPENED = (...ids) => ({ "deck.orchestra.open": JSON.stringify(Object.fromEntries(ids.map((id) => [`card:deck-server/try|${id}`, true]))) });
+const shownPane = (t) => t.page.evaluate(() => (localStorage.getItem("deck.selectedPane") ?? "").split("|").pop());
+await run("to-main", { storage: RUNS("w3:p2", OPENED("w2:p1", "w8:p1")), query: "?orchestra=runs" }, async (t) => {
+  const field = ".chat textarea", back = ".th .to-main", search = ".oc-find";
+  check("to main: a nested worker has the way back, by name", /BUILD KEEPER/.test(await t.page.getAttribute(back, "aria-label")) && (await t.page.locator(back).innerText()).includes("MAIN"));
+  await t.page.fill(field, "half a thought"); await t.page.fill(search, "build"); await t.settle();
+  const tree = () => t.page.evaluate(() => [...document.querySelectorAll(".oc [aria-expanded]")].map((e) => e.getAttribute("aria-expanded")).join());
+  const folds = await tree();
+  await t.page.focus(back); await t.page.keyboard.press("Enter"); await t.settle();
+  check("... Enter leads straight to the MAIN of its group", (await shownPane(t)) === "w2:p1", await shownPane(t));
+  check("... and the keyboard is in its chat", await t.focusedIn(".chat"), JSON.stringify(await t.active()));
+  check("... a MAIN has no way back", (await t.live(back)) === 0);
+  check("... the list and the tab say the same", await t.page.evaluate(() => document.querySelectorAll('.oc [aria-current="true"]').length === 1 && document.querySelectorAll(".oc .cell.cur").length === 0 && /BUILD KEEPER/.test(document.querySelector(".tabs .tab.on, .tabs [aria-selected=true]")?.textContent ?? "")));
+  check("... no tab twice", (await t.live(".tabs .tab:not(.add)")) === 4, String(await t.live(".tabs .tab:not(.add)")));
+  check("... folds and the search stay", (await tree()) === folds && (await t.page.inputValue(search)) === "build");
+  check("... the MAIN's field is its own", (await t.page.inputValue(field)) === "");
+  await t.page.click(".oc-card.open .cell >> nth=1"); await t.settle();
+  check("... and the draft is still with the worker", (await shownPane(t)) === "w3:p2" && (await t.page.inputValue(field)) === "half a thought", await shownPane(t));
+});
+await run("to-main-all", { storage: RUNS("w8:p1", OPENED("w2:p1", "w2:p2", "w8:p1")), query: "?orchestra=runs" }, async (t) => {
+  const wrong = [], seen = { "w2:p1": 0, "w2:p2": 0, "w8:p1": 0 };
+  for (const [card, main] of [[0, "w2:p1"], [1, "w2:p2"], [2, "w8:p1"]]) {
+    const cells = t.page.locator(".oc-card.open").nth(card).locator(".cell");
+    for (let i = 0, n = await cells.count(); i < n; i++) {
+      await cells.nth(i).click(); await t.settle(50);
+      await t.page.click(".th .to-main"); await t.settle(50);
+      const at = await shownPane(t); seen[main]++;
+      if (at !== main) wrong.push(`${main}/${i}: ${at}`);
+    }
+  }
+  check("to main: each of the 60 and of two MAINs with one name comes home", !wrong.length && Object.values(seen).join() === "2,2,60", `${Object.values(seen)} ${wrong.slice(0, 3)}`);
+});
+await run("to-main-hidden", { storage: RUNS("w3:p1", { "deck.tree.mode": "closed" }), query: "?orchestra=runs", size: { width: 1100, height: 800 } }, async (t) => {
+  const fits = await t.page.evaluate(() => { const b = document.querySelector(".to-main"), h = b.closest(".th").getBoundingClientRect(), r = b.getBoundingClientRect(), w = b.querySelector(".ui-tx").getBoundingClientRect(); return w.width > 20 && r.right <= h.right && r.left >= h.left; });
+  check("to main: at 1100 px it stands whole with its word", fits);
+  await t.page.click(".to-main"); await t.settle();
+  check("... and works with RUNS folded", (await shownPane(t)) === "w2:p1");
+});
+await run("to-main-gone", { storage: RUNS("w3:p2"), query: "?orchestra=runs&gone" }, async (t) => {
+  const b = t.page.locator(".to-main");
+  check("to main: a closed MAIN is said, not replaced", (await b.getAttribute("aria-disabled")) === "true" && /closed or out of reach/.test(await b.getAttribute("title")));
+  await b.click({ force: true }); await t.settle();
+  check("... and the press changes nothing", (await shownPane(t)) === "w3:p2");
+});
+await run("to-main-alone", { storage: RUNS("w2:p3"), query: "?orchestra=runs" }, async (t) => {
+  check("to main: a run of its own has none", (await t.live(".to-main")) === 0);
 });
 
 await browser.close();

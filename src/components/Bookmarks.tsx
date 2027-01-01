@@ -6,7 +6,7 @@ import { CLOSED_KEEP_MS, paneName, type Bookmark } from "../nav";
 import type { Pane, Tree } from "../api";
 import { chatState, lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Icon, RUN_STATE, StateIcon } from "../ui";
+import { Badge, Icon, RUN_STATE, RunMark } from "../ui";
 import { spoken, type About, type RunTip } from "./Cells";
 
 /** The bookmarked sessions, above everything else in the sidebar: one click from any other. */
@@ -50,7 +50,7 @@ export default function Bookmarks(p: {
               <button class="bm-it" aria-current={id === p.selectedPane ? "true" : undefined}
                       aria-label={spoken(about())} {...p.tip.handlers(about)}
                       onClick={() => p.onSelect(id)} onContextMenu={(e) => { e.preventDefault(); const x = pane(); if (x) p.onMenu(e, x); }}>
-                <StateIcon state={RUN_STATE[state()]} />
+                <RunMark state={RUN_STATE[state()]} />
                 <span class="nm">{name()}</span>
                 <span class="from">{from()}</span>
                 <Show when={offline()}><Badge size="compact">{lexicon.states.offline}</Badge></Show>
@@ -65,7 +65,7 @@ export default function Bookmarks(p: {
           return (
             <div class="bm-line ui-row">
               <span class="bm-it" style={{ cursor: "default" }} title={[name(), p.serverName(serverOf(b.pane)), lexicon.phrases.closed, wording.nav.closedHint(until())].filter(Boolean).join(" · ")}>
-                <StateIcon state="unknown" />
+                <RunMark state="unknown" />
                 <span class="nm">{name()}</span>
                 <span class="from" />
                 <Badge size="compact">{lexicon.phrases.closed}</Badge>

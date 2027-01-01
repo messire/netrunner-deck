@@ -141,6 +141,9 @@ export function buildWording(t: Terms) {
         legendHint: "click: only these · again: all",
         mainFailed: (name: string, e: string) => `MAIN not set on ${name}: ${e}`,
         retryMain: "SET MAIN AGAIN",
+        toMain: "MAIN",
+        toMainHint: (name: string, where: string) => `back to MAIN ${name}${where ? ` · ${where}` : ""}`,
+        toMainGone: `the MAIN of this ${run} is closed or out of reach: there is nothing to go back to. It stays under NO OWNER`,
         unknown: states.unknown,
       },
       newRun: `+ ${actions.run.new}`,
@@ -282,6 +285,10 @@ export function buildWording(t: Terms) {
       about: `CLAUDE.md · settings · skills · ${agents} · commands · rules · MCP, per repository`,
       classifyHint: (n: number) => `shadow claude -p (haiku) tags the ${n} untagged skills/${agents}/commands/rules and writes tags: into their frontmatter`,
       groupHint: `a group of repositories (shared with ${sections.archives})`,
+      /** The filter of tags and what opens of a file (#260). */
+      tags: "TAGS", tagsHint: "show only the files with one of the chosen tags", findTag: "find a tag…", chosenTags: "ONLY WITH",
+      resetTags: phrases.reset, dropTag: (tag: string) => `#${tag} · click to take it off`,
+      closeFile: "close the file (Esc)",
       kinds: {
         instructions: "INSTRUCTIONS", settings: "SETTINGS", skills: "SKILLS", daemons: entities.agent.many, commands: "COMMANDS", rules: "RULES", mcp: "MCP", hooks: "HOOKS", prompts: "PROMPTS",
       },
@@ -312,6 +319,7 @@ export function buildWording(t: Terms) {
       deleteRunHint: "forget it and delete the transcript(s) under ~/.claude/projects",
       deleteWorktreeHint: (n: number, at: string) => `all ${count(n, "run")} + git worktree remove --force ${at}`,
       deleteRunsHint: (n: number) => `all ${count(n, "run")}; the checkout stays`,
+      deleteShownHint: (n: number, hidden: number) => `${count(n, "run")} that the filter shows; ${count(hidden, "run")} it hides and every checkout stay`,
       deleteRepoHint: (name: string) => `every worktree and ${run} under ${name}; the repository's own checkout stays`,
       columnRuns: entities.run.many,
       none: empty.archivedRuns,
@@ -419,9 +427,11 @@ export function buildWording(t: Terms) {
       retry: "RETRY",
       more: "MORE",
       extent: (days: number, groups: string) => `${plural(days, "DAY", "DAYS")} · ${groups}`,
-      period: "PERIOD", from: "FROM", to: "TO", apply: "APPLY",
+      period: "PERIOD",
       earlier: "earlier", later: "later",
-      badPeriod: (most: number) => `from the first day to the last, ${most} at most`,
+      /** The calendar of the period (#263): what the next press is, and which days it does not take. */
+      pickFirst: "pick the first day, then the last", pickLast: "pick the last day; the same one again is one day",
+      longest: (most: number) => `${most} days at most`, noFuture: "none after today",
       chart: "spend over time",
       calls: (n: number | null, shown: string) => `${shown} ${n === 1 ? "CALL" : "CALLS"}`,
       overhead: "OVERHEAD",
@@ -677,6 +687,8 @@ export function buildWording(t: Terms) {
 
     uplink: {
       summary: (n: number) => `what each PULL brought into a checkout · ${plural(n, "pull")} logged`,
+      fold: "FOLD ALL", unfold: "UNFOLD ALL",
+      foldHint: "only the heading of every pull shown", unfoldHint: "the commits of every pull shown",
       none: `NO PULLS YET — right-click a worktree in ${sections.runs} → PULL · UPDATE`,
     },
 

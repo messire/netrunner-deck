@@ -17,19 +17,25 @@ button.lo-hd,.lo-hd.is-click{cursor:pointer}
 .lo-hd:focus-visible,.lo-hd .nm:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
 .lo-hd .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;border:0;background:none;color:var(--entity-worktree);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-align:left}
 .lo-n{flex:none;color:var(--text-muted);font:var(--size-meta) var(--font-mono);font-variant-numeric:tabular-nums}
-/* LOADOUT (#240): the areas, the equipment of the chosen one, the file. A narrow window has room for two: the file opens where the equipment was. */
+/* LOADOUT (#240, #260): the areas, the files of the chosen one in all the room there is, and beside them a file while it is open.
+   A narrow window has room for two: the file stands where the list was. */
 .lo{container:lo/inline-size;flex:1;min-height:0}
-.lo-split{--lo-board:47%;display:grid;grid-template-columns:clamp(200px,17%,260px) minmax(380px,var(--lo-board)) 14px minmax(0,1fr);height:100%}
+.lo-split{--lo-board:46%;display:grid;grid-template-columns:clamp(200px,17%,260px) minmax(0,1fr);height:100%}
+.lo-split.is-reading{grid-template-columns:clamp(200px,17%,260px) minmax(380px,var(--lo-board)) 14px minmax(0,1fr)}
 .lo-areas,.lo-board{min-width:0;min-height:0;overflow:hidden auto;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent;scrollbar-gutter:stable}
 /* A thin wash under what is read, so a picture behind it never takes a letter's contrast. */
-.lo-areas,.lo-board,.hs-split>.hlist{background:color-mix(in srgb,var(--panel-fill) 50%,transparent)}
+.lo-areas,.hs-split>.hlist{background:color-mix(in srgb,var(--panel-fill) 50%,transparent)}
 .lo-areas{padding-right:2px}
-.lo-board{padding:0 2px 0 var(--space-2)}
+.lo-board{container:lo-board/inline-size;margin-left:var(--space-2);padding-right:2px;background:color-mix(in srgb,var(--panel-fill) 70%,transparent)}
+.lo-view{display:flex;flex-direction:column;min-width:0;min-height:0}
+.lo-view>.ui-region{flex:1;display:flex;flex-direction:column;min-height:0}
+.lo-view .hview{flex:1;border:0;background:none;padding:var(--space-1) var(--space-2)}
+.hview:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-1px}
 .lo-back{display:none;margin-bottom:var(--space-2)}
 @container lo (max-width:1199px){
-  .lo-split{grid-template-columns:clamp(200px,21%,260px) minmax(0,1fr)}
-  .lo-split .hgrip,.lo-split:not(.is-reading)>.hview,.lo-split.is-reading>.lo-board{display:none}
-  .lo-split>.hview{margin-left:var(--space-2)}
+  .lo-split,.lo-split.is-reading{grid-template-columns:clamp(200px,21%,260px) minmax(0,1fr)}
+  .lo-split.is-reading>:is(.hgrip,.lo-board),.lo-view .lo-close{display:none}
+  .lo-view{margin-left:var(--space-2)}
   .lo-back{display:block}
 }
 .lo-group{margin-top:6px}
@@ -43,10 +49,27 @@ button.lo-hd,.lo-hd.is-click{cursor:pointer}
 .lo-areas .row.srv .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .lo-areas .arc-empty{padding:4px 0;margin:0;text-align:left;font-size:var(--size-text-small);letter-spacing:0}
 
-/* One area with its equipment: what it is told and set up with over the plate, what it can do under it. */
-.eq{display:flex;flex-direction:column;scroll-margin-top:2px}
+
+/* ---- the filter of tags ---- */
+.tf{position:relative;flex:none}
+.tf-n{flex:none;color:var(--text-figure);font:var(--size-meta) var(--font-mono);font-variant-numeric:tabular-nums}
+.tf-pop{position:absolute;z-index:30;left:0;top:calc(100% + var(--space-1));width:min(620px,72vw);padding:var(--space-3)}
+.tf-hd{display:flex;align-items:center;gap:var(--space-2);margin-bottom:var(--space-2);padding-bottom:var(--space-2);border-bottom:var(--border-hairline) solid var(--line-divider)}
+.tf-hd>.ui-field{flex:1;min-width:0;width:auto}
+/* A tag to a cell, its count at the cell's right edge: read down a column, not hunted for in a cloud. 3px around are the focus ring's. */
+.tf-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:6px;max-height:min(46vh,420px);overflow:hidden auto;padding:3px;margin:-3px;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent}
+.tf-list>.ui-tag{min-width:0;height:var(--control-height-compact);justify-content:space-between}
+/* What is on stays in sight over the list. */
+.tf-on{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:var(--space-2)}
+.tf-on>.ui-tag{height:var(--control-height-compact);max-width:280px}
+.tf-on .ui-icon{width:12px;height:12px;vertical-align:-2px}
+.tf-k{color:var(--text-label);font:var(--weight-strong) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label)}
+
+/* ---- an area: its heading, a group for each kind, a line for each file ---- */
+.eq{--eq-plate:48px}
 .eq+.eq{margin-top:var(--space-4)}
-.eq-plate{border-block:var(--border-hairline) solid var(--panel-head-line);background:var(--panel-head-fill);display:flex;align-items:center;gap:var(--space-2) 10px;min-height:48px;box-sizing:border-box;padding:5px 12px 5px 14px;color:var(--text-accent)}
+/* The area and the kind stay over their files while these scroll; what goes under them is not seen through. */
+.eq-plate{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:var(--space-2) 10px;min-height:var(--eq-plate);box-sizing:border-box;padding:5px 12px 5px 14px;border-block:var(--border-hairline) solid var(--panel-head-line);background:var(--surface-panel);color:var(--text-accent)}
 .eq-plate>.ui-icon{flex:none}
 .eq-who{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .eq-t{display:flex;align-items:center;gap:var(--space-2);min-width:0}
@@ -57,80 +80,63 @@ button.lo-hd,.lo-hd.is-click{cursor:pointer}
 .eq-do{flex:none;display:flex;align-items:center;gap:6px}
 .eq-do .asel{max-width:130px;height:var(--control-height-compact);min-height:0;margin:0}
 .eq-plate>.lo-n{min-width:16px;text-align:right;color:var(--text-figure);font-size:var(--size-figure)}
-/* Found by a search: one line, its files under it. */
-.is-hit>.eq-plate{border:0;background:none;min-height:30px;padding:3px 10px;cursor:default}
+/* Found by a search or a tag: a line for the area, its files under it. */
+.is-hit{--eq-plate:30px}
+.is-hit>.eq-plate{border:0;padding-block:3px;cursor:default}
 .is-hit>.eq-plate>.ui-icon{width:16px;height:16px}
 .is-hit .eq-who{flex-direction:row;align-items:center;gap:10px}
 .is-hit .eq-t{flex:0 1 auto}.is-hit .eq-path{flex:1 1 0}
 .is-hit .eq-t .nm{font-size:var(--size-name)}
-.is-hit .eq-half{padding-block:var(--space-1) 0}
-.is-hit>.eq-half::before,.is-hit .lo-hd::after{display:none}
-.eq.is-hit+.eq{margin-top:var(--space-3)}
-.eq-half{--eq-gap:20px;position:relative;display:flex;gap:0 var(--eq-gap);padding:var(--space-2) 0}
-.eq-half.is-stacked{flex-direction:column;gap:var(--space-2)}
-.eq-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:var(--space-2)}
-.is-stacked>.eq-col{flex:none}
-/* Two columns hang on one line that ends at the plate; every group is tied to it at its heading. */
-.eq-half.is-pair::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:var(--border-hairline) solid var(--line-default)}
-.eq-half.is-pair.is-over::before{top:calc(var(--space-2) + 12px)}
-.eq-half.is-pair.is-under::before{bottom:auto;height:calc(var(--space-2) + 12px)}
-.is-pair .eq-kind:first-child>.lo-hd::after{content:"";position:absolute;top:50%;left:100%;width:calc(var(--eq-gap) / 2);border-top:var(--border-hairline) solid var(--line-default)}
-.is-pair .eq-col+.eq-col .eq-kind:first-child>.lo-hd::after{left:auto;right:100%}
-.eq .lo-hd{position:relative}
-.eq-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));align-items:start;gap:var(--row-tree-gap) var(--space-2);padding-top:var(--row-tree-gap)}
-/* A file: its name (the button, as large as the row), tags, size; under them what it is and when it changed. */
-.eq .hf{flex-wrap:wrap;gap:0 6px;padding-right:6px;white-space:nowrap}
-.hf-open{flex:1 1 0;min-width:64px;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;background:none;color:var(--entity-session);font:var(--weight-medium) var(--size-name-small)/var(--leading-loose) var(--font-display);letter-spacing:var(--tracking-label);text-align:left;cursor:pointer;outline:none}
+.eq-kind{margin-top:var(--space-2)}
+.eq-hd{position:sticky;top:var(--eq-plate);z-index:2;background:var(--surface-panel)}
+/* The theme's own head over that, and the line that ties the ledge to its count (where there is a slanted ledge). */
+.eq-hd::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(var(--line-divider),var(--line-divider)) 0 50%/calc(100% - 76px) min(1px,var(--panel-title-slant)) no-repeat,var(--panel-head-fill)}
+.eq-n{color:var(--text-figure);font:var(--weight-strong) var(--size-code) var(--font-mono);font-variant-numeric:tabular-nums}
+/* The files hang on the line of their group. One grid for all: the longest name says how wide the names are, what it leaves is for what the file is. */
+.eq-items{display:grid;grid-template-columns:fit-content(62%) minmax(0,1fr) auto auto auto;gap:var(--row-tree-gap) 0;margin-left:10px;padding:var(--row-tree-gap) 0 var(--space-1) 6px;border-left:var(--border-hairline) solid var(--line-default)}
+.eq .hf{display:grid;grid-column:1/-1;grid-template-columns:subgrid;gap:0;align-items:baseline;align-content:center;white-space:nowrap;scroll-margin:calc(var(--eq-plate) + var(--panel-head-height) + 6px) 0 var(--space-2)}
+.eq-hd .ui-region-t{scroll-margin:calc(var(--eq-plate) + 4px) 0 var(--space-2)}
+.hf>*{grid-row:1}
+.hf-name{grid-column:1;display:flex;align-items:center;gap:var(--space-2);min-width:min(32cqi,310px)}
+.hf-open{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;background:none;color:var(--entity-session);font:var(--weight-medium) var(--size-name)/var(--leading-loose) var(--font-display);letter-spacing:var(--tracking-label);text-align:left;cursor:pointer;outline:none}
 .hf-open::after{content:"";position:absolute;inset:0}
 .hf-open:focus-visible::after{outline:1px solid var(--focus-ring);outline-offset:-2px}
-.ui-row.sel>.hf-open{color:inherit;font-weight:var(--weight-strong)}
-/* Whole tags, every one in sight: what does not fit takes a second line. The 3px around is the focus ring's. */
-.hf-tags{position:relative;display:flex;flex-wrap:wrap;align-content:flex-start;gap:4px;flex:0 1 auto;min-width:0;max-width:50%;box-sizing:border-box;padding:3px;margin:-3px;overflow:hidden}
-.hf-when,.hf-size{flex:none;text-align:right;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
-.hf-size{min-width:48px}
-.eq .hdesc{margin:0}
-.eq .hf:not(.has-about){flex-wrap:nowrap}
-/* On one line the name stays whole longest: the date goes first, whole: it wraps out of sight. The large factor keeps even a part of a pixel off the name. */
-.eq .hf:not(.has-about)>.hf-open{flex:1 1 auto}
-.eq .hf:not(.has-about)>.hf-when{flex:0 1000000 auto;min-width:0;display:flex;flex-wrap:wrap;justify-content:flex-end;height:1lh;overflow:hidden}
-.eq .hf:not(.has-about)>.hf-when::before{content:"";width:0;height:1lh}
-.eq .hf.has-about{padding-block:3px}
-.eq .hf.has-about>.hf-size{order:1}
-.eq .hf.has-about>.hdesc{order:2;flex:1 0 calc(100% - 110px)}
-.eq .hf.has-about>.hf-when{order:3}
+.ui-row.sel .hf-open{color:inherit;font-weight:var(--weight-strong)}
+.hf>.hdesc{grid-column:2;margin:0;padding-left:var(--space-4)}
+.hf-when,.hf-size{padding-left:var(--space-4);text-align:right;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.hf-when{grid-column:4}.hf-size{grid-column:5}
+/* Words, not plates, and only where there is room to spare; one that does not fit whole wraps out of sight. */
+.hf-tags{display:none;grid-column:3;flex-wrap:wrap;gap:0 var(--space-2);width:250px;height:24px;margin-left:var(--space-4);overflow:hidden}
+.hf-tags>button{position:relative;height:24px;max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:0;border:0;background:none;color:var(--text-label);font:var(--size-meta) var(--font-mono);cursor:pointer}
+.hf-tags>button:is(:hover,[aria-pressed=true]){color:var(--text-accent);text-decoration:underline;text-underline-offset:3px}
+@container lo-board (min-width:1340px){.hf-tags{display:flex}}
+/* What gives way, in this order, each whole: what the file is, its date. The name and the size stay. */
+@container lo-board (max-width:799px){
+  .eq-items{grid-template-columns:minmax(0,1fr) 0 auto auto auto}
+  .hf>.hdesc{display:none}
+}
+@container lo-board (max-width:559px){.hf-when{display:none}.eq-path{display:none}}
+.hf-tip{display:flex;flex-direction:column;gap:var(--space-1);white-space:normal;overflow-wrap:anywhere}
+.hf-tip .t{color:var(--text-label)}
+.hf-tip code{color:var(--text-muted);font:var(--size-meta) var(--font-mono)}
 .hnone{margin:10px 0;text-align:center;color:var(--text-muted);font-size:var(--size-text-small)}
-/* Several tags take all the room that the name leaves. */
-@container lo (min-width:1200px){
-  .eq .hf.has-about:has(.hf-tags>:nth-child(2))>.hf-open{flex:0 1 auto;max-width:calc(100% - 172px)}
-  .eq .hf.has-about>.hf-tags:has(>:nth-child(2)){flex:1 1 0;min-width:112px;max-width:none;justify-content:flex-end}
-}
-/* A narrow window: the groups are a list, a file is a line. */
-@container lo (max-width:1199px){
-  .eq-half:not(.is-stacked){flex-direction:column;gap:var(--space-2)}
-  .eq-half.is-pair::before,.is-pair .lo-hd::after{display:none}
-  .eq .eq-col{flex:none}
-  .eq-items{grid-template-columns:minmax(0,1fr)}
-  .eq .hf,.eq .hf.has-about{flex-wrap:nowrap;padding-block:0}
-  .eq .hf .hf-open{flex:0 1 auto;max-width:46%}
-  .eq .hf>.hf-tags{max-width:36%}
-  .eq .hf.has-about>.hdesc{order:0;flex:1 1 0}
-  .eq .hf.has-about>:is(.hf-when,.hf-size){order:0}
-  .eq .hf:not(.has-about)>.hf-when{margin-left:auto}
-}
-/* Viewer header: name and type, path, tags; size and date in a column at the right. */
+/* The head over an object in the viewers of SYNC and the catalogue: name and type, then its path. */
 .hvh{display:flex;align-items:flex-start;gap:16px;padding-bottom:10px;margin-bottom:10px;border-bottom:var(--border-hairline) solid var(--line-default);color:var(--text-muted)}
 .hvh-l{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
 .hvh-t{display:flex;align-items:center;gap:8px;min-width:0}
 .hvh-t .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-accent);font-weight:var(--weight-strong);letter-spacing:var(--tracking-label);font-size:var(--size-title)}
 .hvh-k{flex:none;color:var(--entity-worktree);font-size:var(--size-meta)}
 .hvh-p{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-code-small);font-family:var(--font-mono)}
-.hvh-o{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-label)}
+/* Over an open file of LOADOUT everything is whole. */
+.lo-view .hvh{flex-direction:column;gap:var(--space-2)}
+.lo-view .hvh-t{flex-wrap:wrap}
+.lo-view .hvh-t .nm{white-space:normal;overflow-wrap:anywhere;font-family:var(--font-display)}
+.lo-view .hvh-p{white-space:normal;overflow-wrap:anywhere}
+.hvh-d{color:var(--text-default);font:var(--size-text-small)/var(--leading-field) var(--font-text);overflow-wrap:anywhere}
+.hvh-o{font-size:var(--size-meta);font-family:var(--font-mono);color:var(--text-label)}
 .hvh-tags{display:flex;flex-wrap:wrap;gap:4px}
-.hvh-m{flex:none;display:grid;grid-template-columns:auto auto;gap:3px 10px;font-size:var(--size-code-small);font-family:var(--font-mono);color:var(--text-default);text-align:right}
-.hvh-m .l{color:var(--text-muted);font-size:var(--size-caption);align-self:center}
 /* YAML frontmatter: a compact key / value block above the document. */
 .hfm{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 14px;margin:0 0 12px;padding:8px 12px;border-left:var(--border-bar) solid var(--entity-worktree);background:var(--surface-plate-quiet);font-size:var(--size-label);font-family:var(--font-mono);line-height:var(--leading-field)}
 .hfm dt{color:var(--entity-worktree);letter-spacing:var(--tracking-meta)}
 .hfm dd{margin:0;color:var(--text-default);white-space:pre-wrap;overflow-wrap:anywhere}
-.hdesc{color:var(--text-muted);font-size:var(--size-text-small);margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
-.htags{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 var(--space-2)}
+.hdesc{color:var(--text-muted);font-size:var(--size-text-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

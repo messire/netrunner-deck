@@ -3,12 +3,20 @@
    remove at the right. Commits: .ss.as rows on PR / DESCRIPTION / AUTHOR / DATE; the last column stands
    under the remove button so the dates line up. */
 .uplink{--up-author:150px;--up-x:22px}
+/* One line: the filter gives way first, then the note */
+.uplink .arc-head>*{flex-shrink:0}
+.uplink .arc-head>.arc-q{flex:0 1000000 320px;min-width:150px}
+.uplink .arc-head>.micro{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ac-head.upc,.ss.as.upc{grid-template-columns:var(--ac-id) minmax(0,1fr) var(--up-author) var(--ac-when) var(--up-x)}
 .ss.as.upc{cursor:default}
 .ss.as.upc .desc{white-space:normal;overflow-wrap:anywhere;line-height:var(--leading-field);padding:2px 0}
 .upl{margin-bottom:var(--space-1)}
-.rp-hd.upd-hd{gap:var(--ac-gap);padding-right:10px;cursor:default}
-.rp-hd.upd-hd>.nm{flex:0 1 auto}
+.rp-hd.upd-hd{gap:var(--ac-gap);padding-right:10px}
+/* The fold's arrow and the repository: the button of the line, whose ring is the line's */
+.upd-tg{flex:0 1 auto;display:flex;align-items:center;gap:var(--space-1)}
+.upd-tg>.nm{flex:0 1 auto}
+.rn.upd-tg{color:var(--text-label)}
+.upd-hd:hover .rn.upd-tg{color:var(--text-accent)}
 .upd-br{flex:0 1 auto;max-width:40%}
 .upd-br .nm{font-size:var(--size-label-small)}
 .upd-new{flex:none;font-size:var(--size-caption);font-family:var(--font-mono);font-weight:var(--weight-strong);line-height:1;padding:2px 5px;color:var(--text-on-attention);background:var(--attention)}

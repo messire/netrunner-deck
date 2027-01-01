@@ -293,7 +293,7 @@ describe("StateIcon: a bookmark and the matrix say the same of a run (#103)", ()
   const draw = (c: keyof Parts, p: Record<string, unknown>) => web.renderToString(() => web.createComponent(part[c], { tip, ...p } as never)).replace(/<!--.*?-->/g, "");
   const attr = (tag: string, name: string) => tag.match(new RegExp(` ${name}="([^"]*)"`))?.[1];
   /** The first state drawn in this piece of the page. */
-  const markOf = (s: string) => s.match(/data-icon="state\.(\w+)"/)?.[1];
+  const markOf = (s: string) => s.match(/data-icon="(?:state|run)\.(\w+)"/)?.[1];
   const list = [{ pane: "w", session: null }, { pane: "sh", session: null }];
   const bookmark = (t: Tree, name: string) => {
     const s = draw("Bookmarks", { tree: t, list, selectedPane: "w", serverName: () => "NODE-1" });

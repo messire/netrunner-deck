@@ -60,6 +60,46 @@ describe("buildArchiveTree / deletePlan", () => {
     expect(deletePlan(tree[0].worktrees[0])).toEqual([{ id: "a", removeWorktree: false }]);
     expect(deletePlan(tree[0]).map((x) => x.id)).toEqual(["a", "b", "d", "c"]);
   });
+
+  // A filter shows a part of a node; the folder belongs to all of it.
+  const wt = (name: string) => `C:\\Users\\me\\.herdr\\worktrees\\Atlas\\${name}`;
+  const filtered = [
+    e({ id: "r1", cwd: "C:\\Workspace\\Atlas", prompt: "alpha" }),
+    e({ id: "p1", cwd: wt("part"), prompt: "alpha" }),
+    e({ id: "p2", cwd: wt("part"), prompt: "beta" }),
+    e({ id: "w1", cwd: wt("whole"), prompt: "alpha" }),
+    e({ id: "w2", cwd: wt("whole"), prompt: "alpha again" }),
+    e({ id: "h1", cwd: wt("hidden"), prompt: "beta" }),
+  ];
+  const removes = (plan: ReturnType<typeof deletePlan>) => plan.filter((x) => x.removeWorktree).map((x) => x.id);
+  const ids = (plan: ReturnType<typeof deletePlan>) => plan.map((x) => x.id).sort();
+  it("a worktree shown in part loses the runs shown, never its checkout; one shown whole goes", () => {
+    const [atlas] = buildArchiveTree(filtered, "alpha");
+    const of = (name: string) => atlas.worktrees.find((w) => w.name === name)!;
+    expect([of("part").hidden, of("whole").hidden]).toEqual([1, 0]);
+    expect(deletePlan(of("part"))).toEqual([{ id: "p1", removeWorktree: false }]);
+    expect(removes(deletePlan(of("whole")))).toHaveLength(1);
+    expect(atlas.worktrees.some((w) => w.name === "hidden")).toBe(false);
+  });
+  it("a repository shown in part loses the runs shown and no checkout at all", () => {
+    const [atlas] = buildArchiveTree(filtered, "alpha");
+    expect(atlas.hidden).toBe(2);
+    expect(ids(deletePlan(atlas))).toEqual(["p1", "r1", "w1", "w2"]);
+    expect(removes(deletePlan(atlas))).toEqual([]);
+  });
+  it("a filter that hides nothing of them, or none, deletes as a whole", () => {
+    for (const query of ["", "  ", "atlas"]) {
+      const [atlas] = buildArchiveTree(filtered, query);
+      expect(atlas.hidden).toBe(0);
+      expect(removes(deletePlan(atlas))).toHaveLength(3);
+    }
+  });
+  it("a hidden run below the folder, in another case or under another repository's name, keeps the checkout", () => {
+    const shown = e({ id: "s", source: "herdr", repo_name: "Atlas", repo_root: "C:/Workspace/Atlas", branch: "b", linked_worktree: true, cwd: "C:/trees/b", prompt: "alpha" });
+    const worktree = (...hidden: ArchiveEntry[]) => buildArchiveTree([shown, ...hidden], "alpha")[0].worktrees[0];
+    expect(removes(deletePlan(worktree(e({ id: "x", cwd: "c:\\Trees\\B\\src", prompt: "beta" }))))).toEqual([]);
+    expect(removes(deletePlan(worktree(e({ id: "x", cwd: "C:/trees/b2", prompt: "beta" }))))).toEqual(["s"]);
+  });
 });
 
 describe("groupRepos / moveRepo", () => {
