@@ -43,8 +43,8 @@
 .cell.cur{--pc:var(--selected-marker);background:var(--stroke-active) center bottom/72% var(--stroke-active-height) no-repeat}
 .cell.cur:before{opacity:1}
 /* Hundreds: close together, a frame only on the one that is current or pointed at */
-.cells.is-dense{grid-template-columns:repeat(auto-fill,18px);grid-auto-rows:18px;gap:0;max-height:calc(7 * 18px)}
-.is-dense>.cell{width:18px;height:18px}
+.cells.is-dense{grid-template-columns:repeat(auto-fill,16px);grid-auto-rows:16px;gap:0;max-height:calc(9 * 16px)}
+.is-dense>.cell{width:16px;height:16px}
 .is-dense>.cell:not(.cur,:hover):before{content:none}
 .cells-lg{display:flex;flex-wrap:wrap;gap:0 4px;margin:2px 0}
 .cells-lg>*{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:0 5px;border:0;background:none;font:var(--size-caption) var(--font-mono);color:var(--text-muted);white-space:nowrap}

@@ -85,9 +85,9 @@
 .ss.is-run.sel .kd{color:var(--text-on-selected-muted)}
 /* + on a line. On a head it makes a run, a worktree or a repository there and always shows; on a run it splits and shows
    while the run is pointed at or the keyboard is on it. */
-.ui-row>.add{opacity:0;display:grid;place-items:center;width:20px;height:24px;margin:0 -4px;border:0;background:none;color:var(--text-accent);font:var(--weight-strong) var(--size-glyph-small) var(--font-mono);line-height:1;padding:0;cursor:pointer;flex:none}
+.ui-row>.add{opacity:0;display:grid;place-items:center;width:24px;height:24px;margin:0 -4px;border:0;background:none;color:var(--text-accent);font:var(--weight-strong) var(--size-glyph-small) var(--font-mono);line-height:1;padding:0;cursor:pointer;flex:none}
 .ui-row:hover>.add,.ui-row>.add:focus-visible{opacity:1}
-.ui-row>.add.new{opacity:1;width:24px;color:var(--text-dim)}.add.new .ui-icon{width:12px;height:12px}
+.ui-row>.add.new{opacity:1;color:var(--text-dim)}.add.new .ui-icon{width:12px;height:12px}
 .row.srv>.add.new{order:1}
 .ui-row>.add.new:is(:hover,:focus-visible){color:var(--text-accent)}
 .ui-row.sel>.add{color:inherit}
