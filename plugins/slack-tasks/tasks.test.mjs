@@ -88,9 +88,13 @@ describe("the store", () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "deck-tasks-")); tasks = new Tasks(dir); });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  // (What is counted is reads: two sizes show that they do not grow. Each task is two files to write.)
+  // (What is counted is reads: two sizes show that they do not grow. The tasks that are done lie there from before: written
+  // plainly, as `add` waits for the disk with each of them, and a slow one took longer than a test may.)
   it.each([10, 200])("a look reads the open task only, next to %i that are done", (count) => {
-    for (let i = 0; i < count; i++) put(`C1-${i}.1`, NOW, i % 2 ? "answered" : "silent");
+    for (let i = 0; i < count; i++) {
+      writeFileSync(file(`C1-${i}.1.json`), JSON.stringify({ id: `C1-${i}.1`, at: NOW, text: "x" }));
+      writeFileSync(file(`C1-${i}.1.${i % 2 ? "answered" : "silent"}`), "");
+    }
     put("C1-open.1", NOW, "given");
     expect(read(() => expect(ids()).toEqual(["C1-open.1"]))).toEqual([file("C1-open.1.json")]);
     expect(read(() => tasks.clean(NOW))).toHaveLength(count + 1);
