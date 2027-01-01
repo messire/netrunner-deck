@@ -114,6 +114,8 @@
 .hl-tr>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
 .hl-tr>span:first-child{text-align:left}
 .hl-tr .hl-main{color:var(--text-figure);font-weight:var(--weight-strong)}
+.hl-table.old .hl-tr:not(.is-head) :is(span,small){font-weight:400;color:var(--text-dim)}
+.hl-old{color:var(--text-warning)}
 .hl-who{display:flex;align-items:baseline;gap:7px}
 .hl-who>span{overflow:hidden;text-overflow:ellipsis}
 .hl-who small{flex:none;font-size:var(--size-caption-tiny);color:var(--text-accent)}
@@ -126,6 +128,8 @@
 .hl-calls{margin-top:var(--panel-gap);overflow-x:auto}
 .hl-table.wide{min-width:980px}
 .hl-table.wide .hl-tr{grid-template-columns:minmax(150px,1.4fr) 64px 116px repeat(7,minmax(74px,1fr)) minmax(110px,1fr);min-height:26px}
+/* A long head takes a second line before it is cut */
+.hl-table.wide .is-head>span{white-space:normal;line-height:var(--leading-dense)}
 .hl-table .few{color:var(--text-dim);font-size:var(--size-label-tiny)}
 /* A part's share fills its own cell from the right, under its figure; the one that takes the most stands out */
 .hl-share{position:relative;isolation:isolate}
