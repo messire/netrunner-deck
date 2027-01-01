@@ -2235,8 +2235,7 @@ const TELE = { storage: { "deck.view": "telemetry" }, query: "?telemetry=nodes" 
 const TOTAL = ".tm-sum b", COL = ".uc-col[tabindex='0']";
 const twoDays = async (t) => {
   await t.page.click(".tm-range"); await t.settle();
-  const [from, to] = [t.page.locator(".tm-ask input").nth(0), t.page.locator(".tm-ask input").nth(1)];
-  await from.fill("2026-01-05"); await to.fill("2026-01-06"); await t.page.keyboard.press("Enter");
+  for (const day of ["2026-01-05", "2026-01-06"]) await t.page.click(`[data-day="${day}"]`);
 };
 
 await run("telemetry-keyboard", TELE, async (t) => {
@@ -2257,9 +2256,64 @@ await run("telemetry-keyboard", TELE, async (t) => {
   await press("Enter");
   check("telemetry: and closes it", (await t.live(".tm-row.sub")) === 0);
   await t.page.focus(".tm-range"); await press("Enter");
-  check("telemetry: the period opens on its first field", await t.focusedIn(".tm-ask input"));
+  check("telemetry: the period opens on its last day", await t.focusedIn('[data-day="2026-01-15"]'));
   await press("Escape");
-  check("telemetry: Esc closes the period and gives the focus back", (await t.live(".tm-ask")) === 0 && await t.focusedIn(".tm-range"));
+  check("telemetry: Esc closes the period and gives the focus back", (await t.live(".tm-cal")) === 0 && await t.focusedIn(".tm-range"));
+});
+
+// The calendar of the period (#263): nothing is asked and nothing changes before its second press.
+await run("telemetry-calendar", { ...TELE, fixedTime: Date.UTC(2026, 11, 27, 12) }, async (t) => {
+  const DAY = (d) => `[data-day="${d}"]`, button = async () => (await t.page.textContent(".tm-range")).trim();
+  const press = async (key) => { await t.page.keyboard.press(key); await t.settle(150); };
+  const click = async (sel, o) => { await t.page.click(sel, o); await t.settle(150); };
+  const asked = () => t.page.evaluate(() => JSON.stringify(window.__deckUsage));
+  const marked = () => t.page.evaluate(() => { const d = [...document.querySelectorAll(".tm-cal [aria-selected=true] [data-day]")].map((e) => e.dataset.day); return `${d[0]} ${d[d.length - 1]} ${d.length}`; });
+  const open = () => t.live(".tm-cal"), was = await button(), asks = await asked();
+  const size = await t.page.locator(".tm-range").boundingBox();
+  for (const [what, x] of [["the date", 12], ["the arrow", size.width - 10]]) {
+    await click(".tm-range", { position: { x, y: size.height / 2 } });
+    check(`calendar: a click on ${what} opens it with the period there is`, (await marked()) === "2026-12-21 2026-12-27 7" && (await t.live(".tm-month")) === 2, await marked());
+    if (x === 12) await click(".tm-range");
+  }
+  await click(DAY("2026-12-10"));
+  await t.page.hover(DAY("2026-12-04")); await t.settle(150);
+  check("calendar: after the first press the pointer shows the period, turned round too", (await marked()) === "2026-12-04 2026-12-10 7", await marked());
+  await t.page.hover(DAY("2026-12-30"), { force: true }); await t.settle(150);
+  check("calendar: a day after today is no end, and says why", (await marked()) === "2026-12-10 2026-12-10 1" && !!(await t.page.getAttribute(DAY("2026-12-30"), "title")) && (await t.live(".tm-cal-ft .on")) === 1, await marked());
+  await t.page.click(DAY("2026-12-30"), { force: true }); await t.settle(150);
+  check("calendar: pressed, it takes nothing", (await open()) === 1 && (await button()) === was);
+  await press("Escape");
+  check("calendar: Esc drops what was begun and gives the focus back", (await open()) === 0 && await t.focusedIn(".tm-range") && (await button()) === was);
+  await click(".tm-range");
+  check("calendar: opened again, it has the period there is", (await marked()) === "2026-12-21 2026-12-27 7", await marked());
+  await click(DAY("2026-12-10"));
+  await click(TOTAL);
+  check("calendar: a press outside drops it", (await open()) === 0 && (await button()) === was);
+  check("calendar: until then no node was asked", (await asked()) === asks);
+  await t.page.focus(".tm-range");
+  for (const k of ["Enter", "Home", "ArrowUp", "Enter", "PageUp", "ArrowRight"]) await press(k);
+  check("calendar: the keys walk days, weeks and months and show the period", (await marked()) === "2026-11-15 2026-12-14 30" && await t.focusedIn(DAY("2026-11-15")), await marked());
+  check("calendar: Tab stops at one day", (await t.live(".tm-cal [data-day][tabindex='0']")) === 1);
+  await press("Enter");
+  check("calendar: the second Enter takes it, in order, and gives the focus back", (await open()) === 0 && await t.focusedIn(".tm-range") && /15 NOV . 14 DEC 2026/.test(await button()) && (await asked()) !== asks, await button());
+  await click(".tm-range"); await click(DAY("2026-12-20")); await click(DAY("2026-12-20"));
+  check("calendar: the same day twice is one day", /^20 DEC 2026/.test(await button()) && (await open()) === 0, await button());
+  await click(".tm-range");
+  for (let i = 0; i < 14; i++) await t.page.click(".tm-back");
+  await click(DAY("2025-10-10"));
+  for (let i = 0; i < 13; i++) await t.page.click(".tm-on");
+  const far = await t.page.evaluate(() => [...document.querySelectorAll(".tm-cal [data-day]")].filter((e) => e.getAttribute("aria-disabled") !== "true").map((e) => e.dataset.day).pop());
+  check("calendar: 400 days from the first and no further", far === "2026-11-13", far);
+  check("calendar: paging keeps the focus on its arrow", await t.focusedIn(".tm-on"));
+  await press("Escape");
+  // 1100 px at 125%, and one month where two have no room.
+  for (const [width, height, months] of [[1100, 700, 2], [880, 560, 2], [540, 560, 1]]) {
+    await t.page.setViewportSize({ width, height }); await t.settle();
+    await click(".tm-range"); await t.settle();
+    const cut = await t.page.evaluate(() => { const a = document.querySelector(".tm-cal").getBoundingClientRect(), b = document.querySelector(".telemetry").getBoundingClientRect(); return [a.left - b.left, a.top - b.top, b.right - a.right, b.bottom - a.bottom].map(Math.round); });
+    check(`calendar: whole in a window of ${width} x ${height}, months: ${months}`, cut.every((n) => n >= 0) && (await t.live(".tm-month")) === months, cut.join());
+    await press("Escape");
+  }
 });
 
 await run("telemetry-slow", { ...TELE, query: "?telemetry=nodes,slow" }, async (t) => {
@@ -2270,7 +2324,7 @@ await run("telemetry-slow", { ...TELE, query: "?telemetry=nodes,slow" }, async (
   await t.settle(3000);
   check("telemetry, slow: all four", (await total()) === "24.80M", await total());
   await twoDays(t); await t.settle(1500);
-  check("telemetry: Enter takes the period and gives the focus back", (await t.live(".tm-ask")) === 0 && await t.focusedIn(".tm-range"));
+  check("telemetry: the second day takes the period and gives the focus back", (await t.live(".tm-cal")) === 0 && await t.focusedIn(".tm-range"));
   check("telemetry, slow: a new period leaves the old figures, marked and with their own days", (await total()) === "24.80M" && /^7 /.test(await days()) && (await t.live(".tm-body.stale")) === 1 && (await t.live(".uc-col")) === 7, `${await total()} ${await days()}`);
   await t.settle(2000);
   check("telemetry, slow: its first answer replaces them whole, no period is mixed", (await total()) === "\u2265 3.40M" && /^2 /.test(await days()) && (await t.live(".tm-body.stale")) === 0 && (await t.live(".uc-col")) === 2, `${await total()} ${await days()}`);

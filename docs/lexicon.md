@@ -306,6 +306,7 @@ Proposed, waiting for the owner (#142): the section `tasks` (GIGS / TASKS / TASK
 | `wording.wakes` | same words | same words | same words | proposed, waiting for the owner (#222): what sets a bot to work, its AI calls while nothing changes, and what its trial saw of that, in `copy.ts` |
 | `wording.advice` | same words | same words | same words | proposed, waiting for the owner (#229): MAKE IT CHEAPER, the advice for a bot, its comparison, applying it and the way back; WORKS WITH and ITS LOADOUT (the approved word) in its details (#226, #227), in `copy.ts` |
 | `wording.telemetry.bot.proof`, `proofOther`, `notCovered` | same words | same words | same words | proposed, waiting for the owner (#223): what became of the results a bot reported itself, in `copy.ts` |
+| `wording.telemetry.pickFirst`, `pickLast`, `longest`, `noFuture` | same words | same words | same words | proposed, waiting for the owner (#263): what the next press in the calendar of the period is and which days it does not take, in `copy.ts` |
 | `wording.telemetry.waste` | same words | same words | same words | proposed, waiting for the owner (#225): WORTH A LOOK, the bots that may ask the model for nothing, in `copy.ts` |
 | `flavor.healthClear` | NOTHING FOUND, CHOOM | NOTHING FOUND | STILL WATER, NOTHING FOUND | proposed (#169): said only when everything was measured and nothing is wrong |
 | `flavor.overloaded` | redlined | overloaded | overburdened | proposed (#169): "CPU redlined" |

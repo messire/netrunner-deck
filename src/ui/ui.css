@@ -226,8 +226,8 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .ui-field::placeholder{color:var(--text-placeholder);opacity:1}
 .ui-field:is(:hover,[data-force~=hover]):not(:disabled){border-color:var(--line-quiet)}
 .ui-field:is(:focus,[data-force~=focus]){border-color:var(--ui-field-focus);box-shadow:0 0 0 1px var(--ui-field-focus)}
-/* Nothing is typed in a select or freely in a date: the ring goes round it as round any control. */
-:is(select,input[type=date]).ui-field:is(:focus-visible,[data-force~=focus]){border-color:var(--ui-field-line);box-shadow:none;outline:1px solid var(--ui-focus);outline-offset:2px}
+/* Nothing is typed in a select: the ring goes round it as round any control. */
+select.ui-field:is(:focus-visible,[data-force~=focus]){border-color:var(--ui-field-line);box-shadow:none;outline:1px solid var(--ui-focus);outline-offset:2px}
 .ui-field:disabled{opacity:var(--opacity-disabled);cursor:default}
 /* aria-invalid marks the field; .invalid also inks a value that cannot be saved */
 .ui-field[aria-invalid=true]{border-color:var(--ui-field-invalid)}
@@ -249,6 +249,8 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
    for an answer, has its own (dialog-frame). No screen colours either. */
 .ui-pop{--ui-line:var(--line-accent);--ui-fill:var(--surface-panel);--ui-cut:var(--cut-panel);isolation:isolate;box-sizing:border-box;padding:var(--space-1);box-shadow:var(--shadow-menu);user-select:none}
 /* A list that scrolls keeps its edge still: a real border, no cut. */
+/* One that waits for an answer: the frame of the theme, not the colour of interaction, which is its content's */
+.ui-pop.is-ask{--ui-line:var(--line-frame-hover)}
 .ui-pop.is-scroll{overflow:auto;border:var(--border-hairline) solid var(--ui-line);background:var(--ui-fill)}.ui-pop.is-scroll::before{content:none}
 .ui-pop-t{padding:3px var(--space-2) 5px;margin-bottom:var(--space-1);border-bottom:var(--border-hairline) solid var(--line-divider);color:var(--text-dim);font:var(--size-caption) var(--font-mono);letter-spacing:var(--tracking-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .menu-item{--ui-fill:transparent;display:flex;align-items:center;justify-content:space-between;gap:18px;min-height:var(--row-menu);padding:2px var(--space-2) 2px 10px;color:var(--text-default);font-size:var(--size-text-small);white-space:nowrap}
