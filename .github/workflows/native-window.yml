@@ -10,8 +10,15 @@ concurrency:
 jobs:
   blink:
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
+    defaults:
+      run: { shell: bash, working-directory: server }
     steps:
       - uses: actions/checkout@v4
-      - shell: bash
-        run: rustc -O --edition 2021 native-check/blink.rs -o blink.exe && ./blink.exe
+      - run: cargo test --locked -p deck-constructs --lib --no-run
+      # The one test, again and again, with the processors busy.
+      - run: |
+          for i in 1 2 3 4; do (timeout 400 sh -c 'while :; do :; done' &) ; done
+          n=0; end=$((SECONDS+240))
+          while [ $SECONDS -lt $end ]; do cargo test -q --locked -p deck-constructs --lib a_folder_that_goes > out.txt 2>&1 || { cat out.txt; exit 1; }; grep -q "1 passed" out.txt; n=$((n+1)); done
+          echo "passed $n times"
