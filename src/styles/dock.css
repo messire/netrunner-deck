@@ -47,7 +47,7 @@
 .ct-s b{font-weight:inherit}
 .ct-s .bad,.ct-err{color:var(--text-danger)}
 .ct-s .ask{color:var(--text-warning)}
-.ct.open .ct-s{white-space:normal;overflow-wrap:anywhere}
+.ct.open :is(.ct-n,.ct-s){white-space:normal;overflow-wrap:anywhere}
 .ct-ops{position:relative;z-index:1;display:flex;align-items:center}
 .ct-fold{grid-area:2/3;position:relative;z-index:1;justify-self:end;align-self:start;display:grid;place-items:center;width:24px;height:16px;padding:0;border:0;background:none;color:var(--text-muted);cursor:pointer}
 .ct-fold::before{content:"";position:absolute;inset:-3px 0 -5px}

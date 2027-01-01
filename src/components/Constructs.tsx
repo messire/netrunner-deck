@@ -41,6 +41,8 @@ interface Props {
   onAsked?: () => void;
 }
 type View = "list" | "decisions" | "archive";
+/** Px on a card: the least of a node's name with its gap, and the fold's button (`.ct-w`, `.ct-s` in dock.css). */
+const NODE_ROOM = 42, FOLD_ROOM = 26;
 /** The card last opened and the unfolded ones (`Placed.id`): they outlive the closed panel, not the window. */
 const [chosen, setChosen] = createSignal<string | null>(null);
 const [unfolded, setUnfolded] = createSignal<Record<string, boolean>>({});
@@ -112,6 +114,20 @@ export default function Constructs(p: Props) {
   const [report, setReport] = createSignal<string | null>(null);
   const details = (id: string, part?: Part, task?: string | null) => { const x = find(id); if (x) { setChosen(id); setOpen({ aim: aimAt(x), part, task }); } };
   // Opened again, the panel stands where it was left.
+  /** What has no room on a card: `name` leaves none for the node, which goes to the line below; `says`: the reason is cut, so it unfolds. */
+  const [tight, setTight] = createSignal<Record<string, { name: boolean; says: boolean }>>({});
+  const measure = () => {
+    const was = tight(), next: Record<string, { name: boolean; says: boolean }> = {};
+    for (const card of list.querySelectorAll<HTMLElement>(".ct")) {
+      const id = card.dataset.bot!, name = card.querySelector(".ct-n")!, line = card.querySelector(".ct-s")!, why = line.querySelector<HTMLElement>("b");
+      const open = card.classList.contains("open");
+      next[id] = open && was[id] ? was[id] : { name: name.scrollWidth + NODE_ROOM > name.parentElement!.clientWidth, says: !!why && why.offsetWidth > line.clientWidth - (card.querySelector(".ct-fold") ? FOLD_ROOM : 0) };
+    }
+    if (JSON.stringify(next) !== JSON.stringify(was)) setTight(next);
+  };
+  const said = createMemo(() => `${shownView()}${JSON.stringify(rows().map((x) => (typeof x === "string" ? x : [x.id, x.bot.name, groupOf(x) === "failed" || needsUser(x) ? lastOf(x, now()) : ""])))}`);
+  createEffect(on(said, measure));
+  onMount(() => { const sized = new ResizeObserver(measure); sized.observe(list); onCleanup(() => sized.disconnect()); });
   onMount(() => { const id = chosen(); if (id) [...list.querySelectorAll<HTMLElement>(".ct")].find((el) => el.dataset.bot === id)?.scrollIntoView?.({ block: "nearest" }); });
   createEffect(on(() => p.asked, (id) => { if (id) { details(id); p.onAsked?.(); } }));
   const press = (x: Placed, a: Act) => { if (x.bot.chat) p.onOpenPane(x.bot.chat.pane); else if (a === "details") details(x.id); else void act(aimAt(x), a); };
@@ -165,20 +181,23 @@ export default function Constructs(p: Props) {
     const period = () => [periodOf(b().trigger), b().chat && w().chatUntil(span(b().chat!.ends_ms - now() - q.x.node.skew))].filter(Boolean).join(" · ");
     /** What unfolds under it: until when, who is busy, what comes next, what it is for. An older server says little of it. */
     const more = () => { const x = b(), look = x.life?.last_look; return [...(x.life?.ended ? [] : [lifeOf(x.life?.spec), look && x.life!.spec.kind !== "persistent" ? w().looked(w().looks[look.evidence.state] ?? look.evidence.state, span(now() + q.x.node.skew - look.at_ms)) : null, x.queue ? slotsOf(x.queue) : null, x.next ? w().upNext(x.next) : null]), x.about].filter((t): t is string => !!t); };
-    const isOpen = () => unfolded()[q.x.id] && !!more().length;
+    const room = () => tight()[q.x.id], unfolds = () => !!more().length || !!room()?.says;
+    const isOpen = () => unfolded()[q.x.id] && unfolds();
+    /** The node, where the name took its place. */
+    const node = () => (room()?.name ? `${q.x.node.name} · ` : "");
     return (
-      <article class={`ct ui-row is-${state()}`} classList={{ sel: chosen() === q.x.id, open: isOpen(), "is-success": state() === "active" && !asks(), "is-attention": asks() && !failed(), "is-error": failed() }} data-bot={q.x.id} aria-label={`${b().name} · ${w().groups[state()]}`} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
+      <article class={`ct ui-row is-${state()}`} classList={{ sel: chosen() === q.x.id, open: isOpen(), "is-tall": isOpen(), "is-success": state() === "active" && !asks(), "is-attention": asks() && !failed(), "is-error": failed() }} data-bot={q.x.id} aria-label={`${b().name} · ${w().groups[state()]}`} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
         <span class="ct-seal"><StateIcon state={asks() ? "input" : BOT_STATE[state()]} /></span>
         <button type="button" class="ct-main" aria-describedby={says} onClick={() => press(q.x, "details")} title={[`${b().name} · ${q.x.node.name}`, period(), lastOf(q.x, now()), b().about].filter(Boolean).join("\n")}>
-          <b class="ct-n">{b().name}</b><span class="ct-w">{q.x.node.name}</span>
+          <b class="ct-n">{b().name}</b><Show when={!room()?.name}><span class="ct-w">{q.x.node.name}</span></Show>
         </button>
         <span class="ct-ops">
           <Show when={button()}>{(a) => <Button size="compact" variant={a() === "retry" || a() === "details" ? "caution" : "secondary"} aria-disabled={busy()[q.x.id] || undefined} aria-label={`${w().acts[a()]} · ${b().name}`} onClick={(e) => { if (e.detail < 2 && !busy()[q.x.id]) press(q.x, a()); }}>{w().acts[a()]}</Button>}</Show>
           <IconButton size="compact" variant="quiet" label={w().more(b().name)} title={w().more(b().name)} onClick={(e) => menu(e, q.x)}><Icon name="action.more" /></IconButton>
         </span>
-        <span class="ct-s" id={says}><Show when={failed() || asks()} fallback={<>{period()} · {lastOf(q.x, now())}</>}><b classList={{ bad: failed(), ask: !failed() }}>{lastOf(q.x, now())}</b> · {period()}</Show></span>
-        <Show when={more().length}><button type="button" class="ct-fold" aria-expanded={isOpen()} aria-label={`${w().parts.about} · ${b().name}`} onClick={() => setUnfolded({ ...unfolded(), [q.x.id]: !isOpen() })}><FoldIcon open={isOpen()} /></button></Show>
-        <Show when={isOpen()}><div class="ct-more"><For each={more()}>{(t) => <span>{t}</span>}</For></div></Show>
+        <span class="ct-s" id={says}><Show when={failed() || asks()} fallback={<>{node()}{period()} · {lastOf(q.x, now())}</>}><b classList={{ bad: failed(), ask: !failed() }}>{lastOf(q.x, now())}</b> · {node()}{period()}</Show></span>
+        <Show when={unfolds()}><button type="button" class="ct-fold" aria-expanded={isOpen()} aria-label={`${w().parts.about} · ${b().name}`} onClick={() => setUnfolded({ ...unfolded(), [q.x.id]: !isOpen() })}><FoldIcon open={isOpen()} /></button></Show>
+        <Show when={isOpen() && more().length}><div class="ct-more"><For each={more()}>{(t) => <span>{t}</span>}</For></div></Show>
         <Show when={errors()[q.x.id]}>{(e) => <p class="ct-err" role="alert"><StateIcon state="failed" /> {e()}</p>}</Show>
       </article>
     );

@@ -34,6 +34,7 @@ export const scenarios = [
   daemons("failed", 3),
   daemons("dock", 1, [], dock()),
   S("unfolded", "life,migration", [{ click: '[data-bot="vps|bot-atlas"] .ct-fold' }]),
+  S("reason", "life", [{ eval: 'window.__deckBots.vps.find((b) => b.id === "bot-4").reason = "The source answered 503 five times in a row: its certificate is out of date, see /srv/log/watcher/errors.log"' }, { wait: 3500 }, { click: '[data-bot="vps|bot-4"] .ct-fold' }]),
   S("many", "many"),
   S("none", "0"),
   S("broken", "broken"),
